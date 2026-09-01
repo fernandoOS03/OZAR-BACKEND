@@ -15,15 +15,13 @@ public record ParticipanteAdminDTO(
                 String tipoDocumento,
                 String nroDocumento,
                 String genero,
-                String sede,
-                String tallaPolo,
-                String condParticipacion,
-                String rol,
+                java.util.Map<String, Object> respuestasDinamicas,
                 String estadoPago,
                 String estadoTransporte,
+                String estadoGrupo,
+                String estadoHospedaje,
                 String estadoGeneral,
                 LocalDateTime fechaRegistro,
-                java.time.LocalDate fechaNacimiento,
                 String tipoTransporte,
                 String empresaTransporte,
                 String nroVuelo,
@@ -35,7 +33,9 @@ public record ParticipanteAdminDTO(
                 Double tarifaCongelada,
                 String cuentaMoneda,
                 UUID grupoId,
-                String grupoNombre) {
+                String grupoNombre,
+                UUID habitacionId,
+                String habitacionNumero) {
 
         public ParticipanteAdminDTO(ParticipantsEntity entity) {
                 this(
@@ -46,17 +46,15 @@ public record ParticipanteAdminDTO(
                         entity.getPais(),
                         entity.getTelefono(),
                         entity.getTipoDocumento(),
-                        entity.getNroDocumento(),
-                        entity.getGenero() != null ? entity.getGenero().name() : null,
-                        entity.getSede() != null ? entity.getSede().name() : null,
-                        entity.getTallaPolo() != null ? entity.getTallaPolo().name() : null,
-                        entity.getCondParticipacion() != null ? entity.getCondParticipacion().name() : null,
-                        entity.getRol() != null ? entity.getRol().name() : null,
+                        entity.getIdentificador(),
+                        entity.getGenero(),
+                        entity.getRespuestasDinamicas(),
                         entity.getEstadoPago() != null ? entity.getEstadoPago().name() : null,
                         entity.getEstadoTransporte() != null ? entity.getEstadoTransporte().name() : null,
+                        entity.getEstadoGrupo() != null ? entity.getEstadoGrupo().name() : null,
+                        entity.getEstadoHospedaje() != null ? entity.getEstadoHospedaje().name() : null,
                         entity.getEstadoGeneral() != null ? entity.getEstadoGeneral().name() : null,
                         entity.getFechaRegistro(),
-                        entity.getFechaNacimiento(),
                         entity.getTravelInformation() != null && entity.getTravelInformation().getTipoTransporte() != null ? entity.getTravelInformation().getTipoTransporte().name(): null,
                         entity.getTravelInformation() != null ? entity.getTravelInformation().getEmpresaTransporte() : null,
                         entity.getTravelInformation() != null ? entity.getTravelInformation().getNroVuelo(): null,
@@ -68,6 +66,8 @@ public record ParticipanteAdminDTO(
                         (entity.getAccountPay() != null && entity.getAccountPay().getTarifaCongelada() != null) ? entity.getAccountPay().getTarifaCongelada() : 0.0,
                         (entity.getAccountPay() != null && entity.getAccountPay().getMonedaCongelada() != null) ? entity.getAccountPay().getMonedaCongelada().name() : null,
                         entity.getGrupo() != null ? entity.getGrupo().getId() : null,
-                        entity.getGrupo() != null ? entity.getGrupo().getNombre() : null);
+                        entity.getGrupo() != null ? entity.getGrupo().getNombre() : null,
+                        entity.getHabitacion() != null ? entity.getHabitacion().getId() : null,
+                        entity.getHabitacion() != null ? entity.getHabitacion().getNumero() : null);
         }
 }

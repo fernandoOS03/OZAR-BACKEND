@@ -10,7 +10,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import com.goodNews.genesis.core.security.CustomUserDetails;
-import com.goodNews.genesis.shared.enums.UsersEnum;
 
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
@@ -34,15 +33,12 @@ public class JwtFilter extends OncePerRequestFilter {
             try {
                 Claims datos = jwtUtil.obtenerDatos(token);
                 String correo = datos.getSubject();
-                String rolTexto = datos.get("rol", String.class);
-                String pais = datos.get("pais", String.class);
                 String usuarioIdTexto = datos.get("userId", String.class);
 
-                if (correo != null && rolTexto != null) {
-                    UsersEnum rol = UsersEnum.valueOf(rolTexto);
+                if (correo != null) {
                     UUID usuarioId = usuarioIdTexto != null ? UUID.fromString(usuarioIdTexto) : null;
 
-                    CustomUserDetails detallesUsuario = new CustomUserDetails(usuarioId, correo, rol, pais);
+                    CustomUserDetails detallesUsuario = new CustomUserDetails(usuarioId, correo);
 
                     UsernamePasswordAuthenticationToken autenticacion = new UsernamePasswordAuthenticationToken(
                             detallesUsuario, null, detallesUsuario.getAuthorities());
@@ -50,11 +46,9 @@ public class JwtFilter extends OncePerRequestFilter {
                 }
             } catch (Exception e) {
                 // Si falla la validación del token, no se establece la autenticación.
-                // Se neiega acceso automáticamente a las rutas protegidas.
+                // Se niega acceso automáticamente a las rutas protegidas.
             }
         }
         filterChain.doFilter(request, response);
     }
 }
-
-

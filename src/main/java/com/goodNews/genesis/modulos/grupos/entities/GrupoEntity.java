@@ -1,11 +1,15 @@
 package com.goodNews.genesis.modulos.grupos.entities;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
-import com.goodNews.genesis.shared.enums.GenerosEnum;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -42,9 +46,8 @@ public class GrupoEntity {
     private String nombre;
 
     @NotNull
-    @Enumerated(EnumType.STRING)
     @Column(length = 20, nullable = false)
-    private GenerosEnum genero;
+    private String genero;
 
     @NotNull
     @Column(name = "edad_minima", nullable = false)
@@ -57,6 +60,10 @@ public class GrupoEntity {
     @NotNull
     @Column(name = "capacidad_max", nullable = false)
     private Integer capacidadMax = 5;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "criterios_dinamicos", columnDefinition = "jsonb")
+    private Map<String, Object> criteriosDinamicos = new HashMap<>();
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "maestro_id")

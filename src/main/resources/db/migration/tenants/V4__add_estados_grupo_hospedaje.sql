@@ -1,0 +1,5 @@
+ALTER TABLE participantes
+    ADD COLUMN IF NOT EXISTS estado_grupo VARCHAR(30) DEFAULT 'PENDIENTE';
+
+ALTER TABLE participantes
+    ADD COLUMN IF NOT EXISTS estado_hospedaje VARCHAR(30) DEFAULT 'PENDIENTE';

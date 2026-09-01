@@ -16,7 +16,10 @@ import org.thymeleaf.templatemode.TemplateMode;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
+import com.goodNews.genesis.core.multitenancy.TenantContext;
 import com.goodNews.genesis.modulos.boletos.dtos.BoletoParticipanteDTO;
+import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
+import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
@@ -32,6 +35,7 @@ import lombok.extern.slf4j.Slf4j;
 public class BoletoService {
 
     private final ParticipantRepository participantRepository;
+    private final EventoRepository eventoRepository;
     private final QrGeneratorService qrGeneratorService;
     private final EmailWithAttachmentService emailWithAttachmentService;
 
@@ -73,16 +77,12 @@ public class BoletoService {
     private String grupoPorDefecto;
 
     // =========================================================
-    // Constantes del evento
+    // Textos estáticos del boleto (NO cambian por evento)
     // =========================================================
-    private static final String TITULO_EVENTO   = "IYF PERU | INTERNATIONAL YOUTH FELLOWSHIP";
-    private static final String NOMBRE_EVENTO   = "WORLD CAMP 2027";
-    private static final String FECHAS_EVENTO   = "08/02/2026 - 12/02/2026";
-    private static final String LUGAR_EVENTO    = "LIMA, PERÚ";
     private static final String AVISO_SEGURIDAD =
             "*Recuerda: Tu código QR es lo más\nimportante de tu boleto.\nCuídalo, no lo publiques ni\nlo compartas con nadie.";
     private static final String PIE_LEGAL =
-            "Conserve su boleto. Este documento es su identificación en el evento World Camp 2027.";
+            "Conserve su boleto. Este documento es su identificación en el evento.";
     private static final String TERMINOS_INTRO =
             "¡Hola, felicitaciones! Tu inscripción ha sido confirmada. " +
             "Como todo en esta vida tiene sus reglas, aquí te mostramos las de este boleto " +
@@ -96,6 +96,8 @@ public class BoletoService {
             "• Prohibido ingresar dispositivos pirotécnicos, sustancias inflamables o corrosivas.\n" +
             "• Prohibido el uso de pintura facial, prendas o accesorios que dificulten la identificación.\n" +
             "• Prohibido introducir, vender o encontrarse bajo los efectos de bebidas alcohólicas, estupefacientes, psicotrópicos o sustancias análogas.";
+
+
 
     // =========================================================
     // Rutas de recursos (src/main/resources/)
@@ -122,10 +124,13 @@ public class BoletoService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Participante no encontrado: " + participanteId));
 
-        if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO) {
+        validarEventoConBoletos();
+
+        if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO
+                && participante.getEstadoGeneral() != EstadoGeneralEnum.COMPLETADO) {
             throw new IllegalStateException(
-                    "El participante con documento '" + participante.getNroDocumento() +
-                    "' no tiene estado CONFIRMADO. Estado actual: " + participante.getEstadoGeneral());
+                    "El participante con documento '" + participante.getIdentificador() +
+                    "' no tiene estado CONFIRMADO o COMPLETADO. Estado actual: " + participante.getEstadoGeneral());
         }
 
         BoletoParticipanteDTO dto = mapearADto(participante);
@@ -133,13 +138,13 @@ public class BoletoService {
 
         emailWithAttachmentService.sendEmailWithPdf(
                 participante.getEmail(),
-                "Tu boleto — " + NOMBRE_EVENTO,
+                "Tu boleto — " + dto.nombreEvento(),
                 construirCuerpoCorreo(dto),
                 pdfBytes,
                 dto.nombreArchivoPdf()
         );
 
-        log.info("Boleto enviado exitosamente a: {} ({})", participante.getEmail(), participante.getNroDocumento());
+        log.info("Boleto enviado exitosamente a: {} ({})", participante.getEmail(), participante.getIdentificador());
     }
 
     /**
@@ -157,13 +162,31 @@ public class BoletoService {
         return construirPdf(mapearADto(participante));
     }
 
+    /**
+     * Verifica que el evento del tenant actual tenga el módulo de boletos habilitado.
+     * Si el tenant no es resoluble (p. ej. contexto async), se omite la verificación.
+     */
+    private void validarEventoConBoletos() {
+        String tenantId = TenantContext.getCurrentTenant();
+        if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
+            return;
+        }
+        EventoEntity evento = eventoRepository.findByTenantId(tenantId).orElse(null);
+        if (evento != null && !evento.isRequiereBoletos()) {
+            throw new IllegalStateException(
+                    "El evento no tiene habilitado el módulo de boletos.");
+        }
+    }
+
     // =========================================================
     // Mapeo entidad → DTO
     // =========================================================
 
+    /**
+     * Mapea el participante a un DTO de boleto, incluyendo los datos del evento
+     * obtenidos dinámicamente desde el tenant actual (no hardcodeados).
+     */
     private BoletoParticipanteDTO mapearADto(ParticipantsEntity entity) {
-        // Usar datos reales del grupo si el participante ya fue asignado;
-        // de lo contrario, usar los valores por defecto de application.properties.
         String grupoNombre = grupoPorDefecto;
         String maestroNombre = maestroPorDefecto;
 
@@ -175,15 +198,33 @@ public class BoletoService {
             }
         }
 
+        // Obtener el evento del tenant actual para datos dinámicos del boleto
+        EventoEntity evento = resolverEventoActual();
+
         return new BoletoParticipanteDTO(
                 entity,
                 nroBusPorDefecto,
                 hotelPorDefecto,
                 nroHabitacionPorDefecto,
                 maestroNombre,
-                grupoNombre
+                grupoNombre,
+                evento  // datos dinámicos del evento
         );
     }
+
+    /**
+     * Obtiene el evento del tenant actual desde la BD.
+     * Retorna null si no hay tenant activo o si el evento no existe.
+     */
+    private EventoEntity resolverEventoActual() {
+        String tenantId = TenantContext.getCurrentTenant();
+        if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
+            return null;
+        }
+        return eventoRepository.findByTenantId(tenantId).orElse(null);
+    }
+
+
 
     // =========================================================
     // Construcción del PDF — flujo principal (OpenHTMLToPDF)
@@ -468,10 +509,10 @@ public class BoletoService {
                 </body>
                 </html>
                 """.formatted(
-                NOMBRE_EVENTO,          // %s h1
+                dto.nombreEvento(),     // %s nombre evento
                 dto.nombreCompleto(),   // %s saludo
-                FECHAS_EVENTO,          // %s fechas
-                LUGAR_EVENTO,           // %s lugar
+                dto.fechasEvento(),     // %s fechas
+                dto.lugarEvento(),      // %s lugar
                 dto.tipoDocumento(),    // %s label doc
                 dto.nroDocumento(),     // %s nro doc
                 dto.sede()              // %s sede

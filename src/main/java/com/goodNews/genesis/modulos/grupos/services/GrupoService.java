@@ -18,6 +18,11 @@ import com.goodNews.genesis.modulos.grupos.repositories.GrupoRepository;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
+import com.goodNews.genesis.shared.enums.EstadoGrupoEnum;
+import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
+import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
+import com.goodNews.genesis.core.multitenancy.TenantContext;
 
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +36,8 @@ public class GrupoService {
 
     private final GrupoRepository grupoRepository;
     private final ParticipantRepository participantRepository;
+    private final EstadoGeneralService estadoGeneralService;
+    private final EventoRepository eventoRepository;
 
     // =========================================================
     // CRUD
@@ -46,25 +53,49 @@ public class GrupoService {
      *   no aparezca como "sin grupo" en la asignación masiva).
      */
     public GrupoResponseDTO crearGrupo(GrupoRequestDTO dto) {
-        validarRangoEdad(dto.edadMinima(), dto.edadMaxima());
+        String genero = normalizarGenero(dto.genero());
+        int edadMinima = dto.edadMinima() != null ? dto.edadMinima() : 0;
+        int edadMaxima = dto.edadMaxima() != null ? dto.edadMaxima() : 99;
+        validarRangoEdad(edadMinima, edadMaxima);
 
-        ParticipantsEntity maestro = obtenerMaestroValidado(dto.maestroId(), dto.genero().name());
+        ParticipantsEntity maestro = null;
+        if (dto.maestroId() != null) {
+            maestro = obtenerMaestroValidado(dto.maestroId(), genero);
+        }
 
         GrupoEntity grupo = new GrupoEntity();
-        grupo.setNombre(dto.nombre());
-        grupo.setGenero(dto.genero());
-        grupo.setEdadMinima(dto.edadMinima());
-        grupo.setEdadMaxima(dto.edadMaxima());
+
+        // Auto-generar nombre si no se proporcionó uno
+        if (dto.nombre() == null || dto.nombre().isBlank()) {
+            long totalGrupos = grupoRepository.count();
+            if (maestro != null && maestro.getNombres() != null) {
+                grupo.setNombre("Grupo " + maestro.getNombres() + " #" + (totalGrupos + 1));
+            } else {
+                grupo.setNombre("Grupo #" + (totalGrupos + 1));
+            }
+        } else {
+            grupo.setNombre(dto.nombre().trim());
+        }
+
+        grupo.setGenero(genero);
+        grupo.setEdadMinima(edadMinima);
+        grupo.setEdadMaxima(edadMaxima);
         grupo.setCapacidadMax(dto.capacidadMax() != null ? dto.capacidadMax() : 5);
+        grupo.setCriteriosDinamicos(dto.criteriosDinamicos() != null ? dto.criteriosDinamicos() : new java.util.HashMap<>());
         grupo.setMaestro(maestro);
 
         GrupoEntity guardado = grupoRepository.save(grupo);
 
-        // Asignar al maestro a su propio grupo para que no aparezca como "sin grupo"
-        maestro.setGrupo(guardado);
-        participantRepository.save(maestro);
+        if (maestro != null) {
+            maestro.setGrupo(guardado);
+            maestro.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
+            participantRepository.save(maestro);
+            recalcularEstadoGeneral(maestro);
+            log.info("Grupo '{}' creado con maestro '{}'", guardado.getNombre(), maestro.getNombres());
+        } else {
+            log.info("Grupo '{}' creado sin maestro", guardado.getNombre());
+        }
 
-        log.info("Grupo '{}' creado con maestro '{}'", guardado.getNombre(), maestro.getNombres());
         return new GrupoResponseDTO(guardado);
     }
 
@@ -97,35 +128,51 @@ public class GrupoService {
      * - El nuevo maestro gana el grupo_id de este grupo.
      */
     public GrupoResponseDTO editarGrupo(UUID id, GrupoRequestDTO dto) {
-        validarRangoEdad(dto.edadMinima(), dto.edadMaxima());
-
         GrupoEntity grupo = encontrarGrupo(id);
+
+        int edadMinima = dto.edadMinima() != null ? dto.edadMinima() : grupo.getEdadMinima();
+        int edadMaxima = dto.edadMaxima() != null ? dto.edadMaxima() : grupo.getEdadMaxima();
+        validarRangoEdad(edadMinima, edadMaxima);
+
+        String nuevoGenero = dto.genero() != null ? normalizarGenero(dto.genero()) : grupo.getGenero();
         ParticipantsEntity maestroActual = grupo.getMaestro();
 
-        // Verificar si cambió el maestro
-        boolean cambioMaestro = maestroActual == null || !maestroActual.getId().equals(dto.maestroId());
+        UUID nuevoMaestroId = dto.maestroId();
+        boolean cambioMaestro = (maestroActual == null && nuevoMaestroId != null) ||
+                               (maestroActual != null && !maestroActual.getId().equals(nuevoMaestroId));
 
         if (cambioMaestro) {
-            ParticipantsEntity nuevoMaestro = obtenerMaestroValidado(dto.maestroId(), dto.genero().name());
-
             // Liberar al maestro anterior
             if (maestroActual != null) {
                 maestroActual.setGrupo(null);
+                maestroActual.setEstadoGrupo(EstadoGrupoEnum.PENDIENTE);
                 participantRepository.save(maestroActual);
+                recalcularEstadoGeneral(maestroActual);
+                grupo.setMaestro(null);
             }
 
-            // Asignar al nuevo maestro
-            nuevoMaestro.setGrupo(grupo);
-            participantRepository.save(nuevoMaestro);
-            grupo.setMaestro(nuevoMaestro);
+            // Asignar al nuevo maestro si existe
+            if (nuevoMaestroId != null) {
+                ParticipantsEntity nuevoMaestro = obtenerMaestroValidado(nuevoMaestroId, nuevoGenero);
+                nuevoMaestro.setGrupo(grupo);
+                nuevoMaestro.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
+                participantRepository.save(nuevoMaestro);
+                recalcularEstadoGeneral(nuevoMaestro);
+                grupo.setMaestro(nuevoMaestro);
+            }
         }
 
-        grupo.setNombre(dto.nombre());
-        grupo.setGenero(dto.genero());
-        grupo.setEdadMinima(dto.edadMinima());
-        grupo.setEdadMaxima(dto.edadMaxima());
+        if (dto.nombre() != null && !dto.nombre().isBlank()) {
+            grupo.setNombre(dto.nombre().trim());
+        }
+        grupo.setGenero(nuevoGenero);
+        grupo.setEdadMinima(edadMinima);
+        grupo.setEdadMaxima(edadMaxima);
         if (dto.capacidadMax() != null) {
             grupo.setCapacidadMax(dto.capacidadMax());
+        }
+        if (dto.criteriosDinamicos() != null) {
+            grupo.setCriteriosDinamicos(dto.criteriosDinamicos());
         }
 
         GrupoEntity actualizado = grupoRepository.save(grupo);
@@ -141,8 +188,14 @@ public class GrupoService {
 
         // Desasignar a todos los participantes del grupo
         List<ParticipantsEntity> todos = participantRepository.findByGrupoId(id);
-        todos.forEach(p -> p.setGrupo(null));
+        todos.forEach(p -> {
+            p.setGrupo(null);
+            p.setEstadoGrupo(EstadoGrupoEnum.PENDIENTE);
+        });
         participantRepository.saveAll(todos);
+
+        // Recalcular estado general para cada participante
+        todos.forEach(this::recalcularEstadoGeneral);
 
         grupoRepository.delete(grupo);
         log.info("Grupo '{}' eliminado. {} participantes desasignados.", grupo.getNombre(), todos.size());
@@ -176,7 +229,9 @@ public class GrupoService {
         }
 
         participante.setGrupo(null);
+        participante.setEstadoGrupo(EstadoGrupoEnum.PENDIENTE);
         participantRepository.save(participante);
+        recalcularEstadoGeneral(participante);
         log.info("Participante '{}' removido del grupo '{}'", participanteId, grupo.getNombre());
     }
 
@@ -205,10 +260,16 @@ public class GrupoService {
         });
 
         // Validar género
-        if (!participante.getGenero().equals(nuevoGrupo.getGenero())) {
+        if (!"MIXTO".equalsIgnoreCase(nuevoGrupo.getGenero()) && !nuevoGrupo.getGenero().equalsIgnoreCase(participante.getGenero())) {
             throw new BadRequestException(
                     "El género del participante (" + participante.getGenero() +
                     ") no coincide con el del grupo (" + nuevoGrupo.getGenero() + ").");
+        }
+
+        // Validar criterios dinámicos
+        if (!participanteCumpleCriteriosDinamicos(participante, nuevoGrupo)) {
+            throw new BadRequestException(
+                    "El participante no cumple con los criterios dinámicos configurados para el grupo '" + nuevoGrupo.getNombre() + "'.");
         }
 
         // Validar capacidad
@@ -220,7 +281,9 @@ public class GrupoService {
         }
 
         participante.setGrupo(nuevoGrupo);
+        participante.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
         participantRepository.save(participante);
+        recalcularEstadoGeneral(participante);
 
         List<ParticipantsEntity> alumnosActualizados = obtenerAlumnos(nuevoGrupo);
         return new GrupoResponseDTO(nuevoGrupo, alumnosActualizados);
@@ -250,6 +313,21 @@ public class GrupoService {
         List<ParticipantsEntity> asignados = new ArrayList<>();
         List<UUID> noAsignados = new ArrayList<>();
 
+        // Cargar TODOS los grupos una sola vez antes del bucle.
+        // La búsqueda de candidatos se hace en memoria, eliminando el problema N+1
+        // que generaba una query SQL por cada participante procesado.
+        List<GrupoEntity> todosLosGrupos = grupoRepository.findAll();
+
+        // Conteo de alumnos por grupo en memoria para evaluar capacidad sin queries adicionales
+        java.util.Map<UUID, Long> alumnosPorGrupo = new java.util.HashMap<>();
+        for (GrupoEntity g : todosLosGrupos) {
+            UUID maestroId = g.getMaestro() != null ? g.getMaestro().getId() : null;
+            long alumnos = participantRepository.findByGrupoId(g.getId()).stream()
+                    .filter(p -> maestroId == null || !p.getId().equals(maestroId))
+                    .count();
+            alumnosPorGrupo.put(g.getId(), alumnos);
+        }
+
         for (ParticipantsEntity participante : sinGrupo) {
             // Solo se asignan participantes CONFIRMADOS
             if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO) {
@@ -266,22 +344,44 @@ public class GrupoService {
 
             int edad = calcularEdad(participante.getFechaNacimiento());
 
-            List<GrupoEntity> candidatos = grupoRepository.findGruposDisponibles(
-                    participante.getGenero(), edad);
+            // Filtrar candidatos completamente en memoria (sin queries adicionales)
+            List<GrupoEntity> candidatos = todosLosGrupos.stream()
+                    .filter(g -> {
+                        if (!"MIXTO".equalsIgnoreCase(g.getGenero())
+                                && !g.getGenero().equalsIgnoreCase(participante.getGenero())) {
+                            return false;
+                        }
+                        if (edad < g.getEdadMinima() || edad > g.getEdadMaxima()) {
+                            return false;
+                        }
+                        long alumnos = alumnosPorGrupo.getOrDefault(g.getId(), 0L);
+                        if (alumnos >= g.getCapacidadMax()) {
+                            return false;
+                        }
+                        return participanteCumpleCriteriosDinamicos(participante, g);
+                    })
+                    // Estrategia de compactación: grupo más lleno con espacio disponible primero
+                    .sorted(java.util.Comparator.comparingLong(
+                            (GrupoEntity g) -> alumnosPorGrupo.getOrDefault(g.getId(), 0L)).reversed())
+                    .toList();
 
             if (candidatos.isEmpty()) {
                 noAsignados.add(participante.getId());
                 log.debug("Sin grupo para participante {} (género={}, edad={})",
                         participante.getId(), participante.getGenero(), edad);
             } else {
-                // Tomar el primero (el más lleno con espacio = estrategia de compactación)
-                participante.setGrupo(candidatos.get(0));
+                GrupoEntity grupoElegido = candidatos.get(0);
+                participante.setGrupo(grupoElegido);
+                participante.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
                 asignados.add(participante);
+                // Actualizar conteo en memoria para reflejarlo en iteraciones siguientes
+                alumnosPorGrupo.merge(grupoElegido.getId(), 1L, Long::sum);
             }
         }
 
         if (!asignados.isEmpty()) {
             participantRepository.saveAll(asignados);
+            asignados.forEach(this::recalcularEstadoGeneral);
         }
 
         log.info("Asignación masiva completada. Asignados: {}, Sin grupo: {}",
@@ -290,9 +390,35 @@ public class GrupoService {
         return new AsignacionResultadoDTO(asignados.size(), noAsignados.size(), noAsignados);
     }
 
+
     // =========================================================
     // Helpers privados
     // =========================================================
+
+    private boolean participanteCumpleCriteriosDinamicos(ParticipantsEntity p, GrupoEntity g) {
+        if (g.getCriteriosDinamicos() == null || g.getCriteriosDinamicos().isEmpty()) {
+            return true;
+        }
+        java.util.Map<String, Object> respuestas = p.getRespuestasDinamicas();
+        if (respuestas == null) {
+            return false;
+        }
+
+        for (java.util.Map.Entry<String, Object> entry : g.getCriteriosDinamicos().entrySet()) {
+            String llave = entry.getKey();
+            Object valorEsperado = entry.getValue();
+
+            if (valorEsperado == null || valorEsperado.toString().trim().isEmpty()) {
+                continue; // Criterio no configurado o vacío, se ignora
+            }
+
+            Object valorParticipante = respuestas.get(llave);
+            if (valorParticipante == null || !valorEsperado.toString().equalsIgnoreCase(valorParticipante.toString())) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     private GrupoEntity encontrarGrupo(UUID id) {
         return grupoRepository.findById(id)
@@ -314,11 +440,11 @@ public class GrupoService {
         // Solo participantes CONFIRMADOS pueden ser maestros
         validarEstadoConfirmado(maestro, "maestro");
 
-        if (maestro.getGenero() == null || !maestro.getGenero().name().equals(generoGrupo)) {
+        if (maestro.getGenero() == null || (!"MIXTO".equals(generoGrupo) && !maestro.getGenero().equals(generoGrupo))) {
             throw new BadRequestException(
-                    "El maestro debe ser del mismo género que el grupo. " +
+                    "El maestro debe ser del mismo género que el grupo (o grupo Mixto). " +
                     "Género del grupo: " + generoGrupo +
-                    ", Género del maestro: " + (maestro.getGenero() != null ? maestro.getGenero().name() : "no definido"));
+                    ", Género del maestro: " + (maestro.getGenero() != null ? maestro.getGenero() : "no definido"));
         }
 
         // Verificar que no sea maestro de otro grupo
@@ -352,6 +478,18 @@ public class GrupoService {
     }
 
     /**
+     * Normaliza el género del grupo.
+     * Si no se envía (formulario del evento sin campo de género), el grupo es
+     * MIXTO, es decir, acepta participantes de cualquier género.
+     */
+    private String normalizarGenero(String genero) {
+        if (genero == null || genero.isBlank()) {
+            return "MIXTO";
+        }
+        return genero.trim().toUpperCase();
+    }
+
+    /**
      * Retorna los alumnos del grupo, excluyendo al maestro de la lista.
      */
     private List<ParticipantsEntity> obtenerAlumnos(GrupoEntity grupo) {
@@ -363,9 +501,23 @@ public class GrupoService {
     }
 
     /**
+     * Recalcula el estado general de un participante según los módulos habilitados del evento.
+     */
+    private void recalcularEstadoGeneral(ParticipantsEntity participante) {
+        String tenantId = TenantContext.getCurrentTenant();
+        EventoEntity evento = (tenantId != null && !tenantId.equals(TenantContext.DEFAULT_TENANT))
+                ? eventoRepository.findByTenantId(tenantId).orElse(null)
+                : null;
+        if (evento != null) {
+            estadoGeneralService.recalcular(participante, evento);
+        }
+    }
+
+    /**
      * Calcula la edad en años completos a partir de la fecha de nacimiento.
      */
     private int calcularEdad(LocalDate fechaNacimiento) {
         return Period.between(fechaNacimiento, LocalDate.now()).getYears();
     }
 }
+

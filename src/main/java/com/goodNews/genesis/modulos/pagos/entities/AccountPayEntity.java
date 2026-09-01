@@ -22,6 +22,16 @@ public class AccountPayEntity {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    /**
+     * Campo de control para Optimistic Locking (JPA/Hibernate).
+     * Previene la condición de carrera (Lost Update) en pagos concurrentes:
+     * si dos hilos leen el mismo saldo y ambos intentan guardar, el segundo
+     * recibirá OptimisticLockException y deberá reintentar.
+     */
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version = 0L;
+
     @Column( name = "tarifa_congelada")
     private Double tarifaCongelada;
 
@@ -51,5 +61,9 @@ public class AccountPayEntity {
         if(this.totalAbonado == null){
             this.totalAbonado = 0.0;
         }
+        if(this.version == null){
+            this.version = 0L;
+        }
     }
 }
+

@@ -20,6 +20,7 @@ import com.goodNews.genesis.modulos.viajes.dtos.VerificacionResponseDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteAdminDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteResponseDTO;
+import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteSinGrupoDTO;
 import com.goodNews.genesis.modulos.participantes.services.ParticipantService;
 
 import jakarta.validation.Valid;
@@ -39,6 +40,15 @@ public class ParticipantController {
 	public ResponseEntity<List<ParticipanteAdminDTO>> listarTodos() {
 		List<ParticipanteAdminDTO> participantes = service.listarTodos();
 		return ResponseEntity.ok(participantes);
+	}
+
+	// ==========================================================
+	// 2. ENDPOINT : Listar participantes SIN grupo (Admin)
+	// Respeta el tenant via X-Tenant-ID header.
+	// ==========================================================
+	@GetMapping("/sin-grupo")
+	public ResponseEntity<List<ParticipanteSinGrupoDTO>> listarSinGrupo() {
+		return ResponseEntity.ok(service.listarSinGrupo());
 	}
 
 	// ==========================================================
