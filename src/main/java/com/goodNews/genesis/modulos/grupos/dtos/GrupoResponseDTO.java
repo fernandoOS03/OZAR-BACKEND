@@ -1,6 +1,7 @@
 package com.goodNews.genesis.modulos.grupos.dtos;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.goodNews.genesis.modulos.grupos.entities.GrupoEntity;
@@ -17,16 +18,35 @@ public record GrupoResponseDTO(
         Integer edadMinima,
         Integer edadMaxima,
         Integer capacidadMax,
+        Map<String, Object> criteriosDinamicos,
         Integer alumnosActuales,
         UUID maestroId,
         String maestroNombre,
         List<MiembroDTO> miembros
 ) {
 
-    // DTO interno para cada alumno del grupo
-    public record MiembroDTO(UUID id, String nombres, String apellidos, String nroDocumento) {
+    // DTO interno para cada alumno del grupo.
+    // Incluye pais, genero y fechaNacimiento para mostrar el mismo
+    // bloque de información de participante en todos los módulos.
+    public record MiembroDTO(
+            UUID id,
+            String nombres,
+            String apellidos,
+            String nroDocumento,
+            String pais,
+            String genero,
+            java.time.LocalDate fechaNacimiento
+    ) {
         public MiembroDTO(ParticipantsEntity p) {
-            this(p.getId(), p.getNombres(), p.getApellidos(), p.getNroDocumento());
+            this(
+                    p.getId(),
+                    p.getNombres(),
+                    p.getApellidos(),
+                    p.getIdentificador(),
+                    p.getPais(),
+                    p.getGenero(),
+                    p.getFechaNacimiento()
+            );
         }
     }
 
@@ -39,6 +59,7 @@ public record GrupoResponseDTO(
                 grupo.getEdadMinima(),
                 grupo.getEdadMaxima(),
                 grupo.getCapacidadMax(),
+                grupo.getCriteriosDinamicos(),
                 calcularAlumnos(grupo),
                 maestroId(grupo),
                 maestroNombre(grupo),
@@ -55,6 +76,7 @@ public record GrupoResponseDTO(
                 grupo.getEdadMinima(),
                 grupo.getEdadMaxima(),
                 grupo.getCapacidadMax(),
+                grupo.getCriteriosDinamicos(),
                 alumnos.size(),
                 maestroId(grupo),
                 maestroNombre(grupo),
@@ -70,7 +92,7 @@ public record GrupoResponseDTO(
     // =========================================================
 
     private static String generoName(GrupoEntity g) {
-        return g.getGenero() != null ? g.getGenero().name() : null;
+        return g.getGenero();
     }
 
     private static UUID maestroId(GrupoEntity g) {

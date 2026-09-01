@@ -10,7 +10,6 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.goodNews.genesis.modulos.grupos.entities.GrupoEntity;
-import com.goodNews.genesis.shared.enums.GenerosEnum;
 
 @Repository
 public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
@@ -19,13 +18,13 @@ public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
     Optional<GrupoEntity> findByMaestroId(UUID maestroId);
 
     // Buscar grupos por género (útil para asignación automática)
-    List<GrupoEntity> findByGenero(GenerosEnum genero);
+    List<GrupoEntity> findByGenero(String genero);
 
     // Grupos con capacidad disponible: cuenta alumnos (excluye maestro) < capacidadMax
     // Se usa en la asignación automática para filtrar grupos llenos
     @Query("""
             SELECT g FROM GrupoEntity g
-            WHERE g.genero = :genero
+            WHERE (g.genero = :genero OR g.genero = 'MIXTO')
             AND g.edadMinima <= :edad
             AND g.edadMaxima >= :edad
             AND (
@@ -39,5 +38,5 @@ public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
                 AND (g.maestro IS NULL OR p.id <> g.maestro.id)
             ) DESC
             """)
-    List<GrupoEntity> findGruposDisponibles(@Param("genero") GenerosEnum genero, @Param("edad") int edad);
+    List<GrupoEntity> findGruposDisponibles(@Param("genero") String genero, @Param("edad") int edad);
 }

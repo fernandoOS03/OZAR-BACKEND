@@ -1,0 +1,2 @@
+ALTER TABLE hoteles DROP COLUMN IF EXISTS estrellas;
+ALTER TABLE habitaciones DROP COLUMN IF EXISTS tipo;

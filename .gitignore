@@ -1,39 +1,48 @@
---- JAVA / SPRING BOOT ---
-
-backend/target/
-backend/.mvn/
-backend/mvnw
-backend/mvnw.cmd
-backend//*.class
-backend/.settings/
-backend/.classpath
-backend/.project
-backend/.metadata/
-*.log
-HELP.md
+# ==========================================
+# Java / Maven / Spring Boot
+# ==========================================
 target/
+*.class
+*.jar
+*.war
+*.ear
+*.log
 .mvn/wrapper/maven-wrapper.jar
-!/src/main//target/
+!/src/main/**/target/
 !/src/test/**/target/
+
+# ==========================================
+# IDEs and Editors
+# ==========================================
 .idea/
-
-STS
-
-.apt_generated
+*.iml
+*.iws
+*.ipr
+.vscode/
+.junie/
+.settings/
 .classpath
-.factorypath
 .project
-.settings
+.factorypath
+.apt_generated
 .springBeans
 .sts4-cache
+/.metadata/
 
+# ==========================================
+# Environment & Sensitive Configs
+# ==========================================
+*.env
+*.env.local
+*.env.*.local
+*.pem
+*.key
+src/main/resources/application.properties
+!src/main/resources/application.properties.example
 
-VS Code
-
-
-
---- SISTEMA ---
-
+# ==========================================
+# OS Files
+# ==========================================
 .DS_Store
 Thumbs.db
-/.metadata/
+Desktop.ini

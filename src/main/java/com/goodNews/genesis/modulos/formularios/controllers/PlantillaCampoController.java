@@ -1,0 +1,28 @@
+package com.goodNews.genesis.modulos.formularios.controllers;
+
+import java.util.List;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.goodNews.genesis.modulos.formularios.dtos.PlantillaCampoDTO;
+import com.goodNews.genesis.modulos.formularios.services.PlantillaCampoService;
+
+import lombok.RequiredArgsConstructor;
+
+@RestController
+@RequestMapping("/api/v1/plantillas-campo")
+@RequiredArgsConstructor
+public class PlantillaCampoController {
+
+    private final PlantillaCampoService plantillaCampoService;
+
+    @GetMapping
+    public ResponseEntity<List<PlantillaCampoDTO>> obtenerTodas(
+            @RequestParam(required = false) String modulo) {
+        return ResponseEntity.ok(plantillaCampoService.obtenerPorModulo(modulo));
+    }
+}

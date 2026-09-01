@@ -1,0 +1,26 @@
+[
+  {
+    "codigo": "DNI",
+    "etiqueta": "DNI (Documento Nacional de Identidad)",
+    "patron": "^[0-9]{8}$",
+    "minLongitud": 8,
+    "maxLongitud": 8,
+    "mensajeError": "El DNI debe contener exactamente 8 dígitos numéricos."
+  },
+  {
+    "codigo": "CE",
+    "etiqueta": "Carnet de Extranjería (C.E.)",
+    "patron": "^[a-zA-Z0-9]{9}$",
+    "minLongitud": 9,
+    "maxLongitud": 9,
+    "mensajeError": "El Carnet de Extranjería debe tener exactamente 9 caracteres alfanuméricos."
+  },
+  {
+    "codigo": "PASAPORTE",
+    "etiqueta": "Pasaporte",
+    "patron": "^[a-zA-Z0-9]{6,12}$",
+    "minLongitud": 6,
+    "maxLongitud": 12,
+    "mensajeError": "El Pasaporte debe contener entre 6 y 12 caracteres alfanuméricos sin espacios."
+  }
+]

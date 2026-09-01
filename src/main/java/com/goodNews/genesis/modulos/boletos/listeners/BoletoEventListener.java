@@ -19,6 +19,11 @@ public class BoletoEventListener {
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleParticipanteConfirmadoEvent(ParticipanteConfirmadoEvent event) {
+        if (!event.isRequiereBoletos()) {
+            log.info("Evento sin módulo de boletos habilitado. Se omite envío de boleto para el participante {}",
+                    event.getParticipanteId());
+            return;
+        }
         log.info("Evento recibido: Participante confirmado {}. Iniciando envío de boleto PDF...", event.getParticipanteId());
         try {
             boletoService.enviarBoletoIndividual(event.getParticipanteId());

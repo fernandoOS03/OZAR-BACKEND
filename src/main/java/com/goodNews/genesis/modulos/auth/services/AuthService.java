@@ -32,21 +32,15 @@ public class AuthService {
         // Se prepara el formato de envio al frontend
         UserResponse datosUsuario = new UserResponse(
                 usuario.getUserId(),
-                usuario.getName(),
-                usuario.getEmail(),
-                usuario.getRol(),
-                usuario.getEstado(),
-                usuario.getPais()
+                usuario.getNombre(),
+                usuario.getEmail()
         );
 
         // Generamos el token
         Map<String, Object> datosExtra = new HashMap<>();
-        datosExtra.put("rol", usuario.getRol().name());
         datosExtra.put("userId", usuario.getUserId().toString());
-        datosExtra.put("pais", usuario.getPais());
 
         String token = jwtUtil.generarToken(usuario.getEmail(), datosExtra);
-        //System.out.println("Token: " + token);
 
         return new LoginAdminResponseDTO(token, datosUsuario);
     }

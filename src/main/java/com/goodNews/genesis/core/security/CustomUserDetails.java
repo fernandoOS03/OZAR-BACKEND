@@ -1,6 +1,5 @@
 package com.goodNews.genesis.core.security;
 
-import com.goodNews.genesis.shared.enums.UsersEnum;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -12,19 +11,15 @@ import java.util.UUID;
 public class CustomUserDetails implements UserDetails {
     private final UUID userId;
     private final String email;
-    private final UsersEnum rol;
-    private final String pais;
 
-    public CustomUserDetails(UUID userId, String email, UsersEnum rol, String pais) {
+    public CustomUserDetails(UUID userId, String email) {
         this.userId = userId;
         this.email = email;
-        this.rol = rol;
-        this.pais = pais;
     }
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return Collections.singletonList(new SimpleGrantedAuthority(rol.name()));
+        return Collections.singletonList(new SimpleGrantedAuthority("ROLE_USER"));
     }
 
     @Override
@@ -39,14 +34,6 @@ public class CustomUserDetails implements UserDetails {
 
     public UUID getUserId() {
         return userId;
-    }
-
-    public UsersEnum getRol() {
-        return rol;
-    }
-
-    public String getPais() {
-        return pais;
     }
 
     @Override

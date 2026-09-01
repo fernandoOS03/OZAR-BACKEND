@@ -1,6 +1,6 @@
 package com.goodNews.genesis.modulos.usuarios.controllers;
 
-import com.goodNews.genesis.modulos.usuarios.dtos.UserRequest;
+import com.goodNews.genesis.modulos.usuarios.dtos.UserRegisterRequest;
 import com.goodNews.genesis.modulos.auth.dtos.UserResponse;
 import com.goodNews.genesis.modulos.usuarios.dtos.UserListResponse;
 import com.goodNews.genesis.modulos.usuarios.services.UserService;
@@ -21,16 +21,16 @@ import lombok.RequiredArgsConstructor;
 import java.util.List;
 
 @RestController
-@RequestMapping("api/usuarios")
+@RequestMapping("/api/usuarios")
 @RequiredArgsConstructor
 public class UserController {
 
     private final UserService userService;
 
-    // Endpoint para registrar un nuevo usuario
-    @PostMapping("/registrar")
-    public ResponseEntity<UserResponse> crearUsuario(@RequestBody @Valid UserRequest request) {
-        UserResponse response = userService.crearUsuario(request);
+    // Endpoint público para registrar un nuevo usuario
+    @PostMapping
+    public ResponseEntity<UserResponse> registrarUsuario(@RequestBody @Valid UserRegisterRequest request) {
+        UserResponse response = userService.registrarUsuarioPublico(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
@@ -41,10 +41,10 @@ public class UserController {
         return ResponseEntity.ok(response);
     }
 
-    // Endpoint para cambiar el estado del usuario (soft delete)
-    @PutMapping("/{id}/estado")
-    public ResponseEntity<Void> cambiarEstado(@PathVariable java.util.UUID id, @RequestParam Integer estado) {
-        userService.cambiarEstado(id, estado);
+    // Endpoint para cambiar el estado del usuario (soft delete) — busca por email
+    @PutMapping("/{email}/estado")
+    public ResponseEntity<Void> cambiarEstado(@PathVariable String email, @RequestParam Integer estado) {
+        userService.cambiarEstado(email, estado);
         return ResponseEntity.ok().build();
     }
 }

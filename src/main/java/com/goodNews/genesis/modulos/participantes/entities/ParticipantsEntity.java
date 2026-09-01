@@ -7,17 +7,14 @@ import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
-
-import com.goodNews.genesis.shared.enums.CargosEnum;
-import com.goodNews.genesis.shared.enums.CondParticipanteEnum;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
+import com.goodNews.genesis.shared.enums.EstadoGrupoEnum;
+import com.goodNews.genesis.shared.enums.EstadoHospedajeEnum;
 import com.goodNews.genesis.shared.enums.EstadoPagoEnum;
 import com.goodNews.genesis.shared.enums.EstadoTransporteEnum;
-import com.goodNews.genesis.shared.enums.GenerosEnum;
-import com.goodNews.genesis.shared.enums.SedesEnum;
-import com.goodNews.genesis.shared.enums.TallaPolosEnum;
 
 import com.goodNews.genesis.modulos.grupos.entities.GrupoEntity;
+import com.goodNews.genesis.modulos.hoteles.entities.HabitacionEntity;
 
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -50,62 +47,88 @@ public class ParticipantsEntity {
 	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
 
-	@NotBlank
-	@Column(name = "tipo_documento", nullable = false, length = 20)
-	private String tipoDocumento;
+	@org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+	@Column(name = "respuestas_dinamicas", columnDefinition = "jsonb")
+	private java.util.Map<String, Object> respuestasDinamicas = new java.util.HashMap<>();
 
-	@NotBlank
-	@Column(name = "nmro_documento", unique = true, length = 20, nullable = false)
-	private String nroDocumento;
+	// Helper methods
+	/**
+	 * Resuelve un valor de respuestasDinamicas por su llave canónica.
+	 * Si no existe la llave exacta, busca una llave prefijada generada por el
+	 * FormBuilder de la administración (ej: "key_1786033324323_0_nombres")
+	 * que termine en "_&lt;llaveCanonica&gt;".
+	 */
+	private Object buscarValor(String... llaves) {
+		if (respuestasDinamicas == null || respuestasDinamicas.isEmpty()) return null;
+		for (String k : llaves) {
+			if (respuestasDinamicas.containsKey(k)) return respuestasDinamicas.get(k);
+		}
+		for (String llave : llaves) {
+			String sufijo = "_" + llave;
+			for (java.util.Map.Entry<String, Object> e : respuestasDinamicas.entrySet()) {
+				if (e.getKey().endsWith(sufijo)) return e.getValue();
+			}
+		}
+		return null;
+	}
 
-	@NotBlank
-	@Column(length = 100, nullable = false)
-	private String nombres;
+	public String getIdentificador() {
+		Object val = buscarValor("nroDocumento", "numeroDocumento", "documentoIdentidad", "documento", "identificador");
+		return val != null ? String.valueOf(val) : null;
+	}
 
-	@NotBlank
-	@Column(length = 100, nullable = false)
-	private String apellidos;
+	public String getTipoDocumento() {
+		Object val = buscarValor("tipoDocumento", "tipoDoc", "tipo_documento");
+		return val != null ? String.valueOf(val) : null;
+	}
 
-	@NotNull
-	@Enumerated(EnumType.STRING)
-	@Column(length = 20, nullable = false)
-	private GenerosEnum genero;
+	public String getEmail() {
+		Object val = buscarValor("email");
+		return val != null ? String.valueOf(val) : null;
+	}
 
-	@NotNull
-	@Column(name = "fecha_nacimiento", nullable = false)
-	private LocalDate fechaNacimiento;
+	public String getNombres() {
+		Object val = buscarValor("nombres");
+		return val != null ? String.valueOf(val) : null;
+	}
 
-	@NotBlank
-	@Email
-	@Column(length = 100, nullable = false)
-	private String email;
+	public String getApellidos() {
+		Object val = buscarValor("apellidos");
+		return val != null ? String.valueOf(val) : null;
+	}
 
-	@NotBlank
-	@Column(length = 20)
-	private String telefono;
+	public String getPais() {
+		Object val = buscarValor("pais");
+		return val != null ? String.valueOf(val) : null;
+	}
 
-	@NotBlank
-	@Column(length = 30, nullable = false)
-	private String pais;
+	public String getGenero() {
+		Object val = buscarValor("genero");
+		return val != null ? String.valueOf(val) : null;
+	}
 
-	@Enumerated(EnumType.STRING)
-	@Column(length = 50)
-	private SedesEnum sede;
+	public String getTelefono() {
+		Object val = buscarValor("telefono", "celular");
+		return val != null ? String.valueOf(val) : null;
+	}
 
-	@NotNull
-	@Enumerated(EnumType.STRING)
-	@Column(name = "talla_polo", length = 5, nullable = false)
-	private TallaPolosEnum tallaPolo;
+	public java.time.LocalDate getFechaNacimiento() {
+		Object fechaRaw = buscarValor("fechaNacimiento", "fecha_nacimiento", "birthdate");
+		if (fechaRaw != null) {
+			try {
+				String raw = String.valueOf(fechaRaw).trim();
+				if (raw.contains("T")) {
+					raw = raw.split("T")[0];
+				}
+				return java.time.LocalDate.parse(raw);
+			} catch (Exception e) {
+				return null;
+			}
+		}
+		return null;
+	}
 
-	@NotNull
-	@Enumerated(EnumType.STRING) // Esto porque los enum en la db son representados con 0 para la primera opcion
-									// 1 para la segunda, esto guarda el texto plano
-	@Column(name = "condicion_participacion", length = 10)
-	private CondParticipanteEnum condParticipacion;
 
-	@Enumerated(EnumType.STRING)
-	@Column(name = "rol")
-	private CargosEnum rol;
 
 	@Enumerated(EnumType.STRING)
 	@Column(name = "estado_pago", length = 30)
@@ -114,6 +137,14 @@ public class ParticipantsEntity {
 	@Enumerated(EnumType.STRING)
 	@Column(name = "estado_transporte", length = 30)
 	private EstadoTransporteEnum estadoTransporte;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "estado_grupo", length = 30)
+	private EstadoGrupoEnum estadoGrupo;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "estado_hospedaje", length = 30)
+	private EstadoHospedajeEnum estadoHospedaje;
 
 	@Enumerated(EnumType.STRING)
 	@Column(name = "estado_general", length = 30)
@@ -137,6 +168,11 @@ public class ParticipantsEntity {
 	@JoinColumn(name = "grupo_id")
 	private GrupoEntity grupo;
 
+	// Relacion con la habitacion asignada (nullable: null = sin habitacion aún)
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "habitacion_id")
+	private HabitacionEntity habitacion;
+
 	// Esto asigna la fecha actual al registrar el participante
 	// Ademas se le asigna un estado por defecto en caso no se asigne uno
 	@PrePersist
@@ -146,31 +182,19 @@ public class ParticipantsEntity {
 			this.codigoViaje = generarCodigoViaje();
 		}
 		if (this.estadoGeneral == null) {
-			this.estadoGeneral = EstadoGeneralEnum.PRE_INSCRITO;
+			this.estadoGeneral = EstadoGeneralEnum.INSCRITO;
 		}
 		if (this.estadoPago == null) {
 			this.estadoPago = EstadoPagoEnum.PENDIENTE;
 		}
 		if (this.estadoTransporte == null) {
-			if (this.sede != null && this.sede.isLima()) {
-				this.estadoTransporte = EstadoTransporteEnum.NO_APLICA;
-			} else {
-				this.estadoTransporte = EstadoTransporteEnum.PENDIENTE;
-			}
+			this.estadoTransporte = EstadoTransporteEnum.PENDIENTE;
 		}
-		actualizarEstadoGeneral();
-	}
-
-	public void actualizarEstadoGeneral() {
-		if (this.sede == null || this.estadoPago == null || this.estadoTransporte == null) {
-			return;
+		if (this.estadoGrupo == null) {
+			this.estadoGrupo = EstadoGrupoEnum.PENDIENTE;
 		}
-		if (this.sede.isLima() && this.estadoPago == EstadoPagoEnum.COMPLETADO) {
-			this.estadoGeneral = EstadoGeneralEnum.CONFIRMADO;
-		} else if (!this.sede.isLima() && this.estadoPago == EstadoPagoEnum.COMPLETADO && this.estadoTransporte == EstadoTransporteEnum.ASIGNADO) {
-			this.estadoGeneral = EstadoGeneralEnum.CONFIRMADO;
-		} else {
-			this.estadoGeneral = EstadoGeneralEnum.PRE_INSCRITO;
+		if (this.estadoHospedaje == null) {
+			this.estadoHospedaje = EstadoHospedajeEnum.PENDIENTE;
 		}
 	}
 

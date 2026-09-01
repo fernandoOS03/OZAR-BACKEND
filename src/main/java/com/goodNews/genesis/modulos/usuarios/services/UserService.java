@@ -1,6 +1,6 @@
 package com.goodNews.genesis.modulos.usuarios.services;
 
-import com.goodNews.genesis.modulos.usuarios.dtos.UserRequest;
+import com.goodNews.genesis.modulos.usuarios.dtos.UserRegisterRequest;
 import com.goodNews.genesis.modulos.auth.dtos.UserResponse;
 import com.goodNews.genesis.modulos.usuarios.dtos.UserListResponse;
 import com.goodNews.genesis.modulos.usuarios.entities.UsersEntity;
@@ -18,28 +18,25 @@ public class UserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
-    public UserResponse crearUsuario(UserRequest dto) {
+    public UserResponse registrarUsuarioPublico(UserRegisterRequest dto) {
         if (userRepository.findByEmail(dto.email()).isPresent()) {
             throw new BadRequestException("El correo ya está registrado");
         }
 
         UsersEntity newUser = new UsersEntity();
-
-        newUser.setName(dto.nombre());
+        newUser.setNombre(dto.nombre());
+        newUser.setApellidos(dto.apellidos());
+        newUser.setFechaNacimiento(dto.fechaNacimiento());
+        newUser.setGenero(dto.genero());
         newUser.setEmail(dto.email());
         newUser.setPassword(passwordEncoder.encode(dto.password()));
-        newUser.setRol(dto.rol());
-        newUser.setPais(dto.pais());
-        newUser.setEstado(dto.estado());
+        newUser.setEstado(1);
 
         UsersEntity savedUser = userRepository.save(newUser);
         return new UserResponse(
                 savedUser.getUserId(),
-                savedUser.getName(),
-                savedUser.getEmail(),
-                savedUser.getRol(),
-                savedUser.getEstado(),
-                savedUser.getPais()
+                savedUser.getNombre(),
+                savedUser.getEmail()
         );
     }
 
@@ -48,18 +45,15 @@ public class UserService {
         return usuarios.stream()
                 .map(user -> new UserListResponse(
                         user.getUserId(),
-                        user.getName(),
+                        user.getNombre(),
                         user.getEmail(),
-                        null,
-                        user.getRol(),
-                        user.getPais(),
                         user.getEstado()
                 ))
                 .toList();
     }
 
-    public void cambiarEstado(java.util.UUID id, Integer estado) {
-        UsersEntity user = userRepository.findById(id)
+    public void cambiarEstado(String email, Integer estado) {
+        UsersEntity user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new BadRequestException("Usuario no encontrado"));
         user.setEstado(estado);
         userRepository.save(user);

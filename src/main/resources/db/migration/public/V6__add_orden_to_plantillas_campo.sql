@@ -1,0 +1,1 @@
+ALTER TABLE public.plantillas_campo ADD COLUMN IF NOT EXISTS orden INT NOT NULL DEFAULT 0;
