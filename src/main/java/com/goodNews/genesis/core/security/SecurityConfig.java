@@ -41,6 +41,10 @@ public class SecurityConfig {
 				.csrf(csrf -> csrf.disable())
 				.authorizeHttpRequests(auth -> auth
 						.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+						.requestMatchers("/swagger-ui.html").permitAll()
+						.requestMatchers("/v3/api-docs").permitAll()
+						.requestMatchers("/v3/api-docs/**").permitAll()
+						.requestMatchers("/swagger-ui/**").permitAll()
 						.requestMatchers(HttpMethod.POST, "/auth").permitAll()
 						.requestMatchers(HttpMethod.POST, "/api/scanner/auth").permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/formularios/campos").permitAll()
@@ -78,7 +82,7 @@ public class SecurityConfig {
 	// Hasheador (Función hash unidireccional)
 	// ==========================================================
 	@Bean
-	public PasswordEncoder passwordEncoder(){
-		return  new BCryptPasswordEncoder();
+	public PasswordEncoder passwordEncoder() {
+		return new BCryptPasswordEncoder();
 	}
 }
