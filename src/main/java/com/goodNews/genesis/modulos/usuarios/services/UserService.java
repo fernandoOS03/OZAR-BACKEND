@@ -1,61 +1,65 @@
 package com.goodNews.genesis.modulos.usuarios.services;
 
-import com.goodNews.genesis.modulos.usuarios.dtos.UserRegisterRequest;
-import com.goodNews.genesis.modulos.auth.dtos.UserResponse;
-import com.goodNews.genesis.modulos.usuarios.dtos.UserListResponse;
-import com.goodNews.genesis.modulos.usuarios.entities.UsersEntity;
-import com.goodNews.genesis.modulos.usuarios.repositories.UserRepository;
-import com.goodNews.genesis.core.exceptions.BadRequestException;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.stereotype.Service;
 
-import java.util.List;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.UUID;
+
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+import com.goodNews.genesis.modulos.auth.dtos.UserResponse;
+import com.goodNews.genesis.core.exceptions.BadRequestException;
+import com.goodNews.genesis.modulos.usuarios.entities.UsersEntity;
+import com.goodNews.genesis.modulos.usuarios.dtos.UserRegisterRequest;
+import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
+import com.goodNews.genesis.modulos.usuarios.repositories.UserRepository;
+
+import com.goodNews.genesis.modulos.usuarios.enums.EstadoUsuario;
 
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class UserService {
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
+    @Transactional
     public UserResponse registrarUsuarioPublico(UserRegisterRequest dto) {
-        if (userRepository.findByEmail(dto.email()).isPresent()) {
+        String email = dto.email().trim().toLowerCase();
+
+        if (userRepository.findByEmail(email).isPresent()) {
             throw new BadRequestException("El correo ya está registrado");
         }
 
-        UsersEntity newUser = new UsersEntity();
-        newUser.setNombre(dto.nombre());
-        newUser.setApellidos(dto.apellidos());
-        newUser.setFechaNacimiento(dto.fechaNacimiento());
-        newUser.setGenero(dto.genero());
-        newUser.setEmail(dto.email());
-        newUser.setPassword(passwordEncoder.encode(dto.password()));
-        newUser.setEstado(1);
+        UsersEntity newUser = UsersEntity.builder()
+                .nombre(dto.nombre().trim())
+                .apellidos(dto.apellidos())
+                .fechaNacimiento(dto.fechaNacimiento())
+                .genero(dto.genero())
+                .email(email)
+                .password(passwordEncoder.encode(dto.password()))
+                .rol("PUBLICO")
+                .estado(EstadoUsuario.ACTIVO.getCodigo())
+                .build();
 
         UsersEntity savedUser = userRepository.save(newUser);
         return new UserResponse(
                 savedUser.getUserId(),
                 savedUser.getNombre(),
-                savedUser.getEmail()
-        );
+                savedUser.getEmail());
     }
 
-    public List<UserListResponse> listarUsuarios() {
-        List<UsersEntity> usuarios = userRepository.findAll();
-        return usuarios.stream()
-                .map(user -> new UserListResponse(
-                        user.getUserId(),
-                        user.getNombre(),
-                        user.getEmail(),
-                        user.getEstado()
-                ))
-                .toList();
-    }
+    @Transactional
+    public void cambiarEstado(UUID userId, Integer estadoCodigo) {
+        // Validar que el código de estado sea válido
+        EstadoUsuario estado = EstadoUsuario.fromCodigo(estadoCodigo);
 
-    public void cambiarEstado(String email, Integer estado) {
-        UsersEntity user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new BadRequestException("Usuario no encontrado"));
-        user.setEstado(estado);
+        UsersEntity user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
+        user.setEstado(estado.getCodigo());
         userRepository.save(user);
     }
 }
