@@ -8,13 +8,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.formularios.dtos.PlantillaCampoDTO;
 import com.goodNews.genesis.modulos.formularios.services.PlantillaCampoService;
 
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/api/v1/plantillas-campo")
+@RequestMapping(ApiRoutes.API_V1 + "/plantillas-campo")
 @RequiredArgsConstructor
 public class PlantillaCampoController {
 

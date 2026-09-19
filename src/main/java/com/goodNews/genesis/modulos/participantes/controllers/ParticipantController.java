@@ -21,13 +21,14 @@ import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteAdminDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteResponseDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteSinGrupoDTO;
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.participantes.services.ParticipantService;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("api/v1/participantes")
+@RequestMapping(ApiRoutes.API_V1 + "/participantes")
 @RequiredArgsConstructor
 public class ParticipantController {
 

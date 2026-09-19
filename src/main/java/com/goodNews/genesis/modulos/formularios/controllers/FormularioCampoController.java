@@ -1,6 +1,7 @@
 package com.goodNews.genesis.modulos.formularios.controllers;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.formularios.dtos.DesdePlantillaRequestDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoRequestDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoResponseDTO;
@@ -22,7 +24,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/api/formularios/campos")
+@RequestMapping(ApiRoutes.API_V1 + "/formularios/campos")
 @RequiredArgsConstructor
 public class FormularioCampoController {
 
@@ -66,7 +68,7 @@ public class FormularioCampoController {
     }
 
     @PostMapping("/reorder")
-    public ResponseEntity<Void> reordenarCampos(@RequestBody java.util.Map<String, List<UUID>> body) {
+    public ResponseEntity<Void> reordenarCampos(@RequestBody Map<String, List<UUID>> body) {
         service.reordenarCampos(body.getOrDefault("ids", List.of()));
         return ResponseEntity.ok().build();
     }

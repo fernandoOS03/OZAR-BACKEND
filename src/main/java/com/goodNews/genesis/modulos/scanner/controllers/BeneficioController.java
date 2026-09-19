@@ -17,13 +17,14 @@ import org.springframework.web.bind.annotation.RestController;
 import com.goodNews.genesis.modulos.scanner.dtos.ActualizarBeneficioRequestDTO;
 import com.goodNews.genesis.modulos.scanner.dtos.BeneficioResponseDTO;
 import com.goodNews.genesis.modulos.scanner.dtos.CrearBeneficioRequestDTO;
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.scanner.services.BeneficioService;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/api/scanner")
+@RequestMapping(ApiRoutes.API_V1 + "/scanner")
 @RequiredArgsConstructor
 public class BeneficioController {
 
@@ -32,7 +33,7 @@ public class BeneficioController {
     /**
      * Crea un nuevo beneficio entregable asignado a un evento específico.
      *
-     * POST /api/scanner/eventos/{eventoId}/beneficios
+     * POST /api/v1/scanner/eventos/{eventoId}/beneficios
      */
     @PostMapping("/eventos/{eventoId}/beneficios")
     public ResponseEntity<BeneficioResponseDTO> crearBeneficio(
@@ -45,7 +46,7 @@ public class BeneficioController {
     /**
      * Obtiene la lista de todos los beneficios configurados para un evento (activos e inactivos).
      *
-     * GET /api/scanner/eventos/{eventoId}/beneficios
+     * GET /api/v1/scanner/eventos/{eventoId}/beneficios
      */
     @GetMapping("/eventos/{eventoId}/beneficios")
     public ResponseEntity<List<BeneficioResponseDTO>> listarPorEvento(
@@ -58,7 +59,7 @@ public class BeneficioController {
      * Obtiene únicamente los beneficios activos (estado = true) habilitados para el evento.
      * Endpoint optimizado consumido por la aplicación móvil Ozar Events Scanner.
      *
-     * GET /api/scanner/eventos/{eventoId}/beneficios/activos
+     * GET /api/v1/scanner/eventos/{eventoId}/beneficios/activos
      */
     @GetMapping("/eventos/{eventoId}/beneficios/activos")
     public ResponseEntity<List<BeneficioResponseDTO>> listarActivosPorEvento(
@@ -70,7 +71,7 @@ public class BeneficioController {
     /**
      * Actualiza el nombre, orden o estado de un beneficio existente.
      *
-     * PUT /api/scanner/beneficios/{id}
+     * PUT /api/v1/scanner/beneficios/{id}
      */
     @PutMapping("/beneficios/{id}")
     public ResponseEntity<BeneficioResponseDTO> actualizarBeneficio(
@@ -84,7 +85,7 @@ public class BeneficioController {
      * Desactiva un beneficio aplicando borrado lógico (actualiza el campo 'estado' a false).
      * Preserva íntegramente el historial de escaneos.
      *
-     * DELETE /api/scanner/beneficios/{id}
+     * DELETE /api/v1/scanner/beneficios/{id}
      */
     @DeleteMapping("/beneficios/{id}")
     public ResponseEntity<Void> desactivarBeneficio(@PathVariable UUID id) {

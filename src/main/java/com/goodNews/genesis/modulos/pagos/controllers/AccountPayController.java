@@ -1,5 +1,6 @@
 package com.goodNews.genesis.modulos.pagos.controllers;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.pagos.dtos.AbonoRequestDTO;
 import com.goodNews.genesis.modulos.pagos.dtos.AbonoResponseDTO;
 import com.goodNews.genesis.modulos.pagos.services.PayService;
@@ -13,7 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/pagos")
+@RequestMapping(ApiRoutes.API_V1 + "/pagos")
 @RequiredArgsConstructor
 public class AccountPayController {
 

@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.boletos.services.BoletoService;
 
 import lombok.RequiredArgsConstructor;
@@ -39,7 +40,7 @@ import lombok.extern.slf4j.Slf4j;
  */
 @Slf4j
 @RestController
-@RequestMapping("api/v1/boletos")
+@RequestMapping(ApiRoutes.API_V1 + "/boletos")
 @RequiredArgsConstructor
 public class BoletoController {
 

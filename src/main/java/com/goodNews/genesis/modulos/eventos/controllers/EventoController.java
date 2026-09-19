@@ -1,5 +1,6 @@
 package com.goodNews.genesis.modulos.eventos.controllers;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.eventos.dtos.EventoRequestDTO;
 import com.goodNews.genesis.modulos.eventos.dtos.EventoResponseDTO;
 import com.goodNews.genesis.modulos.eventos.services.EventoService;
@@ -13,7 +14,7 @@ import java.util.List;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/v1/eventos")
+@RequestMapping(ApiRoutes.API_V1 + "/eventos")
 @RequiredArgsConstructor
 public class EventoController {
 

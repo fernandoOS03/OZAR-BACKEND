@@ -1,5 +1,6 @@
 package com.goodNews.genesis.modulos.correos.controllers;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.correos.dtos.PlantillaCorreoRequestDTO;
 import com.goodNews.genesis.modulos.correos.dtos.PlantillaCorreoResponseDTO;
 import com.goodNews.genesis.shared.enums.TipoDisparadorEnum;
@@ -22,15 +23,13 @@ import java.util.UUID;
  * (determinado por el header {@code X-Tenant-ID}).</p>
  */
 @RestController
-@RequestMapping("/api/correos/plantillas")
+@RequestMapping(ApiRoutes.API_V1 + "/correos/plantillas")
 @RequiredArgsConstructor
 public class PlantillaCorreoController {
 
     private final PlantillaCorreoService plantillaCorreoService;
 
-    /**
-     * Lista todas las plantillas configuradas en el evento (tenant) actual.
-     */
+    // Lista todas las plantillas configuradas en el evento (tenant) actual.
     @GetMapping
     public ResponseEntity<List<PlantillaCorreoResponseDTO>> listarTodas() {
         return ResponseEntity.ok(plantillaCorreoService.listarTodas());
