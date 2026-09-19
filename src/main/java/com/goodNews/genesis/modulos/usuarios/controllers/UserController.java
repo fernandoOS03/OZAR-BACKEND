@@ -1,5 +1,6 @@
 package com.goodNews.genesis.modulos.usuarios.controllers;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.usuarios.dtos.UserRegisterRequest;
 import com.goodNews.genesis.modulos.auth.dtos.UserResponse;
 import com.goodNews.genesis.modulos.usuarios.services.UserService;
@@ -21,7 +22,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/api/usuarios")
+@RequestMapping(ApiRoutes.API_V1 + "/usuarios")
 @RequiredArgsConstructor
 public class UserController {
 

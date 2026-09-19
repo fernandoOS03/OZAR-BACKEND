@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.grupos.dtos.AsignacionResultadoDTO;
 import com.goodNews.genesis.modulos.hoteles.dtos.HabitacionRequestDTO;
 import com.goodNews.genesis.modulos.hoteles.dtos.HabitacionResponseDTO;
@@ -26,7 +27,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/api/v1/hoteles")
+@RequestMapping(ApiRoutes.API_V1 + "/hoteles")
 @RequiredArgsConstructor
 public class HotelController {
 
