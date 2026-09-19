@@ -19,7 +19,6 @@ public interface EscaneoRepository extends JpaRepository<EscaneoEntity, UUID> {
      * para recuperar los escaneos de un evento sin dejar entidades nulas ni lazies sin resolver.
      */
     @Query("SELECT e FROM EscaneoEntity e " +
-           "JOIN FETCH e.participante p " +
            "JOIN FETCH e.beneficio b " +
            "LEFT JOIN FETCH e.staff s " +
            "WHERE b.evento.id = :eventoId")

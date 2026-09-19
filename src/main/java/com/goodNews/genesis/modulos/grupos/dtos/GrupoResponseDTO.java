@@ -1,5 +1,6 @@
 package com.goodNews.genesis.modulos.grupos.dtos;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -35,7 +36,7 @@ public record GrupoResponseDTO(
             String nroDocumento,
             String pais,
             String genero,
-            java.time.LocalDate fechaNacimiento
+            LocalDate fechaNacimiento
     ) {
         public MiembroDTO(ParticipantsEntity p) {
             this(
