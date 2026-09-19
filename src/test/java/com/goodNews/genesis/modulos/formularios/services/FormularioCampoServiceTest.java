@@ -17,6 +17,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoRequestDTO;
@@ -50,7 +51,7 @@ class FormularioCampoServiceTest {
                     opciones,
                     1,
                     reglasJson == null ? null : objectMapper.readTree(reglasJson));
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JsonProcessingException e) {
             throw new RuntimeException(e);
         }
     }
