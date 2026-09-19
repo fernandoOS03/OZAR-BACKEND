@@ -24,6 +24,12 @@ import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.shared.events.ParticipanteConfirmadoEvent;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import org.junit.jupiter.api.BeforeEach;
+import com.goodNews.genesis.core.multitenancy.TenantRunner;
+
 @ExtendWith(MockitoExtension.class)
 class ConfirmacionEventListenerTest {
 
@@ -38,8 +44,20 @@ class ConfirmacionEventListenerTest {
     @Mock
     private PlantillaCorreoService plantillaCorreoService;
 
+    @Mock
+    private TenantRunner tenantRunner;
+
     @InjectMocks
     private ConfirmacionEventListener listener;
+
+    @BeforeEach
+    void setUp() {
+        lenient().doAnswer(invocation -> {
+            Runnable action = invocation.getArgument(1);
+            action.run();
+            return null;
+        }).when(tenantRunner).runInTenantContext(anyString(), any(Runnable.class));
+    }
 
     @AfterEach
     void limpiarTenant() {
