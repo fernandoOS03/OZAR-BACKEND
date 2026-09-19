@@ -1,10 +1,11 @@
 package com.goodNews.genesis.modulos.pagos.dtos;
 
+import java.math.BigDecimal;
 import java.util.UUID;
 
 public record AbonoRequestDTO(
         UUID cuentaId,
-        Double montoIngresado,
+        BigDecimal montoIngresado,
         String tipoMoneda
 ) {
 }
