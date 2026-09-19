@@ -19,6 +19,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
+import com.goodNews.genesis.core.multitenancy.TenantMigrationService;
 import com.goodNews.genesis.core.security.SecurityHelper;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
@@ -53,6 +54,8 @@ class ParticipantServiceValidacionDinamicaTest {
     private EstadoGeneralService estadoGeneralService;
     @Mock
     private CatalogoService catalogoService;
+    @Mock
+    private TenantMigrationService tenantMigrationService;
 
     private ParticipantService service;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -67,7 +70,8 @@ class ParticipantServiceValidacionDinamicaTest {
                 eventoRepository,
                 formularioCampoRepository,
                 estadoGeneralService,
-                catalogoService);
+                catalogoService,
+                tenantMigrationService);
     }
 
     private FormularioCampoEntity campo(String llave, TipoCampoEnum tipo, boolean requerido,

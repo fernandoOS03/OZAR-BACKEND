@@ -3,6 +3,8 @@ package com.goodNews.genesis.modulos.formularios.dtos;
 import java.util.List;
 import java.util.UUID;
 
+import com.fasterxml.jackson.databind.JsonNode;
+
 import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
 
 public record FormularioCampoResponseDTO(
@@ -14,7 +16,7 @@ public record FormularioCampoResponseDTO(
         List<String> opciones,
         Integer orden,
         Boolean esEsencial,
-        com.fasterxml.jackson.databind.JsonNode reglasValidacion
+        JsonNode reglasValidacion
 ) {
     public FormularioCampoResponseDTO(FormularioCampoEntity entity) {
         this(

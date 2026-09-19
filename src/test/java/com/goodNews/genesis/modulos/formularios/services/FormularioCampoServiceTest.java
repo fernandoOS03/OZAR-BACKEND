@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,6 +21,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
+import com.goodNews.genesis.core.multitenancy.TenantContext;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoRequestDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
@@ -58,6 +60,12 @@ class FormularioCampoServiceTest {
 
     @BeforeEach
     void setUp() {
+        TenantContext.setCurrentTenant("test_tenant");
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
     }
 
     @Test

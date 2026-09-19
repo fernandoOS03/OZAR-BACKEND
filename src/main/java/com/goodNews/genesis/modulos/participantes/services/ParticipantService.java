@@ -19,6 +19,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.multitenancy.TenantContext;
+import com.goodNews.genesis.core.multitenancy.TenantMigrationService;
 import com.goodNews.genesis.core.security.CustomUserDetails;
 import com.goodNews.genesis.core.security.SecurityHelper;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
@@ -59,6 +60,7 @@ public class ParticipantService {
 	private final FormularioCampoRepository formularioCampoRepository;
 	private final EstadoGeneralService estadoGeneralService;
 	private final CatalogoService catalogoService;
+	private final TenantMigrationService tenantMigrationService;
 
 	// ==========================================================
 	// Validación de campos dinámicos y esenciales

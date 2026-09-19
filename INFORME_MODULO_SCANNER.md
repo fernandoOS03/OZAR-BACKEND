@@ -13,18 +13,18 @@ Durante la jornada del evento, la aplicación móvil *Ozar Events Scanner* opera
                   │          App Móvil Scanner              │
                   └────────────────────┬────────────────────┘
                                        │
-            1. POST /api/scanner/auth  │ (Login Staff con DNI + PIN)
+            1. POST /api/v1/scanner/auth  │ (Login Staff con DNI + PIN)
                                        ▼
-    2. GET /api/scanner/eventos/{eventoId}/beneficios/activos (Carga Beneficios)
+    2. GET /api/v1/scanner/eventos/{eventoId}/beneficios/activos (Carga Beneficios)
                                        ▼
-            3. POST /api/scanner/escaneos (Entrega / Escaneo QR en Vivo)
+            3. POST /api/v1/scanner/escaneos (Entrega / Escaneo QR en Vivo)
 ```
 
 ---
 
 ### Endpoint Móvil #1: Login del Operador (Staff)
 - **Método**: `POST`
-- **Ruta**: `/api/scanner/auth`
+- **Ruta**: `/api/v1/scanner/auth`
 - **Acceso**: Público (Sin Token previo)
 - **Headers**: `Content-Type: application/json`
 
@@ -61,7 +61,7 @@ Durante la jornada del evento, la aplicación móvil *Ozar Events Scanner* opera
 
 ### Endpoint Móvil #2: Cargar Beneficios Activos del Evento
 - **Método**: `GET`
-- **Ruta**: `/api/scanner/eventos/{eventoId}/beneficios/activos`
+- **Ruta**: `/api/v1/scanner/eventos/{eventoId}/beneficios/activos`
 - **Acceso**: Requiere Token JWT (`Authorization: Bearer <token>`)
 - **Body que Recibe**: Ninguno (vacío)
 
@@ -91,7 +91,7 @@ Durante la jornada del evento, la aplicación móvil *Ozar Events Scanner* opera
 
 ### Endpoint Móvil #3: Registrar Escaneo / Entrega de Beneficio (QR)
 - **Método**: `POST`
-- **Ruta**: `/api/scanner/escaneos`
+- **Ruta**: `/api/v1/scanner/escaneos`
 - **Acceso**: Requiere Token JWT (`Authorization: Bearer <token>`)
 - **Headers**: `Content-Type: application/json`
 
@@ -146,13 +146,13 @@ Estos endpoints son utilizados exclusivamente por el panel administrativo web pa
 
 | Método | Ruta | Descripción | Body que Recibe | Respuesta |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/scanner/eventos/{eventoId}/staff` | Registrar nuevo miembro del staff | `{ "documentoIdentidad": "...", "nombreCompleto": "..." }` | `CrearStaffResponseDTO` (incluye `pinGenerado`) |
-| `GET` | `/api/scanner/eventos/{eventoId}/staff` | Listar staff registrado para el evento | Ninguno | Lista de `StaffResponseDTO` (con PIN y estado) |
-| `POST` | `/api/scanner/eventos/{eventoId}/beneficios` | Crear un beneficio | `{ "nombre": "...", "orden": 1 }` | `BeneficioResponseDTO` |
-| `GET` | `/api/scanner/eventos/{eventoId}/beneficios` | Listar todos los beneficios | Ninguno | Lista de `BeneficioResponseDTO` |
-| `PUT` | `/api/scanner/beneficios/{id}` | Editar nombre, orden o estado | `{ "nombre": "...", "orden": 1, "estado": true }` | `BeneficioResponseDTO` |
-| `DELETE` | `/api/scanner/beneficios/{id}` | Desactivar beneficio (Borrado Lógico) | Ninguno | `204 No Content` |
-| `GET` | `/api/admin/eventos/{eventoId}/historial` | Matriz completa de escaneos y participantes | Ninguno | Lista de `ParticipanteHistorialDTO` con `beneficios_estado` |
+| `POST` | `/api/v1/scanner/eventos/{eventoId}/staff` | Registrar nuevo miembro del staff | `{ "documentoIdentidad": "...", "nombreCompleto": "..." }` | `CrearStaffResponseDTO` (incluye `pinGenerado`) |
+| `GET` | `/api/v1/scanner/eventos/{eventoId}/staff` | Listar staff registrado para el evento | Ninguno | Lista de `StaffResponseDTO` (con PIN y estado) |
+| `POST` | `/api/v1/scanner/eventos/{eventoId}/beneficios` | Crear un beneficio | `{ "nombre": "...", "orden": 1 }` | `BeneficioResponseDTO` |
+| `GET` | `/api/v1/scanner/eventos/{eventoId}/beneficios` | Listar todos los beneficios | Ninguno | Lista de `BeneficioResponseDTO` |
+| `PUT` | `/api/v1/scanner/beneficios/{id}` | Editar nombre, orden o estado | `{ "nombre": "...", "orden": 1, "estado": true }` | `BeneficioResponseDTO` |
+| `DELETE` | `/api/v1/scanner/beneficios/{id}` | Desactivar beneficio (Borrado Lógico) | Ninguno | `204 No Content` |
+| `GET` | `/api/v1/admin/eventos/{eventoId}/historial` | Matriz completa de escaneos y participantes | Ninguno | Lista de `ParticipanteHistorialDTO` con `beneficios_estado` |
 
 ---
 

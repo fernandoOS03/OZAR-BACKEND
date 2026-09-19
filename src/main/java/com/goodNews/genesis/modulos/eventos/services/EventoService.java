@@ -423,6 +423,6 @@ public class EventoService {
         if (!evento.isActivo()) {
             throw new ResourceNotFoundException("Evento no encontrado con slug: " + slug);
         }
-        return mapToDTO(evento);
+        return mapToDTO(evento, true);
     }
 }

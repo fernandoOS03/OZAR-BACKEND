@@ -1,5 +1,7 @@
 package com.goodNews.genesis.modulos.correos.listeners;
 
+import java.util.UUID;
+
 import com.goodNews.genesis.core.multitenancy.TenantContext;
 import com.goodNews.genesis.shared.enums.TipoDisparadorEnum;
 import com.goodNews.genesis.modulos.correos.services.PlantillaCorreoService;
@@ -30,6 +32,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * <p>Adicionalmente, los métodos son {@code @Async} para no bloquear
  * el hilo HTTP que originó el evento mientras el servidor de correo responde.
  */
+import com.goodNews.genesis.core.multitenancy.TenantRunner;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -38,6 +42,7 @@ public class RegistroCorreoEventListener {
     private final ParticipantRepository participantRepository;
     private final EventoRepository eventoRepository;
     private final PlantillaCorreoService plantillaCorreoService;
+    private final TenantRunner tenantRunner;
 
     // ===========================================================
     // Correo de REGISTRO_INICIAL (post registro de participante)
@@ -82,31 +87,38 @@ public class RegistroCorreoEventListener {
     // Helper privado
     // ===========================================================
 
-    private void enviarCorreo(TipoDisparadorEnum tipo, java.util.UUID participanteId, java.util.UUID eventoId) {
+    private void enviarCorreo(TipoDisparadorEnum tipo, UUID participanteId, UUID eventoId) {
         try {
-            ParticipantsEntity participante = participantRepository.findById(participanteId).orElse(null);
-            if (participante == null) {
-                log.warn("[Correos] Participante {} no encontrado. Correo {} no enviado.", participanteId, tipo);
+            if (eventoId == null) {
+                log.warn("[Correos] EventoId nulo para participante {}. Correo {} no enviado.", participanteId, tipo);
                 return;
             }
 
-            EventoEntity evento = null;
-            if (eventoId != null) {
-                evento = eventoRepository.findById(eventoId).orElse(null);
+            EventoEntity evento = eventoRepository.findById(eventoId).orElse(null);
+            if (evento == null) {
+                log.warn("[Correos] Evento {} no encontrado. Correo {} no enviado.", eventoId, tipo);
+                return;
             }
 
             // Si es confirmación de transporte y el evento no requiere viajes, omitir envío
-            if (tipo == TipoDisparadorEnum.CONFIRMACION_TRANSPORTE) {
-                if (evento != null && !evento.isRequiereViajes()) {
-                    log.info("[Correos] Evento {} no requiere viajes. Correo CONFIRMACION_TRANSPORTE omitido para participante {}",
-                            evento.getNombre(), participanteId);
-                    return;
-                }
+            if (tipo == TipoDisparadorEnum.CONFIRMACION_TRANSPORTE && !evento.isRequiereViajes()) {
+                log.info("[Correos] Evento {} no requiere viajes. Correo CONFIRMACION_TRANSPORTE omitido para participante {}",
+                        evento.getNombre(), participanteId);
+                return;
             }
 
-            plantillaCorreoService.resolverYEnviar(tipo, participante, evento);
-            log.info("[Correos] Correo {} enviado exitosamente a {} (participante {})",
-                    tipo, participante.getEmail(), participanteId);
+            final EventoEntity finalEvento = evento;
+            tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
+                ParticipantsEntity participante = participantRepository.findById(participanteId).orElse(null);
+                if (participante == null) {
+                    log.warn("[Correos] Participante {} no encontrado en tenant {}. Correo {} no enviado.", participanteId, finalEvento.getTenantId(), tipo);
+                    return;
+                }
+
+                plantillaCorreoService.resolverYEnviar(tipo, participante, finalEvento);
+                log.info("[Correos] Correo {} enviado exitosamente a {} (participante {})",
+                        tipo, participante.getEmail(), participanteId);
+            });
 
         } catch (Exception e) {
             log.error("[Correos] Error al enviar correo {} para participante {}: {}",

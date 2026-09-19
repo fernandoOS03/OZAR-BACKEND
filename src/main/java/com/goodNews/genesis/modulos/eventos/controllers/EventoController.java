@@ -30,6 +30,11 @@ public class EventoController {
         return ResponseEntity.ok(eventoService.obtenerEventoPorId(id));
     }
 
+    @GetMapping("/{id}/basico")
+    public ResponseEntity<EventoResponseDTO> obtenerEventoBasico(@PathVariable UUID id) {
+        return ResponseEntity.ok(eventoService.obtenerEventoPorIdBasico(id));
+    }
+
     @PostMapping
     public ResponseEntity<EventoResponseDTO> crearEvento(@Valid @RequestBody EventoRequestDTO requestDTO) {
         EventoResponseDTO nuevoEvento = eventoService.crearEvento(requestDTO);

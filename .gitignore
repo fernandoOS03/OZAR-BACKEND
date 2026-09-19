@@ -37,9 +37,6 @@ target/
 *.env.*.local
 *.pem
 *.key
-src/main/resources/application.properties
-!src/main/resources/application.properties.example
-
 # ==========================================
 # OS Files
 # ==========================================
