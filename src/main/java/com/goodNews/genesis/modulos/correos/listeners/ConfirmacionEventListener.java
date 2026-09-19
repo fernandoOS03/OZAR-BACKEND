@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import com.goodNews.genesis.core.multitenancy.TenantRunner;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -22,34 +24,47 @@ public class ConfirmacionEventListener {
     private final ParticipantRepository participantRepository;
     private final EventoRepository eventoRepository;
     private final PlantillaCorreoService plantillaCorreoService;
+    private final TenantRunner tenantRunner;
 
     /**
      * Envía el correo de CONFIRMACION_FINAL cuando un participante transiciona
      * a CONFIRMADO o COMPLETADO.
-     *
-     * <p>Se ejecuta tras el commit (AFTER_COMMIT) en el mismo hilo, por lo que
-     * el {@link TenantContext} del request sigue disponible para resolver el
-     * schema del evento y sus plantillas.</p>
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleParticipanteConfirmado(ParticipanteConfirmadoEvent event) {
-        String tenantId = TenantContext.getCurrentTenant();
+        String tenantId = event.getTenantId();
+        if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
+            tenantId = TenantContext.getCurrentTenant();
+        }
+
         if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
             log.warn("[Correos] Sin tenant resoluble en el contexto para el participante {}. " +
                     "Correo CONFIRMACION_FINAL no enviado.", event.getParticipanteId());
             return;
         }
 
+        final String targetTenantId = tenantId;
         try {
-            ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
-            if (participante == null) {
-                log.warn("[Correos] Participante {} no encontrado. Correo CONFIRMACION_FINAL no enviado.",
-                        event.getParticipanteId());
-                return;
-            }
+            tenantRunner.runInTenantContext(targetTenantId, () -> {
+                ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
+                if (participante == null) {
+                    log.warn("[Correos] Participante {} no encontrado. Correo CONFIRMACION_FINAL no enviado.",
+                            event.getParticipanteId());
+                    return;
+                }
 
-            EventoEntity evento = eventoRepository.findByTenantId(tenantId).orElse(null);
-            plantillaCorreoService.resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_FINAL, participante, evento);
+                EventoEntity evento = null;
+                if (event.getEventoId() != null) {
+                    evento = eventoRepository.findById(event.getEventoId()).orElse(null);
+                }
+                if (evento == null) {
+                    evento = eventoRepository.findByTenantId(targetTenantId).orElse(null);
+                }
+
+                plantillaCorreoService.resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_FINAL, participante, evento);
+                log.info("[Correos] Correo CONFIRMACION_FINAL enviado exitosamente para el participante {}",
+                        event.getParticipanteId());
+            });
         } catch (Exception e) {
             log.error("[Correos] Error al enviar CONFIRMACION_FINAL para el participante {}: {}",
                     event.getParticipanteId(), e.getMessage(), e);

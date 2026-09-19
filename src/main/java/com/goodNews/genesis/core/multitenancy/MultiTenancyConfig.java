@@ -18,6 +18,7 @@ public class MultiTenancyConfig {
             MultiTenantConnectionProvider<String> multiTenantConnectionProvider) {
         
         return (Map<String, Object> hibernateProperties) -> {
+            hibernateProperties.put("hibernate.multiTenancy", "SCHEMA");
             hibernateProperties.put(AvailableSettings.MULTI_TENANT_IDENTIFIER_RESOLVER, currentTenantIdentifierResolver);
             hibernateProperties.put(AvailableSettings.MULTI_TENANT_CONNECTION_PROVIDER, multiTenantConnectionProvider);
         };

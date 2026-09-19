@@ -1,5 +1,6 @@
 package com.goodNews.genesis.core.multitenancy;
 
+import lombok.extern.slf4j.Slf4j;
 import org.hibernate.engine.jdbc.connections.spi.MultiTenantConnectionProvider;
 import org.springframework.stereotype.Component;
 
@@ -7,6 +8,7 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 
+@Slf4j
 @Component
 public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectionProvider<String> {
 
@@ -29,17 +31,26 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
     @Override
     public Connection getConnection(String tenantIdentifier) throws SQLException {
         Connection connection = dataSource.getConnection();
-        // Ajustar el esquema en PostgreSQL (Se recomienda que el tenant_id sea seguro para SQL Injection)
-        // Spring Boot HikariCP maneja las conexiones, por lo que modificamos el schema de la conexion que nos prestan
-        connection.createStatement().execute("SET SCHEMA '" + tenantIdentifier + "'");
+        String safeTenant = (tenantIdentifier != null && !tenantIdentifier.isBlank())
+                ? tenantIdentifier : TenantContext.DEFAULT_TENANT;
+        log.debug("[MultiTenancy] Setting JDBC connection schema to: {}", safeTenant);
+        connection.createStatement().execute("SET SCHEMA '" + safeTenant + "'");
         return connection;
     }
 
     @Override
     public void releaseConnection(String tenantIdentifier, Connection connection) throws SQLException {
-        // Revertir el schema al publico antes de devolver la conexion al pool
-        connection.createStatement().execute("SET SCHEMA '" + TenantContext.DEFAULT_TENANT + "'");
-        connection.close();
+        try {
+            if (connection != null && !connection.isClosed()) {
+                connection.createStatement().execute("SET SCHEMA '" + TenantContext.DEFAULT_TENANT + "'");
+            }
+        } catch (Exception ignored) {
+            // Ignorar para evitar enmascarar errores SQL originales si la transacción fue abortada
+        } finally {
+            if (connection != null) {
+                connection.close();
+            }
+        }
     }
 
     @Override
