@@ -53,21 +53,12 @@ public class ParticipantController {
 	}
 
 	// ==========================================================
-	// 2. ENDPOINT PÚBLICO: El participante se registra a sí mismo
+	// 2. ENDPOINT DE REGISTRO: El participante se registra a sí mismo.
+	// Si el body trae origenAdmin=true exige token (alto desde el panel).
 	// ==========================================================
 	@PostMapping
 	public ResponseEntity<ParticipanteResponseDTO> registrar(@RequestBody @Valid ParticipanteRegistroDTO dto) {
 		ParticipanteResponseDTO respuesta = service.registrarParticipante(dto);
-		return ResponseEntity.status(HttpStatus.CREATED).body(respuesta);
-	}
-
-	// ==========================================================
-	// 3. ENDPOINT PROTEGIDO: Un admin/editor registra participante desde su panel
-	// (requiere Bearer token de admin autenticado)
-	// ==========================================================
-	@PostMapping("/admin")
-	public ResponseEntity<ParticipanteResponseDTO> registrarDesdeAdmin(@RequestBody @Valid ParticipanteRegistroDTO dto) {
-		ParticipanteResponseDTO respuesta = service.registrarParticipanteDesdeAdmin(dto);
 		return ResponseEntity.status(HttpStatus.CREATED).body(respuesta);
 	}
 
