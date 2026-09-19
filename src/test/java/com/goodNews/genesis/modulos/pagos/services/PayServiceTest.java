@@ -6,6 +6,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -65,16 +66,16 @@ class PayServiceTest {
     private AccountPayEntity cuentaConTarifaCongelada(Double tarifa, Double abonado, ParticipantsEntity participante) {
         AccountPayEntity cuenta = new AccountPayEntity();
         cuenta.setId(UUID.randomUUID());
-        cuenta.setTarifaCongelada(tarifa);
-        cuenta.setTotalAbonado(abonado);
-        cuenta.setMonedaCongelada(MonedasEnum.PEN);
+        cuenta.setTarifaCongelada(BigDecimal.valueOf(tarifa));
+        cuenta.setTotalAbonado(BigDecimal.valueOf(abonado));
+        cuenta.setCodigoMoneda(MonedasEnum.PEN);
         cuenta.setEstado(EstadoPagoEnum.PENDIENTE);
         cuenta.setParticipante(participante);
         return cuenta;
     }
 
     private AbonoRequestDTO abono(UUID cuentaId, Double monto) {
-        return new AbonoRequestDTO(cuentaId, monto, "PEN");
+        return new AbonoRequestDTO(cuentaId, BigDecimal.valueOf(monto), "PEN");
     }
 
     @Test

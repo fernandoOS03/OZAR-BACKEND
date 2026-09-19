@@ -1,6 +1,12 @@
 package com.goodNews.genesis.modulos.pagos.services;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.stream.Collectors;
+
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import jakarta.transaction.Transactional;
@@ -19,6 +25,7 @@ import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.shared.enums.EstadoPagoEnum;
 import com.goodNews.genesis.shared.enums.MonedasEnum;
+import com.goodNews.genesis.modulos.pagos.entities.TipoTransaccionEnum;
 import com.goodNews.genesis.shared.services.EstadoGeneralService;
 import com.goodNews.genesis.core.multitenancy.TenantContext;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
@@ -63,11 +70,11 @@ public class PayService {
                             "No hay tarifa configurada para la fecha actual en la moneda: " + monedaPago.getNombre()));
 
             cuenta.setTarifaCongelada(tarifaActual.getMonto());
-            cuenta.setMonedaCongelada(monedaPago);
+            cuenta.setCodigoMoneda(monedaPago);
 
         } else {
             // Cuenta con tarifa ya congelada — validar consistencia de moneda
-            if (cuenta.getMonedaCongelada() == null) {
+            if (cuenta.getCodigoMoneda() == null) {
                 // Registro histórico corrupto: la moneda fue eliminada o nunca se guardó.
                 // No se infiere — se obliga al operador a corregir el registro.
                 throw new BadRequestException(
@@ -77,37 +84,38 @@ public class PayService {
             }
 
             MonedasEnum monedaEnviada = parsearMoneda(dto.tipoMoneda());
-            if (cuenta.getMonedaCongelada() != monedaEnviada) {
+            if (cuenta.getCodigoMoneda() != monedaEnviada) {
                 throw new BadRequestException(
                         "Transacción rechazada. Esta cuenta está configurada para pagos exclusivamente en " +
-                        cuenta.getMonedaCongelada().getNombre() + " (" + cuenta.getMonedaCongelada().name() + ").");
+                        cuenta.getCodigoMoneda().getNombre() + " (" + cuenta.getCodigoMoneda().name() + ").");
             }
         }
 
         // Crear y asociar la transacción
         TransaccionEntity transaccion = new TransaccionEntity();
         transaccion.setMonto(dto.montoIngresado());
-        transaccion.setTipoMoneda(dto.tipoMoneda());
+        transaccion.setCodigoMoneda(dto.tipoMoneda());
+        transaccion.setTipo(TipoTransaccionEnum.ABONO);
         transaccion.setAccountPay(cuenta);
 
         if (cuenta.getTransacciones() == null) {
-            cuenta.setTransacciones(new java.util.ArrayList<>());
+            cuenta.setTransacciones(new ArrayList<>());
         }
         cuenta.getTransacciones().add(transaccion);
 
         // Recalcular total — protegido contra Race Condition por @Version en AccountPayEntity
-        double totalAbonado = cuenta.getTotalAbonado() != null ? cuenta.getTotalAbonado() : 0.0;
-        double nuevoTotal = totalAbonado + dto.montoIngresado();
+        BigDecimal totalAbonado = cuenta.getTotalAbonado() != null ? cuenta.getTotalAbonado() : BigDecimal.ZERO;
+        BigDecimal nuevoTotal = totalAbonado.add(dto.montoIngresado());
         cuenta.setTotalAbonado(nuevoTotal);
 
-        double tarifaCongelada = cuenta.getTarifaCongelada() != null ? cuenta.getTarifaCongelada() : 0.0;
+        BigDecimal tarifaCongelada = cuenta.getTarifaCongelada() != null ? cuenta.getTarifaCongelada() : BigDecimal.ZERO;
         boolean yaCompletado = cuenta.getEstado() == EstadoPagoEnum.COMPLETADO;
 
         // Resolver evento del tenant para recalcular estado general
         ParticipantsEntity participante = cuenta.getParticipante();
         EventoEntity evento = resolverEvento();
 
-        if (yaCompletado || nuevoTotal >= tarifaCongelada) {
+        if (yaCompletado || nuevoTotal.compareTo(tarifaCongelada) >= 0) {
             cuenta.setEstado(EstadoPagoEnum.COMPLETADO);
             if (participante != null) {
                 participante.setEstadoPago(EstadoPagoEnum.COMPLETADO);
@@ -147,7 +155,9 @@ public class PayService {
             }
         }
 
-        double porcentaje = tarifaCongelada > 0 ? (nuevoTotal / tarifaCongelada * 100) : 0.0;
+        double porcentaje = tarifaCongelada.compareTo(BigDecimal.ZERO) > 0
+                ? nuevoTotal.divide(tarifaCongelada, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).doubleValue()
+                : 0.0;
         String estadoName = cuenta.getEstado() != null ? cuenta.getEstado().name() : EstadoPagoEnum.PENDIENTE.name();
         return new AbonoResponseDTO(estadoName, cuenta.getTotalAbonado(), cuenta.getTarifaCongelada(), porcentaje);
     }
@@ -187,9 +197,9 @@ public class PayService {
         try {
             return MonedasEnum.valueOf(tipoMoneda);
         } catch (IllegalArgumentException | NullPointerException e) {
-            String monedasValidas = java.util.Arrays.stream(MonedasEnum.values())
+            String monedasValidas = Arrays.stream(MonedasEnum.values())
                     .map(MonedasEnum::name)
-                    .collect(java.util.stream.Collectors.joining(", "));
+                    .collect(Collectors.joining(", "));
             throw new BadRequestException(
                     "Tipo de moneda inválido: '" + tipoMoneda + "'. " +
                     "Monedas aceptadas: " + monedasValidas);

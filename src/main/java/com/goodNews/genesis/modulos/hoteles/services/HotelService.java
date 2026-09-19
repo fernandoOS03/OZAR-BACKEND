@@ -1,6 +1,9 @@
 package com.goodNews.genesis.modulos.hoteles.services;
 
+import java.time.LocalDate;
+import java.time.Period;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -242,7 +245,7 @@ public class HotelService {
 
             int edad = 0;
             if (participante.getFechaNacimiento() != null) {
-                edad = java.time.Period.between(participante.getFechaNacimiento(), java.time.LocalDate.now()).getYears();
+                edad = Period.between(participante.getFechaNacimiento(), LocalDate.now()).getYears();
             }
 
             final int edadFinal = edad;
@@ -268,7 +271,7 @@ public class HotelService {
                         return cumpleCriteriosDinamicos(participante, h);
                     })
                     // Estrategia de compactación: habitación más llena con espacio disponible
-                    .min(java.util.Comparator.comparingLong(
+                    .min(Comparator.comparingLong(
                             (HabitacionEntity h) -> h.getCapacidadMax() - ocupacionPorHabitacion.getOrDefault(h.getId(), 0L)))
                     .orElse(null);
 

@@ -27,7 +27,9 @@ public class TarifaConfigService {
         entity.setMonto(dto.monto());
         entity.setFechaInicio(dto.fechaInicio());
         entity.setFechaFin(dto.fechaFin());
-        entity.setMoneda(dto.moneda());
+        entity.setCodigoMoneda(dto.moneda());
+        entity.setCategoria(dto.categoria() != null ? dto.categoria() : "GENERAL");
+        entity.setDescripcion(dto.descripcion());
         TarifaConfigEntity saved = repository.save(entity);
         return new TarifaResponseDTO(saved);
     }
