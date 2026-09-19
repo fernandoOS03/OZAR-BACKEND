@@ -1,14 +1,8 @@
 package com.goodNews.genesis.modulos.usuarios.entities;
 
-import java.util.UUID;
-
-import org.springframework.data.annotation.LastModifiedDate;
-
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -20,9 +14,12 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.springframework.data.annotation.CreatedDate;
-
-import jakarta.persistence.EntityListeners;
+import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "usuarios", schema = "public")
@@ -33,6 +30,11 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 @AllArgsConstructor
 @EntityListeners(AuditingEntityListener.class)
 public class UsersEntity {
+
+    // ==========================================
+    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
+    // ==========================================
+
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID userId;
@@ -61,6 +63,10 @@ public class UsersEntity {
 
     @Column(name = "estado", length = 10)
     private Integer estado;
+
+    // ==========================================
+    // 2. AUDITORÍA
+    // ==========================================
 
     @CreatedDate
     @Column(name = "created_at", updatable = false)

@@ -60,4 +60,12 @@ public class EventoEntity {
     @Column(name = "activo", nullable = false)
     private boolean activo = true;
 
+    /**
+     * Organizador que creó y gestiona este evento.
+     * Rol ORGANIZADOR o SUPER_ADMIN — referencia a public.usuarios.
+     * Puede ser null si fue creado directamente por un SUPER_ADMIN sin asignar.
+     */
+    @Column(name = "organizador_id")
+    private UUID organizadorId;
+
 }

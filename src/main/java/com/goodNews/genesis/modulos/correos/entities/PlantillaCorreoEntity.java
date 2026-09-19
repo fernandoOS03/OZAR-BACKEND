@@ -1,8 +1,18 @@
 package com.goodNews.genesis.modulos.correos.entities;
 
 import com.goodNews.genesis.shared.enums.TipoDisparadorEnum;
-import jakarta.persistence.*;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
+import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
@@ -15,16 +25,18 @@ import java.util.UUID;
  *
  * <p>El {@code cuerpoHtml} puede contener placeholders de la forma {@code {{variable}}}
  * que son reemplazados en tiempo de ejecución por {@code PlantillaCorreoService}.</p>
- *
- * <p>Ejemplos de placeholders soportados:
- * {@code {{nombre_participante}}}, {@code {{codigo_viaje}}}, {@code {{nombre_evento}}}</p>
  */
 @Entity
 @Table(name = "plantillas_correo")
 @Data
+@Builder
 @NoArgsConstructor
 @AllArgsConstructor
 public class PlantillaCorreoEntity {
+
+    // ==========================================
+    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
+    // ==========================================
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -40,6 +52,7 @@ public class PlantillaCorreoEntity {
 
     /** Si está en false, el correo NO se envía para este disparador. */
     @Column(nullable = false)
+    @Builder.Default
     private Boolean activa = true;
 
     /** Asunto del correo. Puede contener placeholders {{...}}. */
@@ -58,6 +71,7 @@ public class PlantillaCorreoEntity {
      * (nombres, documento, país, etc.) al final del correo.
      */
     @Column(name = "incluir_resumen", nullable = false)
+    @Builder.Default
     private Boolean incluirResumen = false;
 
     /**
@@ -65,6 +79,7 @@ public class PlantillaCorreoEntity {
      * (instrucciones, pautas de asistencia, etc.).
      */
     @Column(name = "incluir_pautas", nullable = false)
+    @Builder.Default
     private Boolean incluirPautas = false;
 
     /**
@@ -77,6 +92,10 @@ public class PlantillaCorreoEntity {
     /** Fecha de la última modificación de la plantilla. */
     @Column(name = "fecha_actualizacion")
     private LocalDateTime fechaActualizacion;
+
+    // ==========================================
+    // 2. CICLO DE VIDA JPA (Lifecycle Callbacks)
+    // ==========================================
 
     @PrePersist
     @PreUpdate
