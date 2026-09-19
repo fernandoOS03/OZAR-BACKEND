@@ -1,8 +1,17 @@
 package com.goodNews.genesis.modulos.participantes.services;
 
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+
+import com.fasterxml.jackson.databind.JsonNode;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
@@ -54,13 +63,13 @@ public class ParticipantService {
 	// ==========================================================
 	// Validación de campos dinámicos y esenciales
 	// ==========================================================
-	private void validarRespuestasDinamicas(java.util.Map<String, Object> respuestas) {
+	private void validarRespuestasDinamicas(Map<String, Object> respuestas) {
 		List<FormularioCampoEntity> campos = formularioCampoRepository.findAllByOrderByOrdenAsc();
 		
 		for (FormularioCampoEntity campo : campos) {
 			String llave = campo.getLlave();
 			TipoCampoEnum tipo = campo.getTipo();
-			com.fasterxml.jackson.databind.JsonNode reglas = campo.getReglasValidacion();
+			JsonNode reglas = campo.getReglasValidacion();
 
 			// Campo DOCUMENTO compuesto: la data se captura en las llaves tipoDocumento/nroDocumento
 			boolean esCampoDocumento = tipo == TipoCampoEnum.DOCUMENTO
@@ -96,8 +105,8 @@ public class ParticipantService {
 				} else if (tipo == TipoCampoEnum.CHECKBOX) {
 					List<String> opciones = campo.getOpciones();
 					if (opciones != null && !opciones.isEmpty()) {
-						if (valor instanceof java.util.Collection) {
-							java.util.Collection<?> col = (java.util.Collection<?>) valor;
+						if (valor instanceof Collection) {
+							Collection<?> col = (Collection<?>) valor;
 							for (Object item : col) {
 								if (item != null && opciones.stream().noneMatch(op -> op.equalsIgnoreCase(item.toString()))) {
 									throw new BadRequestException("El valor '" + item + "' no es una opción válida para '" + campo.getEtiqueta() + "'.");
@@ -139,10 +148,10 @@ public class ParticipantService {
 					if (reglas.has("pattern")) {
 						String patternStr = reglas.get("pattern").asText();
 						try {
-							if (!java.util.regex.Pattern.matches(patternStr, valorStr)) {
+							if (!Pattern.matches(patternStr, valorStr)) {
 								throw new BadRequestException(errMsg);
 							}
-						} catch (java.util.regex.PatternSyntaxException e) {
+						} catch (PatternSyntaxException e) {
 							// Ignorar si el patrón regex está mal formado en BD
 						}
 					}
@@ -164,11 +173,11 @@ public class ParticipantService {
 				if (tipo == TipoCampoEnum.DATE) {
 					try {
 						String fechaStr = valorStr.contains("T") ? valorStr.split("T")[0] : valorStr;
-						java.time.LocalDate fecha = java.time.LocalDate.parse(fechaStr);
-						if ("fechaNacimiento".equals(llave) && fecha.isAfter(java.time.LocalDate.now())) {
+						LocalDate fecha = LocalDate.parse(fechaStr);
+						if ("fechaNacimiento".equals(llave) && fecha.isAfter(LocalDate.now())) {
 							throw new BadRequestException("La fecha de nacimiento no puede ser futura.");
 						}
-					} catch (java.time.format.DateTimeParseException e) {
+					} catch (DateTimeParseException e) {
 						throw new BadRequestException("El valor del campo '" + campo.getEtiqueta() + "' no es una fecha válida.");
 					}
 				}
@@ -180,12 +189,12 @@ public class ParticipantService {
 	 * Valida el par (tipoDocumento, nroDocumento) contra el catálogo de tipos de documento.
 	 * La data de un campo compuesto DOCUMENTO vive en esas dos llaves del mapa dinámico.
 	 */
-	private void validarDocumento(java.util.Map<String, Object> respuestas, String etiqueta) {
+	private void validarDocumento(Map<String, Object> respuestas, String etiqueta) {
 		Object tipoDocRaw = respuestas.get("tipoDocumento");
 		if (tipoDocRaw == null || tipoDocRaw.toString().trim().isEmpty()) {
 			throw new BadRequestException("Debe seleccionar un tipo de documento.");
 		}
-		java.util.Optional<CatalogoService.TipoDocumento> reglaOpt = catalogoService.tipoDocumentoPorCodigo(tipoDocRaw.toString());
+		Optional<CatalogoService.TipoDocumento> reglaOpt = catalogoService.tipoDocumentoPorCodigo(tipoDocRaw.toString());
 		if (reglaOpt.isEmpty()) {
 			throw new BadRequestException("El tipo de documento seleccionado no es válido.");
 		}
@@ -231,40 +240,19 @@ public class ParticipantService {
 	}
 
 	// ==========================================================
-	// REGISTRO PÚBLICO: El participante se registra a sí mismo
-	// (sin token, sin validación de sesión)
+	// REGISTRO: El participante se registra a sí mismo (público) o
+	// desde el panel admin según el flag origenAdmin.
+	// Con origenAdmin=true se exige un usuario autenticado.
 	// ==========================================================
 	public ParticipanteResponseDTO registrarParticipante(ParticipanteRegistroDTO dto) {
 		validarRespuestasDinamicas(dto.respuestasDinamicas());
 
-		String nroDoc = (String) dto.respuestasDinamicas().get("nroDocumento");
-		// Fast-fail: evita el intento de insert si el doc ya existe (optimización)
-		if (nroDoc != null && participantRepository.existsByNroDocumento(nroDoc)) {
-			throw new BadRequestException("El participante con este documento ya está registrado.");
-		}
-
-		try {
-			return guardarParticipante(dto);
-		} catch (DataIntegrityViolationException e) {
-			// Defensa real: el índice único de BD atrapará inserciones concurrentes
-			throw new BadRequestException("El participante con este documento ya está registrado.");
-		}
-	}
-
-	// ==========================================================
-	// REGISTRO ADMIN: Un usuario crea un participante desde el panel administrativo
-	// (requiere token de autenticación válido)
-	// ==========================================================
-	public ParticipanteResponseDTO registrarParticipanteDesdeAdmin(ParticipanteRegistroDTO dto) {
-		validarRespuestasDinamicas(dto.respuestasDinamicas());
-
-		CustomUserDetails usuarioActual = securityHelper.getCurrentUser();
-		if (usuarioActual == null) {
+		if (Boolean.TRUE.equals(dto.origenAdmin()) && securityHelper.getCurrentUser() == null) {
 			throw new BadRequestException("Usuario no autenticado");
 		}
 
 		String nroDoc = (String) dto.respuestasDinamicas().get("nroDocumento");
-		// Fast-fail: evita el intento de insert si el doc ya existe
+		// Fast-fail: evita el intento de insert si el doc ya existe (optimización)
 		if (nroDoc != null && participantRepository.existsByNroDocumento(nroDoc)) {
 			throw new BadRequestException("El participante con este documento ya está registrado.");
 		}

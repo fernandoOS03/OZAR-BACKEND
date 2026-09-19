@@ -1,6 +1,8 @@
 package com.goodNews.genesis.modulos.participantes.dtos;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.UUID;
 
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
@@ -15,7 +17,7 @@ public record ParticipanteAdminDTO(
                 String tipoDocumento,
                 String nroDocumento,
                 String genero,
-                java.util.Map<String, Object> respuestasDinamicas,
+                Map<String, Object> respuestasDinamicas,
                 String estadoPago,
                 String estadoTransporte,
                 String estadoGrupo,
@@ -29,8 +31,8 @@ public record ParticipanteAdminDTO(
                 LocalDateTime fechaLlegada,
                 LocalDateTime fechaIda,
                 UUID cuentaId,
-                Double totalAbonado,
-                Double tarifaCongelada,
+                BigDecimal totalAbonado,
+                BigDecimal tarifaCongelada,
                 String cuentaMoneda,
                 UUID grupoId,
                 String grupoNombre,
@@ -62,9 +64,9 @@ public record ParticipanteAdminDTO(
                         entity.getTravelInformation() != null ? entity.getTravelInformation().getFechaLlegada(): null,
                         entity.getTravelInformation() != null ? entity.getTravelInformation().getFechaIda(): null,
                         entity.getAccountPay() != null ? entity.getAccountPay().getId() : null,
-                        (entity.getAccountPay() != null && entity.getAccountPay().getTotalAbonado() != null) ? entity.getAccountPay().getTotalAbonado() : 0.0,
-                        (entity.getAccountPay() != null && entity.getAccountPay().getTarifaCongelada() != null) ? entity.getAccountPay().getTarifaCongelada() : 0.0,
-                        (entity.getAccountPay() != null && entity.getAccountPay().getMonedaCongelada() != null) ? entity.getAccountPay().getMonedaCongelada().name() : null,
+                        (entity.getAccountPay() != null && entity.getAccountPay().getTotalAbonado() != null) ? entity.getAccountPay().getTotalAbonado() : BigDecimal.ZERO,
+                        (entity.getAccountPay() != null && entity.getAccountPay().getTarifaCongelada() != null) ? entity.getAccountPay().getTarifaCongelada() : BigDecimal.ZERO,
+                        (entity.getAccountPay() != null && entity.getAccountPay().getCodigoMoneda() != null) ? entity.getAccountPay().getCodigoMoneda().name() : null,
                         entity.getGrupo() != null ? entity.getGrupo().getId() : null,
                         entity.getGrupo() != null ? entity.getGrupo().getNombre() : null,
                         entity.getHabitacion() != null ? entity.getHabitacion().getId() : null,

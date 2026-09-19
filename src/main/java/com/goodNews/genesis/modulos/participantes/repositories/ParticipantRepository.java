@@ -1,17 +1,15 @@
 package com.goodNews.genesis.modulos.participantes.repositories;
 
+import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
+import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
-
-import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
-import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
-
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
 
 @Repository
 public interface ParticipantRepository extends JpaRepository<ParticipantsEntity, UUID> {
@@ -27,8 +25,8 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     @Query(value = "SELECT * FROM participantes WHERE respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento AND codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
     Optional<ParticipantsEntity> findByNroDocumentoAndCodigoViaje(@Param("nroDocumento") String nroDocumento, @Param("codigoViaje") String codigoViaje);
 
-    @Query(value = "SELECT * FROM participantes WHERE respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento OR respuestas_dinamicas ->> 'numeroDocumento' = :nroDocumento OR respuestas_dinamicas ->> 'documentoIdentidad' = :nroDocumento LIMIT 1", nativeQuery = true)
-    Optional<ParticipantsEntity> findByNroDocumentoAny(@Param("nroDocumento") String nroDocumento);
+    @Query(value = "SELECT * FROM participantes WHERE respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento LIMIT 1", nativeQuery = true)
+    Optional<ParticipantsEntity> findByNroDocumento(@Param("nroDocumento") String nroDocumento);
 
     @Query(value = "SELECT * FROM participantes WHERE codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
     Optional<ParticipantsEntity> findByCodigoViaje(@Param("codigoViaje") String codigoViaje);
@@ -46,7 +44,3 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
 
     long countByHabitacionId(UUID habitacionId);
 }
-
-
-
-
