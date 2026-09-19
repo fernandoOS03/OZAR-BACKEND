@@ -1,14 +1,17 @@
 package com.goodNews.genesis.modulos.formularios.services;
 
-import java.util.List;
-import java.util.UUID;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
+import com.goodNews.genesis.core.multitenancy.TenantContext;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoRequestDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
@@ -32,10 +35,25 @@ public class FormularioCampoService {
     private final PlantillaCampoRepository plantillaRepository;
 
     /**
+     * Valida que exista un tenant activo en el contexto del request.
+     * Los campos del formulario viven en el schema del evento (tenant), no en public.
+     */
+    private void requireTenantContext() {
+        String tenant = TenantContext.getCurrentTenant();
+        if (tenant == null || tenant.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenant)) {
+            throw new BadRequestException(
+                "Se requiere el header 'X-Tenant-ID' para operar con campos del formulario. " +
+                "Los campos pertenecen al schema del evento, no al schema global."
+            );
+        }
+    }
+
+    /**
      * Lista todos los campos del formulario del evento actual (tenant).
      * No necesita eventoId — el schema del tenant ES el evento.
      */
     public List<FormularioCampoResponseDTO> listarCampos() {
+        requireTenantContext();
         return repository.findAllByOrderByOrdenAsc().stream()
                 .map(FormularioCampoResponseDTO::new)
                 .toList();
@@ -47,6 +65,7 @@ public class FormularioCampoService {
      * (ej: VIAJES). Los campos cuya llave ya existe se omiten (idempotente).
      */
     public List<FormularioCampoResponseDTO> crearDesdePlantilla(String modulo) {
+        requireTenantContext();
         String moduloNormalizado = (modulo == null ? "" : modulo).trim().toUpperCase();
         List<PlantillaCampoEntity> plantillas = plantillaRepository.findByModuloOrderByOrdenAsc(moduloNormalizado);
         if (plantillas.isEmpty()) {
@@ -90,7 +109,7 @@ public class FormularioCampoService {
         if (opciones == null || !opciones.isArray()) {
             return null;
         }
-        List<String> lista = new java.util.ArrayList<>();
+        List<String> lista = new ArrayList<>();
         opciones.forEach(nodo -> {
             if (nodo.isTextual()) {
                 lista.add(nodo.asText());
@@ -100,6 +119,7 @@ public class FormularioCampoService {
     }
 
     public FormularioCampoResponseDTO crearCampo(FormularioCampoRequestDTO dto) {
+        requireTenantContext();
         if (repository.existsByLlave(dto.llave())) {
             throw new BadRequestException("Ya existe un campo con la llave: " + dto.llave() + " en este evento.");
         }
@@ -146,13 +166,13 @@ public class FormularioCampoService {
      * admin).
      * Los ids que no existen se ignoran.
      */
-    public void reordenarCampos(java.util.List<UUID> ids) {
+    public void reordenarCampos(List<UUID> ids) {
         if (ids == null || ids.isEmpty()) {
             return;
         }
         int orden = 1;
         for (UUID id : ids) {
-            java.util.Optional<FormularioCampoEntity> opt = repository.findById(id);
+            Optional<FormularioCampoEntity> opt = repository.findById(id);
             if (opt.isPresent()) {
                 opt.get().setOrden(orden++);
                 repository.save(opt.get());
@@ -168,11 +188,11 @@ public class FormularioCampoService {
         log.info("Campo dinámico '{}' eliminado.", entity.getLlave());
     }
 
-    private static final java.util.Set<String> DATASOURCES_VALIDOS = java.util.Set.of("COUNTRIES", "TIPOS_DOCUMENTO",
+    private static final Set<String> DATASOURCES_VALIDOS = Set.of("COUNTRIES", "TIPOS_DOCUMENTO",
             "DOCUMENTO");
 
     private void validarOpcionesSegunTipo(TipoCampoEnum tipo, List<String> opciones,
-            com.fasterxml.jackson.databind.JsonNode reglasValidacion) {
+            JsonNode reglasValidacion) {
         if (reglasValidacion != null && reglasValidacion.has("dataSource")) {
             String dataSource = reglasValidacion.get("dataSource").asText();
             if (!DATASOURCES_VALIDOS.contains(dataSource)) {

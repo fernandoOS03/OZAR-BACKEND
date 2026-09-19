@@ -1,5 +1,6 @@
 package com.goodNews.genesis.modulos.hoteles.services;
 
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -95,11 +96,11 @@ public class HospedajeService {
 
     private void validarCriteriosDinamicos(ParticipantsEntity p, HabitacionEntity h) {
         if (h.getCriteriosDinamicos() == null || h.getCriteriosDinamicos().isEmpty()) return;
-        java.util.Map<String, Object> respuestas = p.getRespuestasDinamicas();
+        Map<String, Object> respuestas = p.getRespuestasDinamicas();
         if (respuestas == null) {
             throw new BadRequestException("El participante no tiene datos dinámicos para evaluar los criterios de la habitación.");
         }
-        for (java.util.Map.Entry<String, Object> entry : h.getCriteriosDinamicos().entrySet()) {
+        for (Map.Entry<String, Object> entry : h.getCriteriosDinamicos().entrySet()) {
             Object valorEsperado = entry.getValue();
             if (valorEsperado == null || valorEsperado.toString().trim().isEmpty()) continue;
             Object valorParticipante = respuestas.get(entry.getKey());

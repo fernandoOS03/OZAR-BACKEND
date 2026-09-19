@@ -3,7 +3,10 @@ package com.goodNews.genesis.modulos.grupos.services;
 import java.time.LocalDate;
 import java.time.Period;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -81,7 +84,7 @@ public class GrupoService {
         grupo.setEdadMinima(edadMinima);
         grupo.setEdadMaxima(edadMaxima);
         grupo.setCapacidadMax(dto.capacidadMax() != null ? dto.capacidadMax() : 5);
-        grupo.setCriteriosDinamicos(dto.criteriosDinamicos() != null ? dto.criteriosDinamicos() : new java.util.HashMap<>());
+        grupo.setCriteriosDinamicos(dto.criteriosDinamicos() != null ? dto.criteriosDinamicos() : new HashMap<>());
         grupo.setMaestro(maestro);
 
         GrupoEntity guardado = grupoRepository.save(grupo);
@@ -319,7 +322,7 @@ public class GrupoService {
         List<GrupoEntity> todosLosGrupos = grupoRepository.findAll();
 
         // Conteo de alumnos por grupo en memoria para evaluar capacidad sin queries adicionales
-        java.util.Map<UUID, Long> alumnosPorGrupo = new java.util.HashMap<>();
+        Map<UUID, Long> alumnosPorGrupo = new HashMap<>();
         for (GrupoEntity g : todosLosGrupos) {
             UUID maestroId = g.getMaestro() != null ? g.getMaestro().getId() : null;
             long alumnos = participantRepository.findByGrupoId(g.getId()).stream()
@@ -361,7 +364,7 @@ public class GrupoService {
                         return participanteCumpleCriteriosDinamicos(participante, g);
                     })
                     // Estrategia de compactación: grupo más lleno con espacio disponible primero
-                    .sorted(java.util.Comparator.comparingLong(
+                    .sorted(Comparator.comparingLong(
                             (GrupoEntity g) -> alumnosPorGrupo.getOrDefault(g.getId(), 0L)).reversed())
                     .toList();
 
@@ -399,12 +402,12 @@ public class GrupoService {
         if (g.getCriteriosDinamicos() == null || g.getCriteriosDinamicos().isEmpty()) {
             return true;
         }
-        java.util.Map<String, Object> respuestas = p.getRespuestasDinamicas();
+        Map<String, Object> respuestas = p.getRespuestasDinamicas();
         if (respuestas == null) {
             return false;
         }
 
-        for (java.util.Map.Entry<String, Object> entry : g.getCriteriosDinamicos().entrySet()) {
+        for (Map.Entry<String, Object> entry : g.getCriteriosDinamicos().entrySet()) {
             String llave = entry.getKey();
             Object valorEsperado = entry.getValue();
 

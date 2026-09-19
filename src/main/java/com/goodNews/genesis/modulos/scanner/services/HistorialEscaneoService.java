@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
-import com.goodNews.genesis.core.multitenancy.TenantContext;
+import com.goodNews.genesis.core.multitenancy.TenantRunner;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
@@ -32,6 +32,7 @@ public class HistorialEscaneoService {
     private final BeneficioRepository beneficioRepository;
     private final ParticipantRepository participantRepository;
     private final EscaneoRepository escaneoRepository;
+    private final TenantRunner tenantRunner;
 
     /**
      * Obtiene la matriz de historial de escaneos para todos los participantes de un evento.
@@ -41,15 +42,11 @@ public class HistorialEscaneoService {
      * @param eventoId UUID del evento
      * @return Lista de DTOs con participantes y la matriz de sus beneficios
      */
-    @Transactional(readOnly = true)
     public List<ParticipanteHistorialDTO> obtenerHistorialEventos(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
-        String tenantAnterior = TenantContext.getCurrentTenant();
-        try {
-            TenantContext.setCurrentTenant(evento.getTenantId());
-
+        return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
             // 1. Obtener beneficios activos del evento ordenados por 'orden' ASC
             List<BeneficioEntity> beneficios = beneficioRepository.findByEventoIdOrderByOrdenAsc(eventoId);
 
@@ -63,7 +60,7 @@ public class HistorialEscaneoService {
             Map<String, EscaneoEntity> escaneoMap = escaneos.stream()
                     .filter(e -> Boolean.TRUE.equals(e.getEstado()))
                     .collect(Collectors.toMap(
-                            e -> e.getParticipante().getId() + "_" + e.getBeneficio().getId(),
+                            e -> e.getParticipanteId() + "_" + e.getBeneficio().getId(),
                             e -> e,
                             (e1, e2) -> e1
                     ));
@@ -100,12 +97,6 @@ public class HistorialEscaneoService {
             }
 
             return resultado;
-        } finally {
-            if (tenantAnterior != null) {
-                TenantContext.setCurrentTenant(tenantAnterior);
-            } else {
-                TenantContext.clear();
-            }
-        }
+        });
     }
 }

@@ -31,9 +31,17 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+
+import com.goodNews.genesis.core.multitenancy.TenantRunner;
 
 @Slf4j
 @Service
@@ -47,13 +55,14 @@ public class EventoService {
     private final EstadoGeneralService estadoGeneralService;
     private final ReportesService reportesService;
     private final DataSource dataSource;
+    private final TenantRunner tenantRunner;
 
     // ==========================================================
     // GET: Listar todos los eventos
     // ==========================================================
     public List<EventoResponseDTO> obtenerTodosLosEventos() {
         return eventoRepository.findAll().stream()
-                .map(this::mapToDTO)
+                .map(e -> mapToDTO(e, true))
                 .collect(Collectors.toList());
     }
 
@@ -69,10 +78,18 @@ public class EventoService {
         return mapToDTO(evento);
     }
 
+    public EventoResponseDTO obtenerEventoPorIdBasico(UUID id) {
+        EventoEntity evento = eventoRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
+        if (!evento.isActivo()) {
+            throw new ResourceNotFoundException("Evento no encontrado con ID: " + id);
+        }
+        return mapToDTO(evento, true);
+    }
+
     // ==========================================================
     // POST: Crear evento + provisionar tenant
     // ==========================================================
-    @Transactional
     public EventoResponseDTO crearEvento(EventoRequestDTO requestDTO) {
         // Validar slug único
         if (eventoRepository.existsBySlug(requestDTO.getSlug())) {
@@ -100,15 +117,22 @@ public class EventoService {
         entidad.setRequiereCorreos(requestDTO.isRequiereCorreos());
         entidad.setTenantId(tenantId);
 
-        EventoEntity eventoGuardado = eventoRepository.save(entidad);
-        log.info("Evento '{}' creado con slug '{}' y tenantId '{}'", 
+        EventoEntity eventoGuardado = eventoRepository.saveAndFlush(entidad);
+        log.info("Evento '{}' creado con slug '{}' y tenantId '{}'",
                 eventoGuardado.getNombre(), eventoGuardado.getSlug(), tenantId);
 
-        // Provisionar schema del tenant (crea schema + ejecuta migraciones Flyway)
-        tenantMigrationService.initDatabaseForTenant(tenantId);
-        log.info("Schema '{}' provisionado exitosamente para el evento '{}'", tenantId, eventoGuardado.getNombre());
+        // Provisionar schema del tenant (se ejecuta fuera de la transacción para evitar
+        // bloqueos en PostgreSQL DDL)
+        try {
+            tenantMigrationService.initDatabaseForTenant(tenantId);
+            log.info("Schema '{}' provisionado exitosamente para el evento '{}'", tenantId, eventoGuardado.getNombre());
+        } catch (Exception e) {
+            log.error("Error al provisionar el schema del tenant '{}': {}", tenantId, e.getMessage(), e);
+            eventoRepository.delete(eventoGuardado);
+            throw new BadRequestException("No se pudo crear el esquema para el evento: " + e.getMessage());
+        }
 
-        return mapToDTO(eventoGuardado);
+        return mapToDTO(eventoGuardado, true);
     }
 
     // ==========================================================
@@ -128,7 +152,8 @@ public class EventoService {
         boolean hotelesAnterior = entidad.isRequiereHoteles();
         boolean viajesAnterior = entidad.isRequiereViajes();
 
-        // El slug y tenantId NO se pueden cambiar (la infra del schema depende de ellos)
+        // El slug y tenantId NO se pueden cambiar (la infra del schema depende de
+        // ellos)
         entidad.setNombre(requestDTO.getNombre());
         entidad.setDescripcion(requestDTO.getDescripcion());
         entidad.setFechaInicio(requestDTO.getFechaInicio());
@@ -160,18 +185,16 @@ public class EventoService {
      * Recalcula en lote el estado general de todos los participantes del evento
      * cuando cambian los flags de módulos.
      * <ul>
-     *   <li>Módulo recién DESHABILITADO → estado del módulo pasa a NO_APLICA.</li>
-     *   <li>Módulo recién HABILITADO y participante en NO_APLICA → vuelve a PENDIENTE.</li>
-     *   <li>Finalmente se recalcula estadoGeneral con la nueva configuración.</li>
+     * <li>Módulo recién DESHABILITADO → estado del módulo pasa a NO_APLICA.</li>
+     * <li>Módulo recién HABILITADO y participante en NO_APLICA → vuelve a
+     * PENDIENTE.</li>
+     * <li>Finalmente se recalcula estadoGeneral con la nueva configuración.</li>
      * </ul>
      */
     private void recalcularEstadosParticipantes(EventoEntity evento,
-                                                boolean pagosAnterior, boolean gruposAnterior,
-                                                boolean hotelesAnterior, boolean viajesAnterior) {
-        String tenantAnterior = TenantContext.getCurrentTenant();
-        try {
-            TenantContext.setCurrentTenant(evento.getTenantId());
-
+            boolean pagosAnterior, boolean gruposAnterior,
+            boolean hotelesAnterior, boolean viajesAnterior) {
+        tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
             List<ParticipantsEntity> participantes = participantRepository.findAll();
             if (participantes.isEmpty()) {
                 log.info("Evento '{}': sin participantes, no se recalculan estados", evento.getNombre());
@@ -228,13 +251,7 @@ public class EventoService {
                 participantRepository.saveAll(participantes);
             }
             log.info("Evento '{}': estados recalculados para {} participantes", evento.getNombre(), afectados);
-        } finally {
-            if (tenantAnterior != null) {
-                TenantContext.setCurrentTenant(tenantAnterior);
-            } else {
-                TenantContext.clear();
-            }
-        }
+        });
     }
 
     // ==========================================================
@@ -245,7 +262,8 @@ public class EventoService {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
 
-        // Soft delete: cambiar estado activo a falso en lugar de eliminar el schema y registro
+        // Soft delete: cambiar estado activo a falso en lugar de eliminar el schema y
+        // registro
         entidad.setActivo(false);
         eventoRepository.save(entidad);
         log.info("Evento '{}' eliminado lógicamente (activo=false)", entidad.getNombre());
@@ -262,9 +280,9 @@ public class EventoService {
      */
     private String slugToTenantId(String slug) {
         return "evt_" + slug.toLowerCase()
-                .replaceAll("[^a-z0-9_]", "_")  // Reemplazar caracteres no válidos
-                .replaceAll("_+", "_")           // Colapsar underscores múltiples
-                .replaceAll("^_|_$", "");        // Eliminar underscores al inicio/final
+                .replaceAll("[^a-z0-9_]", "_") // Reemplazar caracteres no válidos
+                .replaceAll("_+", "_") // Colapsar underscores múltiples
+                .replaceAll("^_|_$", ""); // Eliminar underscores al inicio/final
     }
 
     private void validarFechas(LocalDate fechaInicio, LocalDate fechaFin) {
@@ -279,7 +297,7 @@ public class EventoService {
      */
     private void dropTenantSchema(String tenantId) {
         try (Connection conn = dataSource.getConnection();
-             Statement stmt = conn.createStatement()) {
+                Statement stmt = conn.createStatement()) {
             // Sanitizar para prevenir SQL injection
             String safeTenantId = tenantId.replaceAll("[^a-zA-Z0-9_]", "");
             stmt.execute("DROP SCHEMA IF EXISTS \"" + safeTenantId + "\" CASCADE");
@@ -289,45 +307,9 @@ public class EventoService {
         }
     }
 
-    /**
-     * Inserta los campos esenciales del formulario dinámico en el schema del tenant.
-     * Esto se ejecuta después de que Flyway ha creado las tablas.
-     */
-    private void inicializarCamposEsenciales(String tenantId) {
-        // Temporalmente cambiamos el tenant context para operar en el schema correcto
-        String tenantAnterior = TenantContext.getCurrentTenant();
-        try {
-            TenantContext.setCurrentTenant(tenantId);
-
-            List<FormularioCampoEntity> camposEsenciales = List.of(
-                crearCampoEsencial("tipoDocumento", "Tipo de Documento", TipoCampoEnum.SELECT, true,
-                        List.of("DNI", "CE", "PASAPORTE"), 1, dataSource("TIPOS_DOCUMENTO")),
-                crearCampoEsencial("nroDocumento", "Número de Documento", TipoCampoEnum.TEXT, true,
-                        null, 2, dataSource("DOCUMENTO")),
-                crearCampoEsencial("nombres", "Nombres", TipoCampoEnum.TEXT, true, null, 3, null),
-                crearCampoEsencial("apellidos", "Apellidos", TipoCampoEnum.TEXT, true, null, 4, null),
-                crearCampoEsencial("email", "Correo Electrónico", TipoCampoEnum.EMAIL, true, null, 5, null),
-                crearCampoEsencial("pais", "País", TipoCampoEnum.SELECT, true, List.of(), 6, dataSource("COUNTRIES")),
-                crearCampoEsencial("genero", "Género", TipoCampoEnum.SELECT, true,
-                        List.of("FEMENINO", "MASCULINO", "PREFIERO_NO_DECIRLO"), 7, null),
-                crearCampoEsencial("fechaNacimiento", "Fecha de Nacimiento", TipoCampoEnum.DATE, true, null, 8, null),
-                crearCampoEsencial("telefono", "Teléfono", TipoCampoEnum.TEXT, true, null, 9, null)
-            );
-
-            formularioCampoRepository.saveAll(camposEsenciales);
-        } finally {
-            // Restaurar el tenant anterior
-            if (tenantAnterior != null) {
-                TenantContext.setCurrentTenant(tenantAnterior);
-            } else {
-                TenantContext.clear();
-            }
-        }
-    }
-
     private FormularioCampoEntity crearCampoEsencial(String llave, String etiqueta, TipoCampoEnum tipo,
-                                                      boolean requerido, List<String> opciones, int orden,
-                                                      com.fasterxml.jackson.databind.JsonNode reglasValidacion) {
+            boolean requerido, List<String> opciones, int orden,
+            JsonNode reglasValidacion) {
         FormularioCampoEntity campo = new FormularioCampoEntity();
         campo.setLlave(llave);
         campo.setEtiqueta(etiqueta);
@@ -341,11 +323,15 @@ public class EventoService {
     }
 
     /** Crea un nodo JSON de marca de catálogo, ej: {"dataSource": "COUNTRIES"} */
-    private static com.fasterxml.jackson.databind.JsonNode dataSource(String nombre) {
-        return com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("dataSource", nombre);
+    private static JsonNode dataSource(String nombre) {
+        return JsonNodeFactory.instance.objectNode().put("dataSource", nombre);
     }
 
     private EventoResponseDTO mapToDTO(EventoEntity entidad) {
+        return mapToDTO(entidad, false);
+    }
+
+    private EventoResponseDTO mapToDTO(EventoEntity entidad, boolean esNuevo) {
         EventoResponseDTO dto = new EventoResponseDTO();
         dto.setId(entidad.getId());
         dto.setNombre(entidad.getNombre());
@@ -360,22 +346,28 @@ public class EventoService {
         dto.setRequiereBoletos(entidad.isRequiereBoletos());
         dto.setRequiereCorreos(entidad.isRequiereCorreos());
         dto.setTenantId(entidad.getTenantId());
-        
+
         // Calcular estado del evento basado en fechas y estado lógico
         LocalDate now = LocalDate.now();
         if (!entidad.isActivo()) {
             dto.setStatus("Inactivo");
-        } else if (now.isBefore(entidad.getFechaInicio())) {
+        } else if (entidad.getFechaInicio() != null && now.isBefore(entidad.getFechaInicio())) {
             dto.setStatus("Borrador");
-        } else if (now.isAfter(entidad.getFechaFin())) {
+        } else if (entidad.getFechaFin() != null && now.isAfter(entidad.getFechaFin())) {
             dto.setStatus("Finalizado");
         } else {
             dto.setStatus("Activo");
         }
-        
-        completarMetricas(dto, entidad);
+
+        if (esNuevo) {
+            dto.setParticipantsCount(0);
+            dto.setRevenue("$0.00");
+        } else {
+            completarMetricas(dto, entidad);
+        }
+
         // Construir mapa de módulos habilitados con sus estados posibles
-        java.util.Map<String, java.util.List<String>> modulos = new java.util.LinkedHashMap<>();
+        Map<String, List<String>> modulos = new LinkedHashMap<>();
         if (entidad.isRequierePagos()) {
             modulos.put("pagos", ModuloEstadoRegistry.estadosDe(ModuloEnum.PAGOS));
         }
@@ -404,9 +396,25 @@ public class EventoService {
      * el schema del tenant del evento.
      */
     private void completarMetricas(EventoResponseDTO dto, EventoEntity evento) {
-        DashboardResumen resumen = reportesService.obtenerResumen(evento.getId());
-        dto.setParticipantsCount(resumen.totalInscripciones());
-        dto.setRevenue(String.format(java.util.Locale.US, "$%,.2f", resumen.ingresos()));
+        try {
+            if (evento.getTenantId() == null || evento.getTenantId().isBlank()) {
+                dto.setParticipantsCount(0);
+                dto.setRevenue("$0.00");
+                return;
+            }
+            DashboardResumen resumen = reportesService.obtenerResumen(evento.getId());
+            if (resumen != null) {
+                dto.setParticipantsCount(resumen.totalInscripciones());
+                dto.setRevenue(String.format(Locale.US, "$%,.2f", resumen.ingresos()));
+            } else {
+                dto.setParticipantsCount(0);
+                dto.setRevenue("$0.00");
+            }
+        } catch (Exception e) {
+            log.warn("Error al completar métricas para el evento '{}' (ID: {}): {}", evento.getNombre(), evento.getId(), e.getMessage());
+            dto.setParticipantsCount(0);
+            dto.setRevenue("$0.00");
+        }
     }
 
     public EventoResponseDTO obtenerEventoPorSlug(String slug) {

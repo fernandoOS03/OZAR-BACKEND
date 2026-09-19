@@ -2,6 +2,7 @@ package com.goodNews.genesis.modulos.reportes.services;
 
 import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
 import com.goodNews.genesis.core.multitenancy.TenantContext;
+import com.goodNews.genesis.core.multitenancy.TenantRunner;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.modulos.reportes.dtos.DashboardDemografia;
@@ -16,13 +17,13 @@ import jakarta.persistence.Query;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
 import com.goodNews.genesis.modulos.formularios.enums.TipoCampoEnum;
@@ -33,6 +34,8 @@ import com.goodNews.genesis.modulos.reportes.dtos.HotelOcupacionDTO;
 import com.goodNews.genesis.modulos.reportes.dtos.MetodoPagoDTO;
 import com.goodNews.genesis.modulos.reportes.dtos.ReporteModulosDTO;
 
+import com.goodNews.genesis.core.multitenancy.TenantMigrationService;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -40,18 +43,26 @@ public class ReportesService {
 
     private final EventoRepository eventoRepository;
     private final FormularioCampoRepository formularioCampoRepository;
+    private final TenantRunner tenantRunner;
+    private final TenantMigrationService tenantMigrationService;
 
     @PersistenceContext
     private EntityManager entityManager;
+
+    private static final long RESUMEN_CACHE_TTL_MILLIS = 60_000L;
+    private final Map<UUID, CacheEntry> resumenCache = new ConcurrentHashMap<>();
+
+    private record CacheEntry(DashboardResumen value, long expiresAt) {}
 
     public DashboardResponse obtenerDashboard(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
-        String tenantAnterior = TenantContext.getCurrentTenant();
-        try {
-            TenantContext.setCurrentTenant(evento.getTenantId());
+        if (evento.getTenantId() != null && !evento.getTenantId().isBlank()) {
+            tenantMigrationService.initDatabaseForTenant(evento.getTenantId());
+        }
 
+        return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
             DashboardResumen resumen = agregarResumen();
             DashboardEstados estados = agregarEstados();
             List<RegistroPorDiaDTO> registrosPorDia = agregarRegistrosPorDia();
@@ -60,13 +71,7 @@ public class ReportesService {
             ReporteModulosDTO modulos = agregarModulos(evento);
 
             return new DashboardResponse(resumen, estados, registrosPorDia, demografia, camposDinamicos, modulos);
-        } finally {
-            if (tenantAnterior != null) {
-                TenantContext.setCurrentTenant(tenantAnterior);
-            } else {
-                TenantContext.clear();
-            }
-        }
+        });
     }
 
     /**
@@ -74,18 +79,38 @@ public class ReportesService {
      * Cambia al schema del tenant del evento para ejecutar las consultas.
      */
     public DashboardResumen obtenerResumen(UUID eventoId) {
+        long now = System.currentTimeMillis();
+        CacheEntry cached = resumenCache.get(eventoId);
+        if (cached != null && cached.expiresAt() > now) {
+            return cached.value();
+        }
+
+        DashboardResumen resumen = calcularResumen(eventoId);
+        resumenCache.put(eventoId, new CacheEntry(resumen, now + RESUMEN_CACHE_TTL_MILLIS));
+        return resumen;
+    }
+
+    private DashboardResumen calcularResumen(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
-        String tenantAnterior = TenantContext.getCurrentTenant();
-        try {
-            TenantContext.setCurrentTenant(evento.getTenantId());
-            return agregarResumen();
-        } finally {
-            if (tenantAnterior != null) {
-                TenantContext.setCurrentTenant(tenantAnterior);
-            } else {
-                TenantContext.clear();
+        if (evento.getTenantId() == null || evento.getTenantId().isBlank()) {
+            return new DashboardResumen(0, 0, 0, 0.0, 0.0);
+        }
+
+        tenantMigrationService.ensureTenantMigrated(evento.getTenantId());
+
+        DashboardResumen resumen = tenantRunner.runInTenantContext(evento.getTenantId(), () -> agregarResumen());
+        return resumen != null ? resumen : new DashboardResumen(0, 0, 0, 0.0, 0.0);
+    }
+
+    private void asegurarEsquemaEntityManager() {
+        String currentTenant = TenantContext.getCurrentTenant();
+        if (currentTenant != null && !currentTenant.isBlank() && !TenantContext.DEFAULT_TENANT.equalsIgnoreCase(currentTenant)) {
+            try {
+                entityManager.createNativeQuery("SET SCHEMA '" + currentTenant + "'").executeUpdate();
+            } catch (Exception e) {
+                log.debug("No se pudo forzar el esquema en EntityManager para tenant {}: {}", currentTenant, e.getMessage());
             }
         }
     }
@@ -95,6 +120,7 @@ public class ReportesService {
     // ─────────────────────────────────────────────────────────
     private DashboardResumen agregarResumen() {
         try {
+            asegurarEsquemaEntityManager();
             Query query = entityManager.createNativeQuery(
                     """
                     SELECT
@@ -471,16 +497,17 @@ public class ReportesService {
                 Query qTrans = entityManager.createNativeQuery(
                     """
                     SELECT 
-                        COALESCE(p.tipo_transporte, 'SIN_TRANSPORTE') AS tipo,
+                        COALESCE(iv.tipo_transporte, 'SIN_REGISTRAR') AS tipo,
                         CAST(COUNT(*) AS BIGINT) AS total
                     FROM participantes p
-                    GROUP BY p.tipo_transporte
+                    LEFT JOIN informacion_viaje iv ON iv.participante_id = p.id
+                    GROUP BY iv.tipo_transporte
                     ORDER BY total DESC
                     """
                 );
                 List<Object[]> rows = qTrans.getResultList();
                 for (Object[] row : rows) {
-                    String tipo = row[0] != null ? row[0].toString() : "SIN_TRANSPORTE";
+                    String tipo = row[0] != null ? row[0].toString() : "SIN_REGISTRAR";
                     long total = toLong(row[1]);
                     transportes.add(new DemografiaItemDTO(tipo, total));
                 }

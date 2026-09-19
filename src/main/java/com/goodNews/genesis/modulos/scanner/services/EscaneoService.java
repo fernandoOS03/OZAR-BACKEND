@@ -8,7 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
-import com.goodNews.genesis.core.multitenancy.TenantContext;
+import com.goodNews.genesis.core.multitenancy.TenantRunner;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
@@ -31,6 +31,7 @@ public class EscaneoService {
     private final EscaneoRepository escaneoRepository;
     private final ParticipantRepository participantRepository;
     private final StaffRepository staffRepository;
+    private final TenantRunner tenantRunner;
 
     /**
      * Registra un escaneo / entrega de beneficio a un participante desde la App Móvil.
@@ -40,7 +41,6 @@ public class EscaneoService {
      * @param staffDocumento Documento del staff autenticado (opcional)
      * @return DTO de respuesta indicando resultado del escaneo
      */
-    @Transactional
     public RegistrarEscaneoResponseDTO registrarEscaneo(RegistrarEscaneoRequestDTO request, String staffDocumento) {
         // 1. Obtener beneficio
         BeneficioEntity beneficio = beneficioRepository.findById(request.beneficioId())
@@ -58,17 +58,16 @@ public class EscaneoService {
             staff = staffRepository.findByDocumentoIdentidadAndActivo(staffDocumento).orElse(null);
         }
 
-        // 3. Conmutar al tenant del evento para buscar al participante
-        String tenantAnterior = TenantContext.getCurrentTenant();
-        try {
-            TenantContext.setCurrentTenant(evento.getTenantId());
+        final StaffEntity finalStaff = staff;
 
+        // 3. Conmutar al tenant del evento para buscar al participante y registrar escaneo
+        return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
             ParticipantsEntity participante = null;
             if (request.participanteId() != null) {
                 participante = participantRepository.findById(request.participanteId()).orElse(null);
             }
             if (participante == null && request.documentoIdentidad() != null && !request.documentoIdentidad().isBlank()) {
-                participante = participantRepository.findByNroDocumentoAny(request.documentoIdentidad()).orElse(null);
+                participante = participantRepository.findByNroDocumento(request.documentoIdentidad()).orElse(null);
             }
             if (participante == null && request.codigoViaje() != null && !request.codigoViaje().isBlank()) {
                 participante = participantRepository.findByCodigoViaje(request.codigoViaje()).orElse(null);
@@ -102,9 +101,10 @@ public class EscaneoService {
 
             // 5. Crear y guardar nuevo escaneo
             EscaneoEntity nuevoEscaneo = new EscaneoEntity();
-            nuevoEscaneo.setParticipante(participante);
+            nuevoEscaneo.setParticipanteId(participante.getId()); // UUID directo — sin @ManyToOne cross-schema
+            nuevoEscaneo.setEventoId(evento.getId());            // scope para auditoría global
             nuevoEscaneo.setBeneficio(beneficio);
-            nuevoEscaneo.setStaff(staff);
+            nuevoEscaneo.setStaff(finalStaff);
             nuevoEscaneo.setFechaEscaneo(LocalDateTime.now());
             nuevoEscaneo.setEstado(true);
 
@@ -120,15 +120,8 @@ public class EscaneoService {
                     false, // Nueva entrega exitosa
                     "Beneficio entregado exitosamente a " + participante.getNombres() + " " + participante.getApellidos(),
                     guardado.getFechaEscaneo(),
-                    staff != null ? staff.getNombreCompleto() : null
+                    finalStaff != null ? finalStaff.getNombreCompleto() : null
             );
-
-        } finally {
-            if (tenantAnterior != null) {
-                TenantContext.setCurrentTenant(tenantAnterior);
-            } else {
-                TenantContext.clear();
-            }
-        }
+        });
     }
 }

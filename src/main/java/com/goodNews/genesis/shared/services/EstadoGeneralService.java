@@ -69,7 +69,7 @@ public class EstadoGeneralService {
             log.info("Participante {} transicionó a CONFIRMADO en evento '{}'",
                     participante.getId(), evento.getNombre());
             applicationEventPublisher.publishEvent(
-                    new ParticipanteConfirmadoEvent(this, participante.getId(), evento.isRequiereBoletos()));
+                    new ParticipanteConfirmadoEvent(this, participante.getId(), evento.getId(), evento.getTenantId(), evento.isRequiereBoletos()));
         }
 
         return transicionConfirmado;
