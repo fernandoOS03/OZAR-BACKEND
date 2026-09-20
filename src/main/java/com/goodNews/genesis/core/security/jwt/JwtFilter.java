@@ -26,10 +26,21 @@ public class JwtFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
+        String token = null;
         String encabezadoAutorizacion = request.getHeader("Authorization");
 
         if (encabezadoAutorizacion != null && encabezadoAutorizacion.startsWith("Bearer ")) {
-            String token = encabezadoAutorizacion.substring(7);
+            token = encabezadoAutorizacion.substring(7);
+        } else if (request.getCookies() != null) {
+            for (jakarta.servlet.http.Cookie cookie : request.getCookies()) {
+                if ("ozar_token".equals(cookie.getName())) {
+                    token = cookie.getValue();
+                    break;
+                }
+            }
+        }
+
+        if (token != null) {
             try {
                 Claims datos = jwtUtil.obtenerDatos(token);
                 String correo = datos.getSubject();

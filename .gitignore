@@ -32,6 +32,8 @@ target/
 # ==========================================
 # Environment & Sensitive Configs
 # ==========================================
+env
+.env
 *.env
 *.env.local
 *.env.*.local
