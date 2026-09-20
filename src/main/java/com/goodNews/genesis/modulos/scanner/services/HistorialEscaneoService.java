@@ -34,29 +34,17 @@ public class HistorialEscaneoService {
     private final EscaneoRepository escaneoRepository;
     private final TenantRunner tenantRunner;
 
-    /**
-     * Obtiene la matriz de historial de escaneos para todos los participantes de un evento.
-     * Conmuta al schema del tenant del evento para consultar participantes y cruza la
-     * información con los registros de la tabla EscaneoEntity y BeneficioEntity.
-     *
-     * @param eventoId UUID del evento
-     * @return Lista de DTOs con participantes y la matriz de sus beneficios
-     */
     public List<ParticipanteHistorialDTO> obtenerHistorialEventos(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
         return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-            // 1. Obtener beneficios activos del evento ordenados por 'orden' ASC
             List<BeneficioEntity> beneficios = beneficioRepository.findByEventoIdOrderByOrdenAsc(eventoId);
 
-            // 2. Obtener la lista de participantes en el esquema del tenant
             List<ParticipantsEntity> participantes = participantRepository.findAll();
 
-            // 3. Obtener los escaneos usando JOIN FETCH explícito en el repositorio
             List<EscaneoEntity> escaneos = escaneoRepository.findByEventoIdWithFetch(eventoId);
 
-            // Mapa para búsqueda rápida por combinación "participanteId_beneficioId"
             Map<String, EscaneoEntity> escaneoMap = escaneos.stream()
                     .filter(e -> Boolean.TRUE.equals(e.getEstado()))
                     .collect(Collectors.toMap(
@@ -65,7 +53,6 @@ public class HistorialEscaneoService {
                             (e1, e2) -> e1
                     ));
 
-            // 4. Armar la matriz de participantes y sus beneficios
             List<ParticipanteHistorialDTO> resultado = new ArrayList<>();
             for (ParticipantsEntity p : participantes) {
                 List<BeneficioEstadoDTO> beneficiosEstado = new ArrayList<>();

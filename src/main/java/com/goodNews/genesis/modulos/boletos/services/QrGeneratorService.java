@@ -20,10 +20,6 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 
 import lombok.extern.slf4j.Slf4j;
 
-/**
- * Servicio utilitario para generar códigos QR usando la librería ZXing.
- * El contenido del QR es el UUID del participante para validación en el evento.
- */
 @Slf4j
 @Service
 public class QrGeneratorService {
@@ -31,18 +27,11 @@ public class QrGeneratorService {
     private static final int QR_SIZE_PX = 150;
     private static final String QR_FORMAT = "PNG";
 
-    /**
-     * Genera un código QR como array de bytes PNG.
-     *
-     * @param contenido El texto a codificar en el QR (UUID del participante)
-     * @return byte[] con la imagen PNG del QR
-     * @throws RuntimeException si falla la generación
-     */
     public byte[] generarQr(String contenido) {
         try {
             Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
             hints.put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.H);
-            hints.put(EncodeHintType.MARGIN, 1); // margen mínimo para aprovechar espacio en el boleto
+            hints.put(EncodeHintType.MARGIN, 1);
 
             QRCodeWriter qrWriter = new QRCodeWriter();
             BitMatrix bitMatrix = qrWriter.encode(contenido, BarcodeFormat.QR_CODE, QR_SIZE_PX, QR_SIZE_PX, hints);

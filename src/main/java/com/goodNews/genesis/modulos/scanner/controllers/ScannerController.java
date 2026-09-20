@@ -34,13 +34,6 @@ public class ScannerController {
     // Auth (Pública - usada por la app móvil)
     // ==========================================================
 
-    /**
-     * Endpoint de autenticación exclusivo para la app móvil Ozar Events Scanner.
-     * No requiere token previo (ruta pública configurada en SecurityConfig).
-     *
-     * POST /api/v1/scanner/auth
-     * Body: { "documentoIdentidad": "...", "pinAcceso": "123456" }
-     */
     @PostMapping("/auth")
     public ResponseEntity<StaffLoginResponseDTO> loginStaff(
             @RequestBody @Valid StaffLoginRequestDTO request) {
@@ -51,12 +44,6 @@ public class ScannerController {
     // Gestión de Staff (Protegida - solo admins web)
     // ==========================================================
 
-    /**
-     * Crea un nuevo miembro del staff asignado a un evento específico.
-     *
-     * POST /api/v1/scanner/eventos/{eventoId}/staff
-     * Requiere: JWT de administrador web
-     */
     @PostMapping("/eventos/{eventoId}/staff")
     public ResponseEntity<CrearStaffResponseDTO> crearStaff(
             @PathVariable UUID eventoId,
@@ -65,13 +52,6 @@ public class ScannerController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
-    /**
-     * Obtiene el listado de todos los miembros del staff asignados a un evento.
-     * Incluye el PIN en texto plano para consulta administrativa.
-     *
-     * GET /api/v1/scanner/eventos/{eventoId}/staff
-     * Requiere: JWT de administrador web
-     */
     @GetMapping("/eventos/{eventoId}/staff")
     public ResponseEntity<List<StaffResponseDTO>> listarStaffPorEvento(
             @PathVariable UUID eventoId) {
@@ -83,12 +63,6 @@ public class ScannerController {
     // Operaciones de Escaneo (usadas por la App Móvil)
     // ==========================================================
 
-    /**
-     * Endpoint consumido por la App Móvil Ozar Events Scanner para registrar
-     * la entrega de un beneficio a un participante en tiempo real.
-     *
-     * POST /api/v1/scanner/escaneos
-     */
     @PostMapping("/escaneos")
     public ResponseEntity<RegistrarEscaneoResponseDTO> registrarEscaneo(
             @RequestBody @Valid RegistrarEscaneoRequestDTO request,

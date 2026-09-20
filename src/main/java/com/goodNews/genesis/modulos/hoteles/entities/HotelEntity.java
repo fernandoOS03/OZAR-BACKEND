@@ -30,10 +30,6 @@ import java.util.UUID;
 @AllArgsConstructor
 public class HotelEntity {
 
-    // ==========================================
-    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
-    // ==========================================
-
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -48,18 +44,10 @@ public class HotelEntity {
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
-    // ==========================================
-    // 2. RELACIONES JPA
-    // ==========================================
-
     @OneToMany(mappedBy = "hotel", cascade = CascadeType.ALL, fetch = FetchType.EAGER, orphanRemoval = true)
     @ToString.Exclude
     @Builder.Default
     private List<HabitacionEntity> habitaciones = new ArrayList<>();
-
-    // ==========================================
-    // 3. CICLO DE VIDA JPA (Lifecycle Callbacks)
-    // ==========================================
 
     @PrePersist
     public void onCreate() {

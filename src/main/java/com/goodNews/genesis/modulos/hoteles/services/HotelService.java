@@ -89,19 +89,16 @@ public class HotelService {
         hotel.setDireccion(dto.direccion());
 
         if (dto.habitaciones() != null) {
-            // Reconciliación inteligente de habitaciones
             Map<String, HabitacionEntity> existentesPorNumero = hotel.getHabitaciones().stream()
                     .collect(Collectors.toMap(h -> h.getNumero().trim().toUpperCase(), h -> h, (h1, h2) -> h1));
 
             List<HabitacionEntity> habitacionesFinales = new ArrayList<>();
             List<HabitacionEntity> paraEliminar = new ArrayList<>();
 
-            // 1. Actualizar existentes o crear nuevas
             for (HabitacionRequestDTO hDto : dto.habitaciones()) {
                 String num = hDto.numero().trim().toUpperCase();
                 HabitacionEntity hab = existentesPorNumero.remove(num);
                 if (hab != null) {
-                    // Actualizar campos
                     hab.setCapacidadMax(hDto.capacidadMax());
                     hab.setGenero(hDto.genero());
                     hab.setEdadMinima(hDto.edadMinima());
@@ -109,13 +106,11 @@ public class HotelService {
                     hab.setCriteriosDinamicos(hDto.criteriosDinamicos() != null ? hDto.criteriosDinamicos() : new HashMap<>());
                     habitacionesFinales.add(hab);
                 } else {
-                    // Nueva habitación
                     HabitacionEntity nueva = mapearHabitacion(hDto, hotel);
                     habitacionesFinales.add(nueva);
                 }
             }
 
-            // 2. Las que quedaron en existentesPorNumero fueron removidas por el usuario
             for (HabitacionEntity sobrante : existentesPorNumero.values()) {
                 long ocupados = participantRepository.countByHabitacionId(sobrante.getId());
                 if (ocupados > 0) {
@@ -211,9 +206,6 @@ public class HotelService {
         hotelRepository.deleteById(id);
     }
 
-    /**
-     * Asignación masiva automática de habitaciones.
-     */
     @Transactional
     public AsignacionResultadoDTO asignarHabitacionesMasivo() {
         List<ParticipantsEntity> sinHabitacion = participantRepository.findByHabitacionIsNull();
@@ -222,10 +214,8 @@ public class HotelService {
         List<ParticipantsEntity> asignados = new ArrayList<>();
         List<UUID> noAsignados = new ArrayList<>();
 
-        // Cargar TODAS las habitaciones una sola vez antes del bucle (evita N+1)
         List<HabitacionEntity> todasLasHabitaciones = habitacionRepository.findAll();
 
-        // Conteo de ocupación en memoria para no hacer queries adicionales en el bucle
         Map<UUID, Long> ocupacionPorHabitacion = new HashMap<>();
         for (HabitacionEntity h : todasLasHabitaciones) {
             long ocupacion = participantRepository.countByHabitacionId(h.getId());
@@ -250,27 +240,21 @@ public class HotelService {
 
             final int edadFinal = edad;
 
-            // Filtrar y ordenar habitaciones candidatas en memoria
             HabitacionEntity habitacionElegida = todasLasHabitaciones.stream()
                     .filter(h -> {
-                        // Filtro género
                         boolean matchGenero = h.getGenero() == null
                                 || h.getGenero().equalsIgnoreCase("MIXTO")
                                 || h.getGenero().equalsIgnoreCase(participante.getGenero());
                         if (!matchGenero) return false;
 
-                        // Filtro edad
                         if (h.getEdadMinima() != null && edadFinal < h.getEdadMinima()) return false;
                         if (h.getEdadMaxima() != null && edadFinal > h.getEdadMaxima()) return false;
 
-                        // Filtro capacidad (usando conteo en memoria)
                         long ocupacion = ocupacionPorHabitacion.getOrDefault(h.getId(), 0L);
                         if (ocupacion >= h.getCapacidadMax()) return false;
 
-                        // Filtro criterios dinámicos
                         return cumpleCriteriosDinamicos(participante, h);
                     })
-                    // Estrategia de compactación: habitación más llena con espacio disponible
                     .min(Comparator.comparingLong(
                             (HabitacionEntity h) -> h.getCapacidadMax() - ocupacionPorHabitacion.getOrDefault(h.getId(), 0L)))
                     .orElse(null);
@@ -279,7 +263,6 @@ public class HotelService {
                 participante.setHabitacion(habitacionElegida);
                 participante.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
                 asignados.add(participante);
-                // Actualizar conteo en memoria para las siguientes iteraciones
                 ocupacionPorHabitacion.merge(habitacionElegida.getId(), 1L, Long::sum);
             } else {
                 noAsignados.add(participante.getId());
@@ -295,10 +278,6 @@ public class HotelService {
                 asignados.size(), noAsignados.size());
         return new AsignacionResultadoDTO(asignados.size(), noAsignados.size(), noAsignados);
     }
-
-    // =========================================================
-    // Helpers privados
-    // =========================================================
 
     private boolean cumpleCriteriosDinamicos(ParticipantsEntity p, HabitacionEntity h) {
         if (h.getCriteriosDinamicos() == null || h.getCriteriosDinamicos().isEmpty()) {

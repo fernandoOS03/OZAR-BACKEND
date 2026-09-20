@@ -34,14 +34,6 @@ public class StaffService {
         private final PasswordEncoder passwordEncoder;
         private final JwtUtil jwtUtil;
 
-        // ==========================================================
-        // Creación de Staff
-        // ==========================================================
-
-        /**
-         * @param request DTO con documento, nombre y eventoId
-         * @return DTO con los datos del staff creado y el PIN en texto plano
-         */
         @Transactional
         public CrearStaffResponseDTO crearStaff(UUID eventoId, CrearStaffRequestDTO request) {
 
@@ -63,7 +55,6 @@ public class StaffService {
                 staff.setNombreCompleto(request.nombreCompleto());
                 staff.setEvento(evento);
                 staff.setPinAcceso(passwordEncoder.encode(pinEnTextoPlano));
-                // pinPlano ya NO se almacena en la entidad (eliminado en V17 por seguridad)
                 staff.setEstadoActivo(true);
 
                 StaffEntity staffGuardado = staffRepository.save(staff);
@@ -77,9 +68,6 @@ public class StaffService {
                                 evento.getNombre());
         }
 
-        /**
-         * Listar todos los miembros del staff pertenecientes a un evento.
-         */
         @Transactional(readOnly = true)
         public List<StaffResponseDTO> listarStaffPorEvento(UUID eventoId) {
                 if (!eventoRepository.existsById(eventoId)) {
@@ -91,56 +79,33 @@ public class StaffService {
                                                 staff.getId(),
                                                 staff.getNombreCompleto(),
                                                 staff.getDocumentoIdentidad(),
-                                                "******", // PIN no se expone — eliminado de la entidad por seguridad
-                                                          // (V17)
+                                                "******",
                                                 staff.getEstadoActivo(),
                                                 staff.getEvento().getId(),
                                                 staff.getEvento().getNombre()))
                                 .toList();
         }
 
-        // ==========================================================
-        // Autenticación de Staff (para app móvil)
-        // ==========================================================
-
-        /**
-         * Autentica a un miembro del staff con su documento de identidad y PIN.
-         * Retorna un JWT que contiene el eventoId, staffId y el tenantId del evento,
-         * lo que permite a la app móvil operar sobre el schema correcto.
-         *
-         * NOTA: El repositorio realiza un JOIN FETCH explícito sobre la relación
-         * con EventoEntity para garantizar que los datos del evento estén disponibles
-         * sin depender del contexto transaccional de Hibernate.
-         *
-         * @param request DTO con documentoIdentidad y pinAcceso
-         * @return DTO con token JWT y datos del staff y evento
-         */
         public StaffLoginResponseDTO login(StaffLoginRequestDTO request) {
 
-                // 1. Buscar staff por documento (el repositorio hace JOIN FETCH con evento)
                 StaffEntity staff = staffRepository
                                 .findByDocumentoIdentidadAndActivo(request.documentoIdentidad())
                                 .orElseThrow(() -> new BadRequestException("Credenciales inválidas"));
 
-                // 2. Verificar PIN
                 if (!passwordEncoder.matches(request.pinAcceso(), staff.getPinAcceso())) {
                         throw new BadRequestException("Credenciales inválidas");
                 }
 
-                // 3. Acceder al evento (ya cargado por el JOIN FETCH, no será null)
                 EventoEntity evento = staff.getEvento();
 
-                // 4. Construir el JWT con claims específicos del scanner
                 Map<String, Object> claims = new HashMap<>();
                 claims.put("staffId", staff.getId().toString());
                 claims.put("eventoId", evento.getId().toString());
                 claims.put("tenantId", evento.getTenantId());
                 claims.put("rol", "SCANNER");
 
-                // Usamos el documento como subject del token
                 String token = jwtUtil.generarToken(staff.getDocumentoIdentidad(), claims);
 
-                // 5. Construir respuesta con DTOs anidados
                 StaffLoginResponseDTO.EventoInfoDTO eventoDTO = new StaffLoginResponseDTO.EventoInfoDTO(
                                 evento.getId(),
                                 evento.getNombre(),
@@ -156,14 +121,6 @@ public class StaffService {
                 return new StaffLoginResponseDTO(token, staffDTO);
         }
 
-        // ==========================================================
-        // Utilidades privadas
-        // ==========================================================
-
-        /**
-         * Genera un PIN numérico de exactamente 6 dígitos usando SecureRandom.
-         * El rango [100000, 999999] garantiza que el PIN siempre tenga 6 dígitos.
-         */
         private String generarPin() {
                 SecureRandom random = new SecureRandom();
                 int pin = 100000 + random.nextInt(900000);

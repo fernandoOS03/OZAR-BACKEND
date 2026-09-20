@@ -74,10 +74,6 @@ public class ReportesService {
         });
     }
 
-    /**
-     * Obtiene únicamente el resumen (KPIs) de un evento, usado por el Overview.
-     * Cambia al schema del tenant del evento para ejecutar las consultas.
-     */
     public DashboardResumen obtenerResumen(UUID eventoId) {
         long now = System.currentTimeMillis();
         CacheEntry cached = resumenCache.get(eventoId);
@@ -115,9 +111,6 @@ public class ReportesService {
         }
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  Resumen (KPI cards)
-    // ─────────────────────────────────────────────────────────
     private DashboardResumen agregarResumen() {
         try {
             asegurarEsquemaEntityManager();
@@ -149,9 +142,6 @@ public class ReportesService {
         }
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  Estados (GROUP BY cada columna enum)
-    // ─────────────────────────────────────────────────────────
     private DashboardEstados agregarEstados() {
         try {
             Map<String, Long> estadoGeneral = groupByEnum("estado_general");
@@ -193,9 +183,6 @@ public class ReportesService {
         }
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  Registros por día
-    // ─────────────────────────────────────────────────────────
     @SuppressWarnings("unchecked")
     private List<RegistroPorDiaDTO> agregarRegistrosPorDia() {
         try {
@@ -221,9 +208,6 @@ public class ReportesService {
         }
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  Demografía (JSONB)
-    // ─────────────────────────────────────────────────────────
     private DashboardDemografia agregarDemografia() {
         try {
             return new DashboardDemografia(
@@ -263,9 +247,6 @@ public class ReportesService {
         }
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  Campos Dinámicos del Formulario (SELECT, RADIO, CHECKBOX, NUMBER)
-    // ─────────────────────────────────────────────────────────
     private List<CampoAnaliticaDTO> agregarCamposDinamicos() {
         try {
             List<FormularioCampoEntity> campos = formularioCampoRepository.findAllByOrderByOrdenAsc();
@@ -276,7 +257,6 @@ public class ReportesService {
                 String llave = campo.getLlave();
                 if (llave == null || llave.isBlank()) continue;
 
-                // Ignorar campos puramente textuales libres como nombres/email si ya están en demografía
                 if (llave.equals("nombres") || llave.equals("apellidos") || llave.equals("email") || llave.equals("telefono")) {
                     continue;
                 }
@@ -392,9 +372,6 @@ public class ReportesService {
         }
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  Módulos del Evento (Hoteles, Grupos, Pagos, Transportes)
-    // ─────────────────────────────────────────────────────────
     @SuppressWarnings("unchecked")
     private ReporteModulosDTO agregarModulos(EventoEntity evento) {
         List<HotelOcupacionDTO> hoteles = new ArrayList<>();
@@ -519,9 +496,6 @@ public class ReportesService {
         return new ReporteModulosDTO(hoteles, grupos, metodosPago, transportes);
     }
 
-    // ─────────────────────────────────────────────────────────
-    //  Helpers de conversión
-    // ─────────────────────────────────────────────────────────
     private int toInt(Object value) {
         if (value == null) return 0;
         if (value instanceof Number n) return n.intValue();

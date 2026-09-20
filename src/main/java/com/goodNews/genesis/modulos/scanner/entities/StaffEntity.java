@@ -28,10 +28,6 @@ import java.util.UUID;
 @Table(name = "staff", schema = "public")
 public class StaffEntity {
 
-    // ==========================================
-    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
-    // ==========================================
-
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -39,9 +35,6 @@ public class StaffEntity {
     @Column(name = "documento_identidad", nullable = false, length = 50)
     private String documentoIdentidad;
 
-    /**
-     * Hash BCrypt del PIN de acceso del staff.
-     */
     @Column(name = "pin_acceso", nullable = false)
     private String pinAcceso;
 
@@ -52,24 +45,15 @@ public class StaffEntity {
     @Builder.Default
     private Boolean estadoActivo = true;
 
-    // AUDITORÍA Y FECHAS
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
-    // ==========================================
-    // 2. RELACIONES JPA
-    // ==========================================
-
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "evento_id", nullable = false)
     private EventoEntity evento;
-
-    // ==========================================
-    // 3. CICLO DE VIDA JPA (Lifecycle Callbacks)
-    // ==========================================
 
     @PrePersist
     public void onCreate() {

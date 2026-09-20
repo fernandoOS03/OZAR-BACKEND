@@ -1,6 +1,5 @@
 package com.goodNews.genesis.modulos.participantes.services;
 
-
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.Collection;
@@ -43,7 +42,6 @@ import com.goodNews.genesis.shared.services.EstadoGeneralService;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 
-
 @Service
 @Transactional
 @RequiredArgsConstructor
@@ -62,9 +60,6 @@ public class ParticipantService {
 	private final CatalogoService catalogoService;
 	private final TenantMigrationService tenantMigrationService;
 
-	// ==========================================================
-	// Validación de campos dinámicos y esenciales
-	// ==========================================================
 	private void validarRespuestasDinamicas(Map<String, Object> respuestas) {
 		List<FormularioCampoEntity> campos = formularioCampoRepository.findAllByOrderByOrdenAsc();
 		
@@ -73,7 +68,6 @@ public class ParticipantService {
 			TipoCampoEnum tipo = campo.getTipo();
 			JsonNode reglas = campo.getReglasValidacion();
 
-			// Campo DOCUMENTO compuesto: la data se captura en las llaves tipoDocumento/nroDocumento
 			boolean esCampoDocumento = tipo == TipoCampoEnum.DOCUMENTO
 					|| (reglas != null && reglas.has("dataSource")
 						&& "DOCUMENTO".equals(reglas.get("dataSource").asText()));
@@ -84,18 +78,15 @@ public class ParticipantService {
 
 			Object valor = respuestas.get(llave);
 
-			// 1. Validar requerido
 			if (campo.getRequerido()) {
 				if (valor == null || valor.toString().trim().isEmpty()) {
 					throw new BadRequestException("El campo '" + campo.getEtiqueta() + "' es obligatorio.");
 				}
 			}
 
-			// Si el valor está presente, aplicar reglas
 			if (valor != null && !valor.toString().trim().isEmpty()) {
 				String valorStr = valor.toString();
 
-				// 2. Validar opciones para SELECT, RADIO, CHECKBOX (match case-insensitive)
 				if (tipo == TipoCampoEnum.SELECT || tipo == TipoCampoEnum.RADIO) {
 					List<String> opciones = campo.getOpciones();
 					if (opciones != null && !opciones.isEmpty()) {
@@ -123,14 +114,12 @@ public class ParticipantService {
 					}
 				}
 
-				// 3. Validar reglas de reglasValidacion (JSONB)
 				if (reglas != null && !reglas.isNull()) {
 					String errMsg = reglas.has("errorMessage") ? reglas.get("errorMessage").asText() : null;
 					if (errMsg == null || errMsg.trim().isEmpty()) {
 						errMsg = "El valor del campo '" + campo.getEtiqueta() + "' no cumple con las reglas de validación.";
 					}
 
-					// minLength
 					if (reglas.has("minLength")) {
 						int minLen = reglas.get("minLength").asInt();
 						if (valorStr.length() < minLen) {
@@ -138,7 +127,6 @@ public class ParticipantService {
 						}
 					}
 
-					// maxLength
 					if (reglas.has("maxLength")) {
 						int maxLen = reglas.get("maxLength").asInt();
 						if (valorStr.length() > maxLen) {
@@ -146,7 +134,6 @@ public class ParticipantService {
 						}
 					}
 
-					// pattern (regex)
 					if (reglas.has("pattern")) {
 						String patternStr = reglas.get("pattern").asText();
 						try {
@@ -154,11 +141,9 @@ public class ParticipantService {
 								throw new BadRequestException(errMsg);
 							}
 						} catch (PatternSyntaxException e) {
-							// Ignorar si el patrón regex está mal formado en BD
 						}
 					}
 
-					// dataSource COUNTRIES: validar contra catálogo ISO 3166-1
 					if (reglas.has("dataSource") && "COUNTRIES".equals(reglas.get("dataSource").asText())) {
 						if (!catalogoService.esPaisValido(valorStr)) {
 							throw new BadRequestException("El valor '" + valorStr + "' no es un país válido para '" + campo.getEtiqueta() + "'.");
@@ -166,12 +151,10 @@ public class ParticipantService {
 					}
 				}
 
-				// 4. EMAIL: formato básico
 				if (tipo == TipoCampoEnum.EMAIL && !valorStr.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
 					throw new BadRequestException("El valor del campo '" + campo.getEtiqueta() + "' no es un correo electrónico válido.");
 				}
 
-				// 5. DATE: fecha parseable; fechaNacimiento no puede ser futura
 				if (tipo == TipoCampoEnum.DATE) {
 					try {
 						String fechaStr = valorStr.contains("T") ? valorStr.split("T")[0] : valorStr;
@@ -187,10 +170,6 @@ public class ParticipantService {
 		}
 	}
 
-	/**
-	 * Valida el par (tipoDocumento, nroDocumento) contra el catálogo de tipos de documento.
-	 * La data de un campo compuesto DOCUMENTO vive en esas dos llaves del mapa dinámico.
-	 */
 	private void validarDocumento(Map<String, Object> respuestas, String etiqueta) {
 		Object tipoDocRaw = respuestas.get("tipoDocumento");
 		if (tipoDocRaw == null || tipoDocRaw.toString().trim().isEmpty()) {
@@ -211,9 +190,6 @@ public class ParticipantService {
 		}
 	}
 
-	// ==========================================================
-	// Admin: Listar todos los participantes
-	// ==========================================================
 	public List<ParticipanteAdminDTO> listarTodos() {
 		CustomUserDetails usuarioActual = securityHelper.getCurrentUser();
 		if (usuarioActual == null) {
@@ -226,12 +202,6 @@ public class ParticipantService {
 				.toList();
 	}
 
-	// ==========================================================
-	// Admin: Listar participantes sin grupo asignado
-	// Incluye TODOS los participantes cuyo grupo_id es NULL
-	// El tenant/schema correcto ya es seleccionado por el filtro
-	// X-Tenant-ID del request (via TenantContext).
-	// ==========================================================
 	public List<ParticipanteSinGrupoDTO> listarSinGrupo() {
 		return participantRepository.findByGrupoIsNull()
 				.stream()
@@ -241,11 +211,6 @@ public class ParticipantService {
 				.toList();
 	}
 
-	// ==========================================================
-	// REGISTRO: El participante se registra a sí mismo (público) o
-	// desde el panel admin según el flag origenAdmin.
-	// Con origenAdmin=true se exige un usuario autenticado.
-	// ==========================================================
 	public ParticipanteResponseDTO registrarParticipante(ParticipanteRegistroDTO dto) {
 		validarRespuestasDinamicas(dto.respuestasDinamicas());
 
@@ -254,7 +219,6 @@ public class ParticipantService {
 		}
 
 		String nroDoc = (String) dto.respuestasDinamicas().get("nroDocumento");
-		// Fast-fail: evita el intento de insert si el doc ya existe (optimización)
 		if (nroDoc != null && participantRepository.existsByNroDocumento(nroDoc)) {
 			throw new BadRequestException("El participante con este documento ya está registrado.");
 		}
@@ -262,15 +226,10 @@ public class ParticipantService {
 		try {
 			return guardarParticipante(dto);
 		} catch (DataIntegrityViolationException e) {
-			// Defensa real: el índice único de BD atrapará inserciones concurrentes
 			throw new BadRequestException("El participante con este documento ya está registrado.");
 		}
 	}
 
-
-	// ==========================================================
-	// Lógica compartida de guardado (usada por ambos registros)
-	// ==========================================================
 	private ParticipanteResponseDTO guardarParticipante(ParticipanteRegistroDTO dto) {
 
 		ParticipantsEntity participante = new ParticipantsEntity();
@@ -278,7 +237,6 @@ public class ParticipantService {
 
 		participante = participantRepository.save(participante);
 
-		// Obtener el evento correspondiente al tenant actual
 		String tenantId = TenantContext.getCurrentTenant();
 		UUID eventoId = null;
 		if (tenantId != null && !tenantId.equals(TenantContext.DEFAULT_TENANT)) {
@@ -290,23 +248,13 @@ public class ParticipantService {
 			}
 		}
 
-		// Publicar evento para que otros módulos (Viajes, Pagos) reaccionen
 		applicationEventPublisher.publishEvent(
 			new com.goodNews.genesis.shared.events.ParticipanteRegistradoEvent(this, participante.getId(), dto, eventoId)
 		);
 
-		// El correo de registro se envía mediante un listener @TransactionalEventListener
-		// (AFTER_COMMIT) en RegistroCorreoEventListener para desacoplarlo de la transacción DB.
-		// De ese modo, si el SMTP demora o falla, la transacción no se revierte.
-
 		return new ParticipanteResponseDTO(participante);
 	}
 
-
-
-	// ==========================================================
-	// Métodos de Viaje (Delegados a ViajeService)
-	// ==========================================================
 	public VerificacionResponseDTO verificarCodigoViaje(VerificarViajeDTO dto) {
 		return viajeService.verificarCodigoViaje(dto);
 	}
@@ -316,5 +264,3 @@ public class ParticipantService {
 	}
 
 }
-
-

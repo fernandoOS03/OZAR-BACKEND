@@ -1,7 +1,7 @@
 package com.goodNews.genesis.core.multitenancy;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -9,30 +9,23 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.function.Supplier;
 
-/**
- * Componente de infraestructura para ejecutar operaciones de negocio en el contexto
- * de un tenant específico dentro de una frontera de transacción independiente.
- *
- * <p>Fuerza a Spring/JPA a solicitar una nueva conexión JDBC para el tenant indicado,
- * activando la resolución nativa en {@link SchemaMultiTenantConnectionProvider}
- * sin necesidad de ejecutar sentencias SQL imperativas (como 'SET SCHEMA') en la capa de servicio.
- */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class TenantRunner {
 
     private final PlatformTransactionManager transactionManager;
+    private final TenantMigrationService tenantMigrationService;
 
-    /**
-     * Ejecuta una acción dentro del contexto transaccional del tenant especificado.
-     *
-     * @param tenantId   Identificador del esquema del tenant (ej: "evt_campamento")
-     * @param action     Acción a ejecutar dentro del contexto del tenant
-     * @param <T>        Tipo de retorno
-     * @return Resultado de la ejecución
-     */
+    public TenantRunner(PlatformTransactionManager transactionManager, @Lazy TenantMigrationService tenantMigrationService) {
+        this.transactionManager = transactionManager;
+        this.tenantMigrationService = tenantMigrationService;
+    }
+
     public <T> T runInTenantContext(String tenantId, Supplier<T> action) {
+        if (tenantId != null && !tenantId.isBlank() && !TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
+            tenantMigrationService.ensureTenantMigrated(tenantId);
+        }
+
         String tenantAnterior = TenantContext.getCurrentTenant();
         try {
             TenantContext.setCurrentTenant(tenantId);

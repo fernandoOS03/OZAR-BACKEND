@@ -22,12 +22,6 @@ public class HistorialEscaneoController {
 
     private final HistorialEscaneoService historialEscaneoService;
 
-    /**
-     * Endpoint administrativo para obtener el historial matricial de escaneos
-     * de participantes y el estado de entrega de sus beneficios.
-     *
-     * GET /api/v1/admin/eventos/{eventoId}/historial
-     */
     @GetMapping("/{eventoId}/historial")
     public ResponseEntity<List<ParticipanteHistorialDTO>> obtenerHistorial(
             @PathVariable UUID eventoId) {

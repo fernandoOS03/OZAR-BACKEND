@@ -17,11 +17,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 
-/**
- * Catálogos maestros del sistema (paises, tipos de documento).
- * Se cargan desde recursos classpath y se sirven vía API para que
- * el frontend no duplique reglas ni listados.
- */
 @Slf4j
 @Service
 public class CatalogoService {

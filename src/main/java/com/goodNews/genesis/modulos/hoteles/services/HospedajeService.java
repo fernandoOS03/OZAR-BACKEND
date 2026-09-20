@@ -32,19 +32,6 @@ public class HospedajeService {
     private final EventoRepository eventoRepository;
     private final EstadoGeneralService estadoGeneralService;
 
-    /**
-     * Asigna manualmente un participante a una habitación.
-     *
-     * <p><strong>Guard de capacidad dentro de la transacción:</strong>
-     * La validación de capacidad usa {@code countByHabitacionId} dentro del mismo
-     * contexto transaccional ({@code @Transactional}). Esto garantiza que, incluso
-     * si dos admins asignan al mismo tiempo, solo uno tendrá éxito — el segundo
-     * leerá el conteo actualizado por el flush del primero (o lo verá en la
-     * siguiente lectura si usan sesiones separadas con aislamiento READ_COMMITTED).
-     *
-     * <p>Para escenarios de alta concurrencia se recomienda agregar un lock
-     * optimista ({@code @Version}) a la entidad habitación en el futuro.
-     */
     public void asignarManual(UUID participanteId, UUID habitacionId) {
         ParticipantsEntity participante = participantRepository.findById(participanteId)
                 .orElseThrow(() -> new ResourceNotFoundException("Participante no encontrado"));
@@ -89,10 +76,6 @@ public class HospedajeService {
 
         log.info("Participante {} desasignado de su habitación.", participanteId);
     }
-
-    // =========================================================
-    // Helpers privados
-    // =========================================================
 
     private void validarCriteriosDinamicos(ParticipantsEntity p, HabitacionEntity h) {
         if (h.getCriteriosDinamicos() == null || h.getCriteriosDinamicos().isEmpty()) return;

@@ -25,10 +25,6 @@ import java.util.UUID;
 @Table(name = "beneficios", schema = "public")
 public class BeneficioEntity {
 
-    // ==========================================
-    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
-    // ==========================================
-
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -43,10 +39,6 @@ public class BeneficioEntity {
     @Column(name = "estado", nullable = false)
     @Builder.Default
     private Boolean estado = true;
-
-    // ==========================================
-    // 2. RELACIONES JPA
-    // ==========================================
 
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "evento_id", nullable = false)

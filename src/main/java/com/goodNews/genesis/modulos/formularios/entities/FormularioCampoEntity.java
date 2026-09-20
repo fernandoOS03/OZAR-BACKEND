@@ -31,26 +31,22 @@ import java.util.UUID;
 @AllArgsConstructor
 public class FormularioCampoEntity {
 
-    // ==========================================
-    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
-    // ==========================================
-
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @NotBlank
     @Column(nullable = false, length = 50)
-    private String llave; // Ej: nombres, tallaPolo, alergias
+    private String llave;
 
     @NotBlank
     @Column(nullable = false, length = 150)
-    private String etiqueta; // Ej: Nombres Completos, ¿Qué talla de polo eres?
+    private String etiqueta;
 
     @NotNull
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
-    private TipoCampoEnum tipo; // TEXT, NUMBER, SELECT, etc.
+    private TipoCampoEnum tipo;
 
     @NotNull
     @Column(nullable = false)
@@ -60,7 +56,7 @@ public class FormularioCampoEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
     @Builder.Default
-    private List<String> opciones = new ArrayList<>(); // Para tipos SELECT, RADIO, etc.
+    private List<String> opciones = new ArrayList<>();
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "reglas_validacion", columnDefinition = "jsonb")
@@ -74,5 +70,5 @@ public class FormularioCampoEntity {
     @NotNull
     @Column(name = "es_esencial", nullable = false)
     @Builder.Default
-    private Boolean esEsencial = false; // true para campos que el sistema no puede borrar
+    private Boolean esEsencial = false;
 }

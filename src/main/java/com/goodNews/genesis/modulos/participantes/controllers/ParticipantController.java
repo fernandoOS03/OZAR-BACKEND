@@ -3,7 +3,6 @@ package com.goodNews.genesis.modulos.participantes.controllers;
 import java.util.List;
 import java.util.UUID;
 
-
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -82,5 +81,3 @@ public class ParticipantController {
 	}
 
 }
-
-

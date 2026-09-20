@@ -49,12 +49,13 @@ public class UserService {
         return new UserResponse(
                 savedUser.getUserId(),
                 savedUser.getNombre(),
-                savedUser.getEmail());
+                savedUser.getEmail(),
+                savedUser.getRol(),
+                savedUser.getEstado());
     }
 
     @Transactional
     public void cambiarEstado(UUID userId, Integer estadoCodigo) {
-        // Validar que el código de estado sea válido
         EstadoUsuario estado = EstadoUsuario.fromCodigo(estadoCodigo);
 
         UsersEntity user = userRepository.findById(userId)

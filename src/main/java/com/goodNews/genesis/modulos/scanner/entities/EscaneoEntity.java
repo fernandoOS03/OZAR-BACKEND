@@ -19,16 +19,6 @@ import lombok.NoArgsConstructor;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
-/**
- * Registro de un escaneo QR de un beneficio por un participante.
- *
- * NOTA ARQUITECTÓNICA: participanteId es un UUID simple — NO tiene @ManyToOne
- * porque referencia a {tenant_schema}.participantes y PostgreSQL no permite
- * FK cross-schema. La integridad referencial se garantiza en la capa de servicio.
- *
- * El constraint UNIQUE (participante_id, beneficio_id) en BD (migración V18)
- * previene la redención duplicada incluso bajo alta concurrencia.
- */
 @Data
 @Builder
 @Entity
@@ -46,24 +36,13 @@ import java.util.UUID;
 )
 public class EscaneoEntity {
 
-    // ==========================================
-    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
-    // ==========================================
-
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    /**
-     * ID del participante en el schema del tenant.
-     * No tiene @ManyToOne: FK cross-schema no existe en PostgreSQL.
-     */
     @Column(name = "participante_id", nullable = false)
     private UUID participanteId;
 
-    /**
-     * evento_id: scope directo para auditoría global sin cross-schema JOIN.
-     */
     @Column(name = "evento_id", nullable = false)
     private UUID eventoId;
 
@@ -74,10 +53,6 @@ public class EscaneoEntity {
     @Builder.Default
     private Boolean estado = true;
 
-    // ==========================================
-    // 2. RELACIONES JPA
-    // ==========================================
-
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "beneficio_id", nullable = false)
     private BeneficioEntity beneficio;
@@ -85,10 +60,6 @@ public class EscaneoEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "staff_id")
     private StaffEntity staff;
-
-    // ==========================================
-    // 3. CICLO DE VIDA JPA (Lifecycle Callbacks)
-    // ==========================================
 
     @PrePersist
     public void onCreate() {

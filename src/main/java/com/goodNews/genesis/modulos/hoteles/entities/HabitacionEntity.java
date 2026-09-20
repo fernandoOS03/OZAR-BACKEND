@@ -46,10 +46,6 @@ import java.util.UUID;
 @AllArgsConstructor
 public class HabitacionEntity {
 
-    // ==========================================
-    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
-    // ==========================================
-
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -67,7 +63,7 @@ public class HabitacionEntity {
     private Integer capacidadMax = 2;
 
     @Column(length = 20)
-    private String genero; // MASCULINO, FEMENINO, MIXTO
+    private String genero;
 
     @Column(name = "edad_minima")
     private Integer edadMinima;
@@ -83,10 +79,6 @@ public class HabitacionEntity {
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
-    // ==========================================
-    // 2. RELACIONES JPA
-    // ==========================================
-
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "hotel_id", nullable = false)
     @ToString.Exclude
@@ -97,29 +89,15 @@ public class HabitacionEntity {
     @Builder.Default
     private List<ParticipantsEntity> participantes = new ArrayList<>();
 
-    // ==========================================
-    // 3. CICLO DE VIDA JPA (Lifecycle Callbacks)
-    // ==========================================
-
     @PrePersist
     public void onCreate() {
         this.createdAt = LocalDateTime.now();
     }
 
-    // ==========================================
-    // 4. MÉTODOS DE NEGOCIO
-    // ==========================================
-
-    /**
-     * Calcula la ocupación actual en memoria.
-     */
     public int getOcupacionActual() {
         return participantes != null ? participantes.size() : 0;
     }
 
-    /**
-     * Retorna true si la habitación tiene al menos un lugar disponible.
-     */
     public boolean tieneCapacidad() {
         return getOcupacionActual() < capacidadMax;
     }

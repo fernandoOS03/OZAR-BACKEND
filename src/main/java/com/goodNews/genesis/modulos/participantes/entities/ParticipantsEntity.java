@@ -48,10 +48,6 @@ import java.util.UUID;
 @AllArgsConstructor
 public class ParticipantsEntity {
 
-	// ==========================================
-	// 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
-	// ==========================================
-
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
@@ -64,16 +60,10 @@ public class ParticipantsEntity {
 	@Column(name = "codigo_viaje", length = 5)
 	private String codigoViaje;
 
-	/**
-	 * Categoría de tarifa asignada al inscribirse.
-	 * Debe corresponder a un valor en configuracion_tarifa.categoria.
-	 * Ejemplos: GENERAL, ADULTO, NIÑO, VIP.
-	 */
 	@Column(name = "categoria_tarifa", length = 30, nullable = false)
 	@Builder.Default
 	private String categoriaTarifa = "GENERAL";
 
-	// ESTADOS (Valores inicializados por defecto)
 	@Enumerated(EnumType.STRING)
 	@Column(name = "estado_general", length = 30)
 	@Builder.Default
@@ -99,7 +89,6 @@ public class ParticipantsEntity {
 	@Builder.Default
 	private EstadoHospedajeEnum estadoHospedaje = EstadoHospedajeEnum.PENDIENTE;
 
-	// AUDITORÍA Y FECHAS
 	@Column(name = "fecha_registro")
 	private LocalDateTime fechaRegistro;
 
@@ -108,10 +97,6 @@ public class ParticipantsEntity {
 
 	@Column(name = "updated_at", nullable = false)
 	private LocalDateTime updatedAt;
-
-	// ==========================================
-	// 2. RELACIONES JPA
-	// ==========================================
 
 	@OneToOne(mappedBy = "participante", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
 	private TravelInformationEntity travelInformation;
@@ -126,10 +111,6 @@ public class ParticipantsEntity {
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = "habitacion_id")
 	private HabitacionEntity habitacion;
-
-	// ==========================================
-	// 3. CICLO DE VIDA JPA (Lifecycle Callbacks)
-	// ==========================================
 
 	@PrePersist
 	public void onCreate() {
@@ -149,10 +130,6 @@ public class ParticipantsEntity {
 	public void onUpdate() {
 		this.updatedAt = LocalDateTime.now();
 	}
-
-	// ==========================================
-	// 4. GETTERS DE CONVENIENCIA (JSON Dinámico)
-	// ==========================================
 
 	public String getIdentificador() {
 		Object val = buscarValor("nroDocumento");
@@ -209,10 +186,6 @@ public class ParticipantsEntity {
 		}
 		return null;
 	}
-
-	// ==========================================
-	// 5. MÉTODOS AUXILIARES PRIVADOS
-	// ==========================================
 
 	private Object buscarValor(String llave) {
 		if (respuestasDinamicas == null || respuestasDinamicas.isEmpty())

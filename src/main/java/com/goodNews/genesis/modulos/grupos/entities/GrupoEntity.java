@@ -35,10 +35,6 @@ import java.util.UUID;
 @AllArgsConstructor
 public class GrupoEntity {
 
-    // ==========================================
-    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
-    // ==========================================
-
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -69,16 +65,11 @@ public class GrupoEntity {
     @Builder.Default
     private Map<String, Object> criteriosDinamicos = new HashMap<>();
 
-    // ==========================================
-    // 2. RELACIONES JPA
-    // ==========================================
-
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "maestro_id")
     @ToString.Exclude
     private ParticipantsEntity maestro;
 
-    // Relación inversa: todos los participantes cuyo grupo_id apunta aquí.
     @OneToMany(mappedBy = "grupo", fetch = FetchType.LAZY)
     @ToString.Exclude
     @Builder.Default

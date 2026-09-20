@@ -60,7 +60,6 @@ public class HotelController {
         return ResponseEntity.noContent().build();
     }
 
-    // Endpoints para gestión de habitaciones individuales
     @PostMapping("/{hotelId}/habitaciones")
     public ResponseEntity<HabitacionResponseDTO> agregarHabitacion(
             @PathVariable UUID hotelId,
@@ -84,7 +83,6 @@ public class HotelController {
         return ResponseEntity.noContent().build();
     }
 
-    // Endpoint para Asignación Manual
     @PostMapping("/asignar/{participanteId}/habitacion/{habitacionId}")
     public ResponseEntity<Void> asignarManual(
             @PathVariable UUID participanteId,
@@ -99,7 +97,6 @@ public class HotelController {
         return ResponseEntity.ok().build();
     }
 
-    // Endpoint para Asignación Masiva Automática
     @PostMapping("/asignar-masivo")
     public ResponseEntity<AsignacionResultadoDTO> asignarMasivo() {
         AsignacionResultadoDTO resultado = hotelService.asignarHabitacionesMasivo();

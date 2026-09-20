@@ -24,11 +24,6 @@ public class BeneficioService {
     private final BeneficioRepository beneficioRepository;
     private final EventoRepository eventoRepository;
 
-    /**
-     * Crear un nuevo beneficio asignado a un evento.
-     * Carga explícitamente el EventoEntity desde la base de datos para mapear
-     * eventoId y eventoNombre en el DTO de respuesta y evitar valores nulos.
-     */
     @Transactional
     public BeneficioResponseDTO crearBeneficio(UUID eventoId, CrearBeneficioRequestDTO request) {
         EventoEntity evento = eventoRepository.findById(eventoId)
@@ -44,9 +39,6 @@ public class BeneficioService {
         return mapToDTO(guardado);
     }
 
-    /**
-     * Listar todos los beneficios pertenecientes a un evento (activos e inactivos).
-     */
     @Transactional(readOnly = true)
     public List<BeneficioResponseDTO> listarPorEvento(UUID eventoId) {
         if (!eventoRepository.existsById(eventoId)) {
@@ -58,9 +50,6 @@ public class BeneficioService {
                 .toList();
     }
 
-    /**
-     * Listar únicamente los beneficios activos (estado = true) de un evento.
-     */
     @Transactional(readOnly = true)
     public List<BeneficioResponseDTO> listarActivosPorEvento(UUID eventoId) {
         if (!eventoRepository.existsById(eventoId)) {
@@ -72,9 +61,6 @@ public class BeneficioService {
                 .toList();
     }
 
-    /**
-     * Actualizar un beneficio existente (nombre, orden, estado).
-     */
     @Transactional
     public BeneficioResponseDTO actualizarBeneficio(UUID id, ActualizarBeneficioRequestDTO request) {
         BeneficioEntity beneficio = beneficioRepository.findById(id)
@@ -90,10 +76,6 @@ public class BeneficioService {
         return mapToDTO(actualizado);
     }
 
-    /**
-     * Borrado lógico: desactiva el beneficio (estado = false) sin eliminar el registro
-     * físicamente de la base de datos para salvaguardar el historial de escaneos.
-     */
     @Transactional
     public void desactivarBeneficio(UUID id) {
         BeneficioEntity beneficio = beneficioRepository.findById(id)
@@ -102,10 +84,6 @@ public class BeneficioService {
         beneficioRepository.save(beneficio);
     }
 
-    /**
-     * Mapea un BeneficioEntity a BeneficioResponseDTO.
-     * Garantiza que la información del evento relacionado sea explícitamente mapeada.
-     */
     private BeneficioResponseDTO mapToDTO(BeneficioEntity entidad) {
         EventoEntity evento = entidad.getEvento();
         return new BeneficioResponseDTO(

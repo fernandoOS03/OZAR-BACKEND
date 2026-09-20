@@ -31,10 +31,6 @@ import java.util.UUID;
 @EntityListeners(AuditingEntityListener.class)
 public class UsersEntity {
 
-    // ==========================================
-    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
-    // ==========================================
-
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID userId;
@@ -63,10 +59,6 @@ public class UsersEntity {
 
     @Column(name = "estado", length = 10)
     private Integer estado;
-
-    // ==========================================
-    // 2. AUDITORÍA
-    // ==========================================
 
     @CreatedDate
     @Column(name = "created_at", updatable = false)

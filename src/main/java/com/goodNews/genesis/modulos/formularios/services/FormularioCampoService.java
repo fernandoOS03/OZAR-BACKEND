@@ -34,10 +34,6 @@ public class FormularioCampoService {
     private final FormularioCampoRepository repository;
     private final PlantillaCampoRepository plantillaRepository;
 
-    /**
-     * Valida que exista un tenant activo en el contexto del request.
-     * Los campos del formulario viven en el schema del evento (tenant), no en public.
-     */
     private void requireTenantContext() {
         String tenant = TenantContext.getCurrentTenant();
         if (tenant == null || tenant.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenant)) {
@@ -48,10 +44,6 @@ public class FormularioCampoService {
         }
     }
 
-    /**
-     * Lista todos los campos del formulario del evento actual (tenant).
-     * No necesita eventoId — el schema del tenant ES el evento.
-     */
     public List<FormularioCampoResponseDTO> listarCampos() {
         requireTenantContext();
         return repository.findAllByOrderByOrdenAsc().stream()
@@ -59,11 +51,6 @@ public class FormularioCampoService {
                 .toList();
     }
 
-    /**
-     * Crea en el formulario del evento todos los campos de la plantilla de un
-     * módulo
-     * (ej: VIAJES). Los campos cuya llave ya existe se omiten (idempotente).
-     */
     public List<FormularioCampoResponseDTO> crearDesdePlantilla(String modulo) {
         requireTenantContext();
         String moduloNormalizado = (modulo == null ? "" : modulo).trim().toUpperCase();
@@ -81,7 +68,7 @@ public class FormularioCampoService {
         List<FormularioCampoResponseDTO> creados = new ArrayList<>();
         for (PlantillaCampoEntity plantilla : plantillas) {
             if (repository.existsByLlave(plantilla.getLlave())) {
-                continue; // Idempotente: no duplicar
+                continue;
             }
 
             FormularioCampoEntity entity = new FormularioCampoEntity();
@@ -101,10 +88,6 @@ public class FormularioCampoService {
         return creados;
     }
 
-    /**
-     * Convierte el JSON de opciones de una plantilla (array de strings) a
-     * List<String>.
-     */
     private List<String> opcionesDePlantilla(JsonNode opciones) {
         if (opciones == null || !opciones.isArray()) {
             return null;
@@ -161,11 +144,6 @@ public class FormularioCampoService {
         return new FormularioCampoResponseDTO(actualizado);
     }
 
-    /**
-     * Reordena los campos según el orden de los ids recibidos (drag & drop del
-     * admin).
-     * Los ids que no existen se ignoran.
-     */
     public void reordenarCampos(List<UUID> ids) {
         if (ids == null || ids.isEmpty()) {
             return;
@@ -198,7 +176,6 @@ public class FormularioCampoService {
             if (!DATASOURCES_VALIDOS.contains(dataSource)) {
                 throw new BadRequestException("El dataSource '" + dataSource + "' no es válido.");
             }
-            // El catálogo provee las opciones; no se exigen opciones manuales
             return;
         }
 

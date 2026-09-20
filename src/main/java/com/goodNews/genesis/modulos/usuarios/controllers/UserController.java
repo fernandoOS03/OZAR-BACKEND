@@ -28,7 +28,6 @@ public class UserController {
 
     private final UserService userService;
 
-    // Endpoint público para registrar un nuevo usuario
     @PostMapping
     public ResponseEntity<UserResponse> registrarUsuario(@RequestBody @Valid UserRegisterRequest request) {
         UserResponse response = userService.registrarUsuarioPublico(request);

@@ -30,8 +30,6 @@ public class FormularioCampoController {
 
     private final FormularioCampoService service;
 
-    // Este endpoint es público para que el frontend público (formulario de
-    // registro)
     @GetMapping
     public ResponseEntity<List<FormularioCampoResponseDTO>> listarCampos() {
         return ResponseEntity.ok(service.listarCampos());
@@ -43,11 +41,6 @@ public class FormularioCampoController {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.crearCampo(dto));
     }
 
-    /**
-     * Crea en el formulario del evento los campos de la plantilla de un módulo (ej:
-     * VIAJES).
-     * Idempotente: las llaves ya existentes se omiten.
-     */
     @PostMapping("/desde-plantilla")
     public ResponseEntity<List<FormularioCampoResponseDTO>> crearDesdePlantilla(
             @Valid @RequestBody DesdePlantillaRequestDTO dto) {

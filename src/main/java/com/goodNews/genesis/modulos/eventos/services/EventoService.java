@@ -57,18 +57,12 @@ public class EventoService {
     private final DataSource dataSource;
     private final TenantRunner tenantRunner;
 
-    // ==========================================================
-    // GET: Listar todos los eventos
-    // ==========================================================
     public List<EventoResponseDTO> obtenerTodosLosEventos() {
         return eventoRepository.findAll().stream()
                 .map(e -> mapToDTO(e, true))
                 .collect(Collectors.toList());
     }
 
-    // ==========================================================
-    // GET: Obtener evento por ID
-    // ==========================================================
     public EventoResponseDTO obtenerEventoPorId(UUID id) {
         EventoEntity evento = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
@@ -87,22 +81,15 @@ public class EventoService {
         return mapToDTO(evento, true);
     }
 
-    // ==========================================================
-    // POST: Crear evento + provisionar tenant
-    // ==========================================================
     public EventoResponseDTO crearEvento(EventoRequestDTO requestDTO) {
-        // Validar slug único
         if (eventoRepository.existsBySlug(requestDTO.getSlug())) {
             throw new BadRequestException("El slug '" + requestDTO.getSlug() + "' ya está en uso.");
         }
 
-        // Validar fechas
         validarFechas(requestDTO.getFechaInicio(), requestDTO.getFechaFin());
 
-        // Derivar tenantId del slug
         String tenantId = slugToTenantId(requestDTO.getSlug());
 
-        // Crear entidad del evento
         EventoEntity entidad = new EventoEntity();
         entidad.setNombre(requestDTO.getNombre());
         entidad.setDescripcion(requestDTO.getDescripcion());
@@ -121,8 +108,6 @@ public class EventoService {
         log.info("Evento '{}' creado con slug '{}' y tenantId '{}'",
                 eventoGuardado.getNombre(), eventoGuardado.getSlug(), tenantId);
 
-        // Provisionar schema del tenant (se ejecuta fuera de la transacción para evitar
-        // bloqueos en PostgreSQL DDL)
         try {
             tenantMigrationService.initDatabaseForTenant(tenantId);
             log.info("Schema '{}' provisionado exitosamente para el evento '{}'", tenantId, eventoGuardado.getNombre());
@@ -135,25 +120,18 @@ public class EventoService {
         return mapToDTO(eventoGuardado, true);
     }
 
-    // ==========================================================
-    // PUT: Editar evento (no permite cambiar slug/tenantId)
-    // ==========================================================
     @Transactional
     public EventoResponseDTO editarEvento(UUID id, EventoRequestDTO requestDTO) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
 
-        // Validar fechas
         validarFechas(requestDTO.getFechaInicio(), requestDTO.getFechaFin());
 
-        // Capturar flags anteriores para detectar cambios de módulos
         boolean pagosAnterior = entidad.isRequierePagos();
         boolean gruposAnterior = entidad.isRequiereGrupos();
         boolean hotelesAnterior = entidad.isRequiereHoteles();
         boolean viajesAnterior = entidad.isRequiereViajes();
 
-        // El slug y tenantId NO se pueden cambiar (la infra del schema depende de
-        // ellos)
         entidad.setNombre(requestDTO.getNombre());
         entidad.setDescripcion(requestDTO.getDescripcion());
         entidad.setFechaInicio(requestDTO.getFechaInicio());
@@ -168,7 +146,6 @@ public class EventoService {
         EventoEntity actualizado = eventoRepository.save(entidad);
         log.info("Evento '{}' actualizado", actualizado.getNombre());
 
-        // Recalcular en lote el estado de los participantes si cambiaron módulos
         boolean huboCambios = pagosAnterior != requestDTO.isRequierePagos()
                 || gruposAnterior != requestDTO.isRequiereGrupos()
                 || hotelesAnterior != requestDTO.isRequiereHoteles()
@@ -181,16 +158,6 @@ public class EventoService {
         return mapToDTO(actualizado);
     }
 
-    /**
-     * Recalcula en lote el estado general de todos los participantes del evento
-     * cuando cambian los flags de módulos.
-     * <ul>
-     * <li>Módulo recién DESHABILITADO → estado del módulo pasa a NO_APLICA.</li>
-     * <li>Módulo recién HABILITADO y participante en NO_APLICA → vuelve a
-     * PENDIENTE.</li>
-     * <li>Finalmente se recalcula estadoGeneral con la nueva configuración.</li>
-     * </ul>
-     */
     private void recalcularEstadosParticipantes(EventoEntity evento,
             boolean pagosAnterior, boolean gruposAnterior,
             boolean hotelesAnterior, boolean viajesAnterior) {
@@ -254,35 +221,21 @@ public class EventoService {
         });
     }
 
-    // ==========================================================
-    // DELETE: Eliminar evento + drop del schema
-    // ==========================================================
     @Transactional
     public void eliminarEvento(UUID id) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
 
-        // Soft delete: cambiar estado activo a falso en lugar de eliminar el schema y
-        // registro
         entidad.setActivo(false);
         eventoRepository.save(entidad);
         log.info("Evento '{}' eliminado lógicamente (activo=false)", entidad.getNombre());
     }
 
-    // ==========================================================
-    // Helpers privados
-    // ==========================================================
-
-    /**
-     * Convierte un slug a un tenantId válido para nombre de schema PostgreSQL.
-     * Ej: "campamento-2026" → "evt_campamento_2026"
-     * Se agrega prefijo "evt_" para evitar colisiones con schemas del sistema.
-     */
     private String slugToTenantId(String slug) {
         return "evt_" + slug.toLowerCase()
-                .replaceAll("[^a-z0-9_]", "_") // Reemplazar caracteres no válidos
-                .replaceAll("_+", "_") // Colapsar underscores múltiples
-                .replaceAll("^_|_$", ""); // Eliminar underscores al inicio/final
+                .replaceAll("[^a-z0-9_]", "_")
+                .replaceAll("_+", "_")
+                .replaceAll("^_|_$", "");
     }
 
     private void validarFechas(LocalDate fechaInicio, LocalDate fechaFin) {
@@ -291,14 +244,9 @@ public class EventoService {
         }
     }
 
-    /**
-     * Elimina el schema de un tenant de PostgreSQL.
-     * Usa CASCADE para eliminar todas las tablas, secuencias, etc.
-     */
     private void dropTenantSchema(String tenantId) {
         try (Connection conn = dataSource.getConnection();
                 Statement stmt = conn.createStatement()) {
-            // Sanitizar para prevenir SQL injection
             String safeTenantId = tenantId.replaceAll("[^a-zA-Z0-9_]", "");
             stmt.execute("DROP SCHEMA IF EXISTS \"" + safeTenantId + "\" CASCADE");
         } catch (Exception e) {
@@ -322,7 +270,6 @@ public class EventoService {
         return campo;
     }
 
-    /** Crea un nodo JSON de marca de catálogo, ej: {"dataSource": "COUNTRIES"} */
     private static JsonNode dataSource(String nombre) {
         return JsonNodeFactory.instance.objectNode().put("dataSource", nombre);
     }
@@ -347,7 +294,6 @@ public class EventoService {
         dto.setRequiereCorreos(entidad.isRequiereCorreos());
         dto.setTenantId(entidad.getTenantId());
 
-        // Calcular estado del evento basado en fechas y estado lógico
         LocalDate now = LocalDate.now();
         if (!entidad.isActivo()) {
             dto.setStatus("Inactivo");
@@ -366,7 +312,6 @@ public class EventoService {
             completarMetricas(dto, entidad);
         }
 
-        // Construir mapa de módulos habilitados con sus estados posibles
         Map<String, List<String>> modulos = new LinkedHashMap<>();
         if (entidad.isRequierePagos()) {
             modulos.put("pagos", ModuloEstadoRegistry.estadosDe(ModuloEnum.PAGOS));
@@ -391,10 +336,6 @@ public class EventoService {
         return dto;
     }
 
-    /**
-     * Puebla las métricas del Overview (participantes e ingresos) consultando
-     * el schema del tenant del evento.
-     */
     private void completarMetricas(EventoResponseDTO dto, EventoEntity evento) {
         try {
             if (evento.getTenantId() == null || evento.getTenantId().isBlank()) {

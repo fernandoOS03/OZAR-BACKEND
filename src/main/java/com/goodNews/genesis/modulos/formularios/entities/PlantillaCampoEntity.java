@@ -27,10 +27,6 @@ import java.util.UUID;
 @AllArgsConstructor
 public class PlantillaCampoEntity {
 
-    // ==========================================
-    // 1. IDENTIFICADOR Y CAMPOS DE BASE DE DATOS
-    // ==========================================
-
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

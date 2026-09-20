@@ -33,16 +33,7 @@ public class EscaneoService {
     private final StaffRepository staffRepository;
     private final TenantRunner tenantRunner;
 
-    /**
-     * Registra un escaneo / entrega de beneficio a un participante desde la App Móvil.
-     * Verifica si el beneficio ya fue entregado previamente para evitar duplicados.
-     *
-     * @param request DTO con beneficioId e identificador de participante (participanteId, documentoIdentidad o codigoViaje)
-     * @param staffDocumento Documento del staff autenticado (opcional)
-     * @return DTO de respuesta indicando resultado del escaneo
-     */
     public RegistrarEscaneoResponseDTO registrarEscaneo(RegistrarEscaneoRequestDTO request, String staffDocumento) {
-        // 1. Obtener beneficio
         BeneficioEntity beneficio = beneficioRepository.findById(request.beneficioId())
                 .orElseThrow(() -> new ResourceNotFoundException("Beneficio no encontrado con ID: " + request.beneficioId()));
 
@@ -52,7 +43,6 @@ public class EscaneoService {
 
         EventoEntity evento = beneficio.getEvento();
 
-        // 2. Obtener staff opcional si viene documento
         StaffEntity staff = null;
         if (staffDocumento != null && !staffDocumento.isBlank()) {
             staff = staffRepository.findByDocumentoIdentidadAndActivo(staffDocumento).orElse(null);
@@ -60,7 +50,6 @@ public class EscaneoService {
 
         final StaffEntity finalStaff = staff;
 
-        // 3. Conmutar al tenant del evento para buscar al participante y registrar escaneo
         return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
             ParticipantsEntity participante = null;
             if (request.participanteId() != null) {
@@ -77,7 +66,6 @@ public class EscaneoService {
                 throw new ResourceNotFoundException("Participante no encontrado con los criterios proporcionados");
             }
 
-            // 4. Verificar si ya existía un escaneo previo
             Optional<EscaneoEntity> escaneoPrevio = escaneoRepository.findByParticipanteIdAndBeneficioId(
                     participante.getId(), beneficio.getId()
             );
@@ -92,17 +80,16 @@ public class EscaneoService {
                         participante.getIdentificador(),
                         beneficio.getId(),
                         beneficio.getNombre(),
-                        true, // Ya fue entregado previamente
+                        true,
                         "ATENCIÓN: Este beneficio YA FUE ENTREGADO previamente el " + prev.getFechaEscaneo() + " por " + staffPrevNombre,
                         prev.getFechaEscaneo(),
                         staffPrevNombre
                 );
             }
 
-            // 5. Crear y guardar nuevo escaneo
             EscaneoEntity nuevoEscaneo = new EscaneoEntity();
-            nuevoEscaneo.setParticipanteId(participante.getId()); // UUID directo — sin @ManyToOne cross-schema
-            nuevoEscaneo.setEventoId(evento.getId());            // scope para auditoría global
+            nuevoEscaneo.setParticipanteId(participante.getId());
+            nuevoEscaneo.setEventoId(evento.getId());
             nuevoEscaneo.setBeneficio(beneficio);
             nuevoEscaneo.setStaff(finalStaff);
             nuevoEscaneo.setFechaEscaneo(LocalDateTime.now());
@@ -117,7 +104,7 @@ public class EscaneoService {
                     participante.getIdentificador(),
                     beneficio.getId(),
                     beneficio.getNombre(),
-                    false, // Nueva entrega exitosa
+                    false,
                     "Beneficio entregado exitosamente a " + participante.getNombres() + " " + participante.getApellidos(),
                     guardado.getFechaEscaneo(),
                     finalStaff != null ? finalStaff.getNombreCompleto() : null

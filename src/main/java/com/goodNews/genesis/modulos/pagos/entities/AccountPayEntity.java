@@ -25,35 +25,16 @@ public class AccountPayEntity {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    /**
-     * Control de Optimistic Locking (JPA/Hibernate).
-     * Previene Lost Update cuando dos abonos llegan simultáneamente:
-     * el primer hilo que hace COMMIT actualiza version+1, el segundo
-     * recibe OptimisticLockException y debe reintentar.
-     */
     @Version
     @Column(name = "version", nullable = false)
     private Long version = 0L;
 
-    /**
-     * Tarifa congelada al momento de la inscripción del participante.
-     * Tipo NUMERIC(12,2) en BD — BigDecimal garantiza exactitud decimal en Java.
-     * NO usar Double/Float para valores monetarios.
-     */
     @Column(name = "tarifa_congelada", precision = 12, scale = 2, nullable = false)
     private BigDecimal tarifaCongelada;
 
-    /**
-     * Suma acumulada de todos los abonos registrados manualmente por el admin.
-     * Debe ser reconciliable con: SELECT SUM(monto) FROM transacciones WHERE cuenta_pago_id = id
-     */
     @Column(name = "total_abonado", precision = 12, scale = 2, nullable = false)
     private BigDecimal totalAbonado = BigDecimal.ZERO;
 
-    /**
-     * Código de moneda ISO-4217 (3 caracteres): PEN, USD, EUR, etc.
-     * Columna renombrada de moneda_congelada → codigo_moneda en migración V14.
-     */
     @Enumerated(EnumType.STRING)
     @Column(name = "codigo_moneda", length = 3, nullable = false)
     private MonedasEnum codigoMoneda;
@@ -86,10 +67,6 @@ public class AccountPayEntity {
         }
     }
 
-    /**
-     * Retorna el saldo pendiente de pago.
-     * Derivado — nunca persistir este valor directamente.
-     */
     public BigDecimal getSaldoPendiente() {
         if (tarifaCongelada == null) return BigDecimal.ZERO;
         return tarifaCongelada.subtract(totalAbonado != null ? totalAbonado : BigDecimal.ZERO);
