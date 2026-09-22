@@ -20,27 +20,42 @@ public class EventoController {
 
     private final EventoService eventoService;
 
+    // ==========================================================
+    // 1. ENDPOINT : Listar todos los eventos
+    // ==========================================================
     @GetMapping
     public ResponseEntity<List<EventoResponseDTO>> listarEventos() {
         return ResponseEntity.ok(eventoService.obtenerTodosLosEventos());
     }
 
+    // ==========================================================
+    // 2. ENDPOINT : Obtener detalle completo de un evento por ID
+    // ==========================================================
     @GetMapping("/{id}")
     public ResponseEntity<EventoResponseDTO> obtenerEvento(@PathVariable UUID id) {
         return ResponseEntity.ok(eventoService.obtenerEventoPorId(id));
     }
 
+    // ==========================================================
+    // 3. ENDPOINT : Obtener datos básicos de un evento por ID (sin métricas)
+    // ==========================================================
     @GetMapping("/{id}/basico")
     public ResponseEntity<EventoResponseDTO> obtenerEventoBasico(@PathVariable UUID id) {
         return ResponseEntity.ok(eventoService.obtenerEventoPorIdBasico(id));
     }
 
+    // ==========================================================
+    // 4. ENDPOINT : Crear nuevo evento y aprovisionar su esquema (Tenant)
+    // ==========================================================
     @PostMapping
     public ResponseEntity<EventoResponseDTO> crearEvento(@Valid @RequestBody EventoRequestDTO requestDTO) {
         EventoResponseDTO nuevoEvento = eventoService.crearEvento(requestDTO);
         return new ResponseEntity<>(nuevoEvento, HttpStatus.CREATED);
     }
 
+    // ==========================================================
+    // 5. ENDPOINT : Editar configuración y datos de un evento
+    // ==========================================================
     @PutMapping("/{id}")
     public ResponseEntity<EventoResponseDTO> editarEvento(
             @PathVariable UUID id,
@@ -49,12 +64,18 @@ public class EventoController {
         return ResponseEntity.ok(eventoActualizado);
     }
 
+    // ==========================================================
+    // 6. ENDPOINT : Eliminar lógicamente un evento (Soft Delete, activo=false)
+    // ==========================================================
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> eliminarEvento(@PathVariable UUID id) {
         eventoService.eliminarEvento(id);
         return ResponseEntity.noContent().build();
     }
 
+    // ==========================================================
+    // 7. ENDPOINT PÚBLICO : Obtener evento por su Slug amigable
+    // ==========================================================
     @GetMapping("/slug/{slug}")
     public ResponseEntity<EventoResponseDTO> obtenerEventoPorSlug(@PathVariable String slug) {
         return ResponseEntity.ok(eventoService.obtenerEventoPorSlug(slug));

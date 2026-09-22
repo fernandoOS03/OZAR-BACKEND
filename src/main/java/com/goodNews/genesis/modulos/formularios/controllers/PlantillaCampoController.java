@@ -21,6 +21,9 @@ public class PlantillaCampoController {
 
     private final PlantillaCampoService plantillaCampoService;
 
+    // ==========================================================
+    // 1. ENDPOINT : Obtener plantillas de campos (opcionalmente filtradas por módulo)
+    // ==========================================================
     @GetMapping
     public ResponseEntity<List<PlantillaCampoDTO>> obtenerTodas(
             @RequestParam(required = false) String modulo) {

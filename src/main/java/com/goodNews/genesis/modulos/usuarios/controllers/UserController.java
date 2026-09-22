@@ -28,12 +28,19 @@ public class UserController {
 
     private final UserService userService;
 
+    // ==========================================================
+    // 1. ENDPOINT PÚBLICO : Registrar nuevo usuario en el sistema
+    // ==========================================================
     @PostMapping
     public ResponseEntity<UserResponse> registrarUsuario(@RequestBody @Valid UserRegisterRequest request) {
         UserResponse response = userService.registrarUsuarioPublico(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
+    // ==========================================================
+    // 2. ENDPOINT ADMIN : Cambiar estado de un usuario (ej. Activar/Inactivar)
+    // Requiere rol ROLE_ADMIN.
+    // ==========================================================
     @PatchMapping("/{id}/estado")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Void> cambiarEstado(@PathVariable UUID id, @RequestParam Integer estado) {
