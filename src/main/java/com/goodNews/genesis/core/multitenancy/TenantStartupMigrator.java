@@ -2,6 +2,7 @@ package com.goodNews.genesis.core.multitenancy;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@ConditionalOnProperty(name = "multitenancy.migrate-all-on-startup", havingValue = "true", matchIfMissing = false)
 @RequiredArgsConstructor
 public class TenantStartupMigrator {
 
