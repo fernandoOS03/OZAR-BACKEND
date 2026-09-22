@@ -8,7 +8,7 @@
 -- ============================================================
 -- participantes
 -- ============================================================
-CREATE TABLE participantes (
+CREATE TABLE IF NOT EXISTS participantes (
     id                  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     respuestas_dinamicas JSONB       DEFAULT '{}',
     estado_pago         VARCHAR(30),
