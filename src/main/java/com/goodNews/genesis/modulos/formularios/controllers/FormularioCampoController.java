@@ -49,6 +49,16 @@ public class FormularioCampoController {
     }
 
     // ==========================================================
+    // 2.1 ENDPOINT : Crear varios campos personalizados en un solo request (batch)
+    // Atómico: si un campo falla la validación, no se crea ninguno.
+    // ==========================================================
+    @PostMapping("/bulk")
+    public ResponseEntity<List<FormularioCampoResponseDTO>> crearCamposEnLote(
+            @RequestBody List<@Valid FormularioCampoRequestDTO> dtos) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.crearCamposEnLote(dtos));
+    }
+
+    // ==========================================================
     // 3. ENDPOINT : Crear campos predeterminados desde plantilla según el módulo
     // ==========================================================
     @PostMapping("/desde-plantilla")
@@ -68,7 +78,8 @@ public class FormularioCampoController {
     }
 
     // ==========================================================
-    // 5. ENDPOINT : Eliminar un campo del formulario (no permite eliminar esenciales)
+    // 5. ENDPOINT : Eliminar un campo del formulario (no permite eliminar
+    // esenciales)
     // ==========================================================
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> eliminarCampo(@PathVariable UUID id) {
