@@ -5,71 +5,83 @@ import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record ParticipanteAdminDTO(
                 UUID id,
-                String nombres,
-                String apellidos,
-                String email,
-                String pais,
-                String telefono,
-                String tipoDocumento,
-                String nroDocumento,
-                String genero,
                 Map<String, Object> respuestasDinamicas,
+                String estadoGeneral,
                 String estadoPago,
                 String estadoTransporte,
                 String estadoGrupo,
                 String estadoHospedaje,
-                String estadoGeneral,
                 LocalDateTime fechaRegistro,
-                String tipoTransporte,
-                String empresaTransporte,
-                String nroVuelo,
-                String lugarLlegada,
-                LocalDateTime fechaLlegada,
-                LocalDateTime fechaIda,
-                UUID cuentaId,
-                BigDecimal totalAbonado,
-                BigDecimal tarifaCongelada,
-                String cuentaMoneda,
-                UUID grupoId,
-                String grupoNombre,
-                UUID habitacionId,
-                String habitacionNumero) {
+                ViajeResumenDTO viaje,
+                PagoResumenDTO pago,
+                GrupoResumenDTO grupo,
+                HospedajeResumenDTO hospedaje) {
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public record ViajeResumenDTO(
+                        String tipoTransporte,
+                        String empresaTransporte,
+                        String nroVuelo,
+                        String lugarLlegada,
+                        LocalDateTime fechaLlegada,
+                        LocalDateTime fechaIda) {}
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public record PagoResumenDTO(
+                        UUID cuentaId,
+                        BigDecimal totalAbonado,
+                        BigDecimal tarifaCongelada,
+                        String cuentaMoneda) {}
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public record GrupoResumenDTO(
+                        UUID grupoId,
+                        String grupoNombre) {}
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public record HospedajeResumenDTO(
+                        UUID habitacionId,
+                        String habitacionNumero) {}
 
         public ParticipanteAdminDTO(ParticipantsEntity entity) {
                 this(
                         entity.getId(),
-                        entity.getNombres(),
-                        entity.getApellidos(),
-                        entity.getEmail(),
-                        entity.getPais(),
-                        entity.getTelefono(),
-                        entity.getTipoDocumento(),
-                        entity.getIdentificador(),
-                        entity.getGenero(),
                         entity.getRespuestasDinamicas(),
+                        entity.getEstadoGeneral() != null ? entity.getEstadoGeneral().name() : null,
                         entity.getEstadoPago() != null ? entity.getEstadoPago().name() : null,
                         entity.getEstadoTransporte() != null ? entity.getEstadoTransporte().name() : null,
                         entity.getEstadoGrupo() != null ? entity.getEstadoGrupo().name() : null,
                         entity.getEstadoHospedaje() != null ? entity.getEstadoHospedaje().name() : null,
-                        entity.getEstadoGeneral() != null ? entity.getEstadoGeneral().name() : null,
                         entity.getFechaRegistro(),
-                        entity.getTravelInformation() != null && entity.getTravelInformation().getTipoTransporte() != null ? entity.getTravelInformation().getTipoTransporte().name(): null,
-                        entity.getTravelInformation() != null ? entity.getTravelInformation().getEmpresaTransporte() : null,
-                        entity.getTravelInformation() != null ? entity.getTravelInformation().getNroVuelo(): null,
-                        entity.getTravelInformation() != null ? entity.getTravelInformation().getLugarLlegada(): null,
-                        entity.getTravelInformation() != null ? entity.getTravelInformation().getFechaLlegada(): null,
-                        entity.getTravelInformation() != null ? entity.getTravelInformation().getFechaIda(): null,
-                        entity.getAccountPay() != null ? entity.getAccountPay().getId() : null,
-                        (entity.getAccountPay() != null && entity.getAccountPay().getTotalAbonado() != null) ? entity.getAccountPay().getTotalAbonado() : BigDecimal.ZERO,
-                        (entity.getAccountPay() != null && entity.getAccountPay().getTarifaCongelada() != null) ? entity.getAccountPay().getTarifaCongelada() : BigDecimal.ZERO,
-                        (entity.getAccountPay() != null && entity.getAccountPay().getCodigoMoneda() != null) ? entity.getAccountPay().getCodigoMoneda().name() : null,
-                        entity.getGrupo() != null ? entity.getGrupo().getId() : null,
-                        entity.getGrupo() != null ? entity.getGrupo().getNombre() : null,
-                        entity.getHabitacion() != null ? entity.getHabitacion().getId() : null,
-                        entity.getHabitacion() != null ? entity.getHabitacion().getNumero() : null);
+                        entity.getTravelInformation() != null ? new ViajeResumenDTO(
+                                entity.getTravelInformation().getTipoTransporte() != null ? entity.getTravelInformation().getTipoTransporte().name() : null,
+                                entity.getTravelInformation().getEmpresaTransporte(),
+                                entity.getTravelInformation().getNroVuelo(),
+                                entity.getTravelInformation().getLugarLlegada(),
+                                entity.getTravelInformation().getFechaLlegada(),
+                                entity.getTravelInformation().getFechaIda()
+                        ) : null,
+                        entity.getAccountPay() != null ? new PagoResumenDTO(
+                                entity.getAccountPay().getId(),
+                                entity.getAccountPay().getTotalAbonado() != null ? entity.getAccountPay().getTotalAbonado() : BigDecimal.ZERO,
+                                entity.getAccountPay().getTarifaCongelada() != null ? entity.getAccountPay().getTarifaCongelada() : BigDecimal.ZERO,
+                                entity.getAccountPay().getCodigoMoneda() != null ? entity.getAccountPay().getCodigoMoneda().name() : null
+                        ) : null,
+                        entity.getGrupo() != null ? new GrupoResumenDTO(
+                                entity.getGrupo().getId(),
+                                entity.getGrupo().getNombre()
+                        ) : null,
+                        entity.getHabitacion() != null ? new HospedajeResumenDTO(
+                                entity.getHabitacion().getId(),
+                                entity.getHabitacion().getNumero()
+                        ) : null);
         }
 }
+
+
