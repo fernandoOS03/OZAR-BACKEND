@@ -1,6 +1,7 @@
 package com.goodNews.genesis.modulos.formularios.services;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -121,6 +122,48 @@ public class FormularioCampoService {
 
         FormularioCampoEntity guardado = repository.save(entity);
         return new FormularioCampoResponseDTO(guardado);
+    }
+
+    public List<FormularioCampoResponseDTO> crearCamposEnLote(List<FormularioCampoRequestDTO> dtos) {
+        requireTenantContext();
+        if (dtos == null || dtos.isEmpty()) {
+            throw new BadRequestException("Debe enviar al menos un campo para crear.");
+        }
+
+        Set<String> llavesDelLote = new HashSet<>();
+        for (FormularioCampoRequestDTO dto : dtos) {
+            if (!llavesDelLote.add(dto.llave())) {
+                throw new BadRequestException("Llave duplicada dentro del lote: " + dto.llave());
+            }
+            if (repository.existsByLlave(dto.llave())) {
+                throw new BadRequestException("Ya existe un campo con la llave: " + dto.llave() + " en este evento.");
+            }
+            validarOpcionesSegunTipo(dto.tipo(), dto.opciones(), dto.reglasValidacion());
+        }
+
+        int siguienteOrden = 1;
+        FormularioCampoEntity ultimo = repository.findTopByOrderByOrdenDesc();
+        if (ultimo != null) {
+            siguienteOrden = ultimo.getOrden() + 1;
+        }
+
+        List<FormularioCampoResponseDTO> creados = new ArrayList<>();
+        for (FormularioCampoRequestDTO dto : dtos) {
+            FormularioCampoEntity entity = new FormularioCampoEntity();
+            entity.setLlave(dto.llave());
+            entity.setEtiqueta(dto.etiqueta());
+            entity.setTipo(dto.tipo());
+            entity.setRequerido(dto.requerido());
+            entity.setOpciones(dto.opciones());
+            entity.setOrden(siguienteOrden++);
+            entity.setReglasValidacion(dto.reglasValidacion());
+            entity.setEsEsencial(false);
+
+            creados.add(new FormularioCampoResponseDTO(repository.save(entity)));
+        }
+
+        log.info("Se crearon {} campos en lote para el evento.", creados.size());
+        return creados;
     }
 
     public FormularioCampoResponseDTO actualizarCampo(UUID id, FormularioCampoRequestDTO dto) {
