@@ -27,7 +27,7 @@ import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.core.multitenancy.TenantContext;
 
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 

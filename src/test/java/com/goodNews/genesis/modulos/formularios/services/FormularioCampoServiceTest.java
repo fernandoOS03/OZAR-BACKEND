@@ -24,6 +24,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.multitenancy.TenantContext;
+import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoBulkItemDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoRequestDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
@@ -207,5 +208,23 @@ class FormularioCampoServiceTest {
                 () -> service.crearCamposEnLote(List.of()));
         assertTrue(ex.getMessage().contains("campo"));
         verify(repository, never()).save(any(FormularioCampoEntity.class));
+    }
+
+    @Test
+    void actualizarCamposEnLoteExitoso() {
+        FormularioCampoBulkItemDTO item1 = new FormularioCampoBulkItemDTO(
+                UUID.randomUUID(), "campo_1", "Campo Uno", TipoCampoEnum.TEXT, true, null, 1, null);
+        FormularioCampoBulkItemDTO item2 = new FormularioCampoBulkItemDTO(
+                null, "campo_2", "Campo Dos", TipoCampoEnum.NUMBER, false, null, 2, null);
+
+        when(repository.findById(any())).thenReturn(Optional.empty());
+        when(repository.findByLlave(any())).thenReturn(Optional.empty());
+        when(repository.save(any(FormularioCampoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        List<FormularioCampoResponseDTO> res = service.actualizarCamposEnLote(List.of(item1, item2));
+
+        assertEquals(2, res.size());
+        assertEquals("campo_1", res.get(0).llave());
+        assertEquals("campo_2", res.get(1).llave());
     }
 }

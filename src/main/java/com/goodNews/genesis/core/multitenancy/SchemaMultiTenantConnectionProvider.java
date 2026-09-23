@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
 
 @Slf4j
 @Component
@@ -33,8 +34,10 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
         Connection connection = dataSource.getConnection();
         String safeTenant = (tenantIdentifier != null && !tenantIdentifier.isBlank())
                 ? tenantIdentifier : TenantContext.DEFAULT_TENANT;
-        log.debug("[MultiTenancy] Setting JDBC connection schema to: {}", safeTenant);
-        connection.createStatement().execute("SET SCHEMA '" + safeTenant + "'");
+        log.debug("[MultiTenancy] Setting JDBC connection search_path to: {}, public", safeTenant);
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("SET search_path TO \"" + safeTenant + "\", public");
+        }
         return connection;
     }
 
@@ -42,7 +45,9 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
     public void releaseConnection(String tenantIdentifier, Connection connection) throws SQLException {
         try {
             if (connection != null && !connection.isClosed()) {
-                connection.createStatement().execute("SET SCHEMA '" + TenantContext.DEFAULT_TENANT + "'");
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("SET search_path TO \"" + TenantContext.DEFAULT_TENANT + "\", public");
+                }
             }
         } catch (Exception ignored) {
             // Ignorar para evitar enmascarar errores SQL originales si la transacción fue abortada

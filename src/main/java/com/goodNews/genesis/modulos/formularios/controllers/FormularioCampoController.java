@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.formularios.dtos.DesdePlantillaRequestDTO;
+import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoBulkItemDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoRequestDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.goodNews.genesis.modulos.formularios.services.FormularioCampoService;
@@ -75,6 +76,22 @@ public class FormularioCampoController {
             @PathVariable UUID id,
             @Valid @RequestBody FormularioCampoRequestDTO dto) {
         return ResponseEntity.ok(service.actualizarCampo(id, dto));
+    }
+
+    // ==========================================================
+    // 4.1 ENDPOINT : Guardar / Actualizar lista completa de campos en un solo request (Bulk Upsert)
+    // Permite guardar todos los cambios del formulario en una sola llamada PUT
+    // ==========================================================
+    @PutMapping("/bulk")
+    public ResponseEntity<List<FormularioCampoResponseDTO>> actualizarCamposEnLote(
+            @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
+        return ResponseEntity.ok(service.actualizarCamposEnLote(dtos));
+    }
+
+    @PutMapping
+    public ResponseEntity<List<FormularioCampoResponseDTO>> guardarCamposCompleto(
+            @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
+        return ResponseEntity.ok(service.actualizarCamposEnLote(dtos));
     }
 
     // ==========================================================

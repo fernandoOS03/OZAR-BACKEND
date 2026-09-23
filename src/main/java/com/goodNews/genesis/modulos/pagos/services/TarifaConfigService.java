@@ -5,7 +5,7 @@ import com.goodNews.genesis.modulos.pagos.dtos.TarifaRequestDTO;
 import com.goodNews.genesis.modulos.pagos.dtos.TarifaResponseDTO;
 import com.goodNews.genesis.modulos.pagos.entities.TarifaConfigEntity;
 import com.goodNews.genesis.modulos.pagos.repositories.TarifaConfigRepository;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 

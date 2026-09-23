@@ -50,8 +50,11 @@ public class TenantFilter extends OncePerRequestFilter {
             tenantHeader = tenantHeader.trim();
             String resolvedTenantId = null;
 
-            // 1. Validar si es un tenantId nativo (ej: "evt_campamento_de_ingles")
-            if (eventoRepository.existsByTenantIdAndActivoTrue(tenantHeader)) {
+            // 1. Intentar buscar por tenantId nativo exacto
+            Optional<EventoEntity> evOpt = eventoRepository.findByTenantId(tenantHeader);
+            if (evOpt.isPresent() && evOpt.get().isActivo()) {
+                resolvedTenantId = evOpt.get().getTenantId();
+            } else if (eventoRepository.existsByTenantIdAndActivoTrue(tenantHeader)) {
                 resolvedTenantId = tenantHeader;
             } else {
                 // 2. Intentar buscar por UUID de evento
@@ -66,6 +69,13 @@ public class TenantFilter extends OncePerRequestFilter {
                     Optional<EventoEntity> ev = eventoRepository.findBySlug(tenantHeader);
                     if (ev.isPresent() && ev.get().isActivo()) {
                         resolvedTenantId = ev.get().getTenantId();
+                    } else if (tenantHeader.startsWith("evt_")) {
+                        // 4. Fallback si se pasa tenantId como 'evt_slug'
+                        String slugFallback = tenantHeader.substring(4).replace('_', '-');
+                        Optional<EventoEntity> evFb = eventoRepository.findBySlug(slugFallback);
+                        if (evFb.isPresent() && evFb.get().isActivo()) {
+                            resolvedTenantId = evFb.get().getTenantId();
+                        }
                     }
                 }
             }

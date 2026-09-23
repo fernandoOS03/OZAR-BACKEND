@@ -19,14 +19,13 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import com.goodNews.genesis.core.multitenancy.TenantFilter;
 import com.goodNews.genesis.core.security.jwt.JwtFilter;
+import org.springframework.context.annotation.Lazy;
 
-@Configuration
+@Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
-@RequiredArgsConstructor
 public class SecurityConfig {
-
-	private final JwtFilter jwtFilter;
 
 	@Value("${cors.allowed-origins}")
 	private List<String> corsAllowedOrigins;
@@ -35,7 +34,7 @@ public class SecurityConfig {
 	// Seguridad
 	// ==========================================================
 	@Bean
-	public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+	public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtFilter jwtFilter, TenantFilter tenantFilter) throws Exception {
 		http
 				.cors(cors -> cors.configurationSource(corsConfigurationSource()))
 				.csrf(csrf -> csrf.disable())
@@ -55,6 +54,7 @@ public class SecurityConfig {
 						.requestMatchers(HttpMethod.GET, "/api/v1/eventos/slug/**").permitAll()
 						.anyRequest().authenticated())
 				.sessionManagement(sess -> sess.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+				.addFilterBefore(tenantFilter, UsernamePasswordAuthenticationFilter.class)
 				.addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
 		return http.build();
 	}

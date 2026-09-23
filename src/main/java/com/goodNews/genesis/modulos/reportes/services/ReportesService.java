@@ -104,7 +104,7 @@ public class ReportesService {
         String currentTenant = TenantContext.getCurrentTenant();
         if (currentTenant != null && !currentTenant.isBlank() && !TenantContext.DEFAULT_TENANT.equalsIgnoreCase(currentTenant)) {
             try {
-                entityManager.createNativeQuery("SET SCHEMA '" + currentTenant + "'").executeUpdate();
+                entityManager.createNativeQuery("SET search_path TO \"" + currentTenant + "\", public").executeUpdate();
             } catch (Exception e) {
                 log.debug("No se pudo forzar el esquema en EntityManager para tenant {}: {}", currentTenant, e.getMessage());
             }

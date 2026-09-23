@@ -47,6 +47,9 @@ class ConfirmacionEventListenerTest {
     @Mock
     private TenantRunner tenantRunner;
 
+    @Mock
+    private com.goodNews.genesis.core.security.services.EventModuleCapabilityService moduleCapabilityService;
+
     @InjectMocks
     private ConfirmacionEventListener listener;
 
@@ -57,6 +60,8 @@ class ConfirmacionEventListenerTest {
             action.run();
             return null;
         }).when(tenantRunner).runInTenantContext(anyString(), any(Runnable.class));
+
+        lenient().when(moduleCapabilityService.isModuleEnabledForEntity(any(), any())).thenReturn(true);
     }
 
     @AfterEach

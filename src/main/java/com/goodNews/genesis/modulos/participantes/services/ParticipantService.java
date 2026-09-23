@@ -39,7 +39,7 @@ import com.goodNews.genesis.modulos.viajes.services.ViajeService;
 import com.goodNews.genesis.shared.services.CatalogoService;
 import com.goodNews.genesis.shared.services.EstadoGeneralService;
 
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 
 @Service

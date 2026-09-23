@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
 import com.goodNews.genesis.core.multitenancy.TenantContext;
+import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoBulkItemDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoRequestDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
@@ -185,6 +186,61 @@ public class FormularioCampoService {
 
         FormularioCampoEntity actualizado = repository.save(entity);
         return new FormularioCampoResponseDTO(actualizado);
+    }
+
+    public List<FormularioCampoResponseDTO> actualizarCamposEnLote(List<FormularioCampoBulkItemDTO> dtos) {
+        requireTenantContext();
+        if (dtos == null || dtos.isEmpty()) {
+            throw new BadRequestException("Debe enviar al menos un campo para actualizar.");
+        }
+
+        Set<String> llavesDelLote = new HashSet<>();
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            if (!llavesDelLote.add(dto.llave())) {
+                throw new BadRequestException("Llave duplicada dentro del lote: " + dto.llave());
+            }
+            validarOpcionesSegunTipo(dto.tipo(), dto.opciones(), dto.reglasValidacion());
+        }
+
+        int siguienteOrden = 1;
+        FormularioCampoEntity ultimo = repository.findTopByOrderByOrdenDesc();
+        if (ultimo != null && ultimo.getOrden() != null) {
+            siguienteOrden = ultimo.getOrden() + 1;
+        }
+
+        List<FormularioCampoResponseDTO> resultado = new ArrayList<>();
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            Optional<FormularioCampoEntity> optEntity = Optional.empty();
+
+            if (dto.id() != null) {
+                optEntity = repository.findById(dto.id());
+            }
+            if (optEntity.isEmpty()) {
+                optEntity = repository.findByLlave(dto.llave());
+            }
+
+            FormularioCampoEntity entity;
+            if (optEntity.isPresent()) {
+                entity = optEntity.get();
+            } else {
+                entity = new FormularioCampoEntity();
+                entity.setEsEsencial(false);
+            }
+
+            entity.setLlave(dto.llave());
+            entity.setEtiqueta(dto.etiqueta());
+            entity.setTipo(dto.tipo());
+            entity.setRequerido(dto.requerido());
+            entity.setOpciones(dto.opciones());
+            entity.setOrden(dto.orden() != null ? dto.orden() : siguienteOrden++);
+            entity.setReglasValidacion(dto.reglasValidacion());
+
+            FormularioCampoEntity guardado = repository.save(entity);
+            resultado.add(new FormularioCampoResponseDTO(guardado));
+        }
+
+        log.info("Se actualizaron/guardaron {} campos en lote para el evento.", resultado.size());
+        return resultado;
     }
 
     public void reordenarCampos(List<UUID> ids) {

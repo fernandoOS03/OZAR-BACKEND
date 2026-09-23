@@ -1,6 +1,7 @@
 package com.goodNews.genesis.modulos.formularios.repositories;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -14,6 +15,8 @@ public interface FormularioCampoRepository extends JpaRepository<FormularioCampo
     List<FormularioCampoEntity> findAllByOrderByOrdenAsc();
 
     boolean existsByLlave(String llave);
+
+    Optional<FormularioCampoEntity> findByLlave(String llave);
 
     FormularioCampoEntity findTopByOrderByOrdenDesc();
 }
