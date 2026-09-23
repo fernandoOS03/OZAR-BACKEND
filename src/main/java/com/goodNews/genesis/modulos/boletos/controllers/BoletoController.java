@@ -20,10 +20,14 @@ import com.goodNews.genesis.modulos.boletos.services.BoletoService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+import com.goodNews.genesis.core.security.annotations.RequiresModule;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @Slf4j
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/boletos")
 @RequiredArgsConstructor
+@RequiresModule(ModuloEnum.BOLETOS)
 public class BoletoController {
 
     private final BoletoService boletoService;

@@ -23,12 +23,16 @@ import com.goodNews.genesis.modulos.hoteles.dtos.HotelResponseDTO;
 import com.goodNews.genesis.modulos.hoteles.services.HospedajeService;
 import com.goodNews.genesis.modulos.hoteles.services.HotelService;
 
+import com.goodNews.genesis.core.security.annotations.RequiresModule;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/hoteles")
 @RequiredArgsConstructor
+@RequiresModule(ModuloEnum.HOSPEDAJE)
 public class HotelController {
 
     private final HotelService hotelService;

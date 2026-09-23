@@ -34,6 +34,9 @@ import org.springframework.transaction.event.TransactionalEventListener;
  */
 import com.goodNews.genesis.core.multitenancy.TenantRunner;
 
+import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -43,26 +46,18 @@ public class RegistroCorreoEventListener {
     private final EventoRepository eventoRepository;
     private final PlantillaCorreoService plantillaCorreoService;
     private final TenantRunner tenantRunner;
+    private final EventModuleCapabilityService moduleCapabilityService;
 
     // ===========================================================
     // Correo de REGISTRO_INICIAL (post registro de participante)
     // ===========================================================
-
-    /**
-     * Envía el correo de bienvenida/registro inicial tras el commit
-     * del registro del participante.
-     *
-     * <p>Se dispara por {@link ParticipanteRegistradoEvent} publicado en
-     * {@code ParticipantService.guardarParticipante()}.
-     */
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleRegistroInicial(ParticipanteRegistradoEvent event) {
         enviarCorreo(
-            TipoDisparadorEnum.REGISTRO_INICIAL,
-            event.getParticipanteId(),
-            event.getEventoId()
-        );
+                TipoDisparadorEnum.REGISTRO_INICIAL,
+                event.getParticipanteId(),
+                event.getEventoId());
     }
 
     // ===========================================================
@@ -77,10 +72,9 @@ public class RegistroCorreoEventListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleCorreoDisparador(CorreoDisparadorEvent event) {
         enviarCorreo(
-            event.getTipoDisparador(),
-            event.getParticipanteId(),
-            event.getEventoId()
-        );
+                event.getTipoDisparador(),
+                event.getParticipanteId(),
+                event.getEventoId());
     }
 
     // ===========================================================
@@ -100,9 +94,19 @@ public class RegistroCorreoEventListener {
                 return;
             }
 
+            // Validar si el módulo de CORREOS está activo en este evento
+            if (!moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.CORREOS)) {
+                log.info(
+                        "[Correos] Módulo CORREOS deshabilitado para evento {}. Correo {} omitido para participante {}.",
+                        evento.getNombre(), tipo, participanteId);
+                return;
+            }
+
             // Si es confirmación de transporte y el evento no requiere viajes, omitir envío
-            if (tipo == TipoDisparadorEnum.CONFIRMACION_TRANSPORTE && !evento.isRequiereViajes()) {
-                log.info("[Correos] Evento {} no requiere viajes. Correo CONFIRMACION_TRANSPORTE omitido para participante {}",
+            if (tipo == TipoDisparadorEnum.CONFIRMACION_TRANSPORTE
+                    && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES)) {
+                log.info(
+                        "[Correos] Evento {} no requiere viajes. Correo CONFIRMACION_TRANSPORTE omitido para participante {}",
                         evento.getNombre(), participanteId);
                 return;
             }
@@ -111,7 +115,8 @@ public class RegistroCorreoEventListener {
             tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
                 ParticipantsEntity participante = participantRepository.findById(participanteId).orElse(null);
                 if (participante == null) {
-                    log.warn("[Correos] Participante {} no encontrado en tenant {}. Correo {} no enviado.", participanteId, finalEvento.getTenantId(), tipo);
+                    log.warn("[Correos] Participante {} no encontrado en tenant {}. Correo {} no enviado.",
+                            participanteId, finalEvento.getTenantId(), tipo);
                     return;
                 }
 

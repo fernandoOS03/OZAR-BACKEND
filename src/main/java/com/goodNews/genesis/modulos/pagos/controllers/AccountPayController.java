@@ -13,9 +13,13 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.goodNews.genesis.core.security.annotations.RequiresModule;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/pagos")
 @RequiredArgsConstructor
+@RequiresModule(ModuloEnum.PAGOS)
 public class AccountPayController {
 
     private final PayService payService;

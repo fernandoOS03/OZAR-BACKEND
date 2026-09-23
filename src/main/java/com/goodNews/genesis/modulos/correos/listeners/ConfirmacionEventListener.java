@@ -16,6 +16,9 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 import com.goodNews.genesis.core.multitenancy.TenantRunner;
 
+import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -25,6 +28,7 @@ public class ConfirmacionEventListener {
     private final EventoRepository eventoRepository;
     private final PlantillaCorreoService plantillaCorreoService;
     private final TenantRunner tenantRunner;
+    private final EventModuleCapabilityService moduleCapabilityService;
 
     /**
      * Envía el correo de CONFIRMACION_FINAL cuando un participante transiciona
@@ -59,6 +63,12 @@ public class ConfirmacionEventListener {
                 }
                 if (evento == null) {
                     evento = eventoRepository.findByTenantId(targetTenantId).orElse(null);
+                }
+
+                if (!moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.CORREOS)) {
+                    log.info("[Correos] Módulo CORREOS deshabilitado. Correo CONFIRMACION_FINAL omitido para el participante {}",
+                            event.getParticipanteId());
+                    return;
                 }
 
                 plantillaCorreoService.resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_FINAL, participante, evento);

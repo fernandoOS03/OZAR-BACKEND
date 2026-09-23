@@ -12,9 +12,13 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+import com.goodNews.genesis.core.security.annotations.RequiresModule;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/tarifas")
 @RequiredArgsConstructor
+@RequiresModule(ModuloEnum.PAGOS)
 public class TarifaConfigController {
 
     private final TarifaConfigService service;

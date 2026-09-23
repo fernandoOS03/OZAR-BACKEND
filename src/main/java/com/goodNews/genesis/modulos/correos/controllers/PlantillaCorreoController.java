@@ -16,9 +16,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.goodNews.genesis.core.security.annotations.RequiresModule;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/correos/plantillas")
 @RequiredArgsConstructor
+@RequiresModule(ModuloEnum.CORREOS)
 public class PlantillaCorreoController {
 
     private final PlantillaCorreoService plantillaCorreoService;

@@ -11,6 +11,9 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
+import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -18,11 +21,12 @@ public class BoletoEventListener {
 
     private final BoletoService boletoService;
     private final TenantRunner tenantRunner;
+    private final EventModuleCapabilityService moduleCapabilityService;
 
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleParticipanteConfirmadoEvent(ParticipanteConfirmadoEvent event) {
-        if (!event.isRequiereBoletos()) {
+        if (!moduleCapabilityService.isModuleEnabled(event.getEventoId(), ModuloEnum.BOLETOS)) {
             log.info("Evento sin módulo de boletos habilitado. Se omite envío de boleto para el participante {}",
                     event.getParticipanteId());
             return;

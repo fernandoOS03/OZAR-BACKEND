@@ -17,6 +17,9 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -27,6 +30,7 @@ public class ViajesEventListener {
     private final EventoRepository eventoRepository;
     private final ParticipantRepository participantRepository;
     private final EstadoGeneralService estadoGeneralService;
+    private final EventModuleCapabilityService moduleCapabilityService;
 
     @EventListener
     @Transactional
@@ -34,7 +38,7 @@ public class ViajesEventListener {
         // Verificar si el evento requiere viajes
         EventoEntity evento = eventoRepository.findById(event.getEventoId()).orElse(null);
 
-        if (evento != null && !evento.isRequiereViajes()) {
+        if (evento != null && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES)) {
             // El evento NO requiere viajes → marcar estado como NO_APLICA
             ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {

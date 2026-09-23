@@ -22,12 +22,16 @@ import com.goodNews.genesis.modulos.grupos.dtos.GrupoResponseDTO;
 import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.grupos.services.GrupoService;
 
+import com.goodNews.genesis.core.security.annotations.RequiresModule;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/grupos")
 @RequiredArgsConstructor
+@RequiresModule(ModuloEnum.GRUPOS)
 public class GrupoController {
 
     private final GrupoService grupoService;

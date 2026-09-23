@@ -13,28 +13,32 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
+import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class EstadoGeneralService {
 
     private final ApplicationEventPublisher applicationEventPublisher;
+    private final EventModuleCapabilityService moduleCapabilityService;
 
     public void recalcular(ParticipantsEntity participante, EventoEntity evento) {
         boolean tier1Ok = true;
         boolean tier2Ok = true;
 
-        if (evento.isRequierePagos()) {
+        if (moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.PAGOS)) {
             tier1Ok &= participante.getEstadoPago() == EstadoPagoEnum.COMPLETADO;
         }
-        if (evento.isRequiereViajes()) {
+        if (moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES)) {
             tier1Ok &= participante.getEstadoTransporte() == EstadoTransporteEnum.ASIGNADO;
         }
 
-        if (evento.isRequiereGrupos()) {
+        if (moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.GRUPOS)) {
             tier2Ok &= participante.getEstadoGrupo() == EstadoGrupoEnum.ASIGNADO;
         }
-        if (evento.isRequiereHoteles()) {
+        if (moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.HOSPEDAJE)) {
             tier2Ok &= participante.getEstadoHospedaje() == EstadoHospedajeEnum.ASIGNADO;
         }
 

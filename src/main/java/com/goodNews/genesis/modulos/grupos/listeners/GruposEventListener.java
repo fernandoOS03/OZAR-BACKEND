@@ -13,6 +13,9 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -21,13 +24,14 @@ public class GruposEventListener {
     private final EventoRepository eventoRepository;
     private final ParticipantRepository participantRepository;
     private final EstadoGeneralService estadoGeneralService;
+    private final EventModuleCapabilityService moduleCapabilityService;
 
     @EventListener
     @Transactional
     public void onParticipanteRegistrado(ParticipanteRegistradoEvent event) {
         EventoEntity evento = eventoRepository.findById(event.getEventoId()).orElse(null);
 
-        if (evento != null && !evento.isRequiereGrupos()) {
+        if (evento != null && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.GRUPOS)) {
             ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {
                 participante.setEstadoGrupo(EstadoGrupoEnum.NO_APLICA);
