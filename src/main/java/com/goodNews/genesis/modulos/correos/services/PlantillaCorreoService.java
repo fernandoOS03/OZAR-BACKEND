@@ -142,7 +142,11 @@ public class PlantillaCorreoService {
 
         boolean requiereViajes = evento == null || evento.isRequiereViajes();
         vars.put("codigo_viaje",           requiereViajes ? safe(participante.getCodigoViaje()) : "");
-        vars.put("url_actualizacion",      requiereViajes ? urlActualizacion : "");
+        String urlFinal = urlActualizacion;
+        if (evento != null && evento.getSlug() != null && urlActualizacion != null && !urlActualizacion.contains("?")) {
+            urlFinal = urlActualizacion + "?evento=" + evento.getSlug();
+        }
+        vars.put("url_actualizacion",      requiereViajes ? urlFinal : "");
 
         vars.put("fecha_registro", participante.getFechaRegistro() != null
                 ? participante.getFechaRegistro().format(DATE_FMT)

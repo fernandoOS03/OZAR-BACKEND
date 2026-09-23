@@ -41,7 +41,7 @@ public class UserService {
                 .genero(dto.genero())
                 .email(email)
                 .password(passwordEncoder.encode(dto.password()))
-                .rol("PUBLICO")
+                .rol("ORGANIZADOR")
                 .estado(EstadoUsuario.ACTIVO.getCodigo())
                 .build();
 
