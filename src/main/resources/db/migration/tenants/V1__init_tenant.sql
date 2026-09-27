@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS participantes (
 -- ============================================================
 -- grupos
 -- ============================================================
-CREATE TABLE grupos (
+CREATE TABLE IF NOT EXISTS grupos (
     id                  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     nombre              VARCHAR(100) NOT NULL,
     genero              VARCHAR(20)  NOT NULL,
@@ -42,13 +42,17 @@ CREATE TABLE grupos (
 );
 
 -- FK circular participantes → grupos
-ALTER TABLE participantes ADD CONSTRAINT fk_participantes_grupo
-    FOREIGN KEY (grupo_id) REFERENCES grupos(id);
+DO $$ 
+BEGIN 
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_participantes_grupo') THEN
+        ALTER TABLE participantes ADD CONSTRAINT fk_participantes_grupo FOREIGN KEY (grupo_id) REFERENCES grupos(id);
+    END IF;
+END $$;
 
 -- ============================================================
 -- hoteles
 -- ============================================================
-CREATE TABLE hoteles (
+CREATE TABLE IF NOT EXISTS hoteles (
     id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     nombre      VARCHAR(255) NOT NULL,
     direccion   VARCHAR(255),
@@ -58,7 +62,7 @@ CREATE TABLE hoteles (
 -- ============================================================
 -- habitaciones
 -- ============================================================
-CREATE TABLE habitaciones (
+CREATE TABLE IF NOT EXISTS habitaciones (
     id                  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     hotel_id            UUID        NOT NULL REFERENCES hoteles(id) ON DELETE CASCADE,
     numero              VARCHAR(50) NOT NULL,
@@ -73,13 +77,17 @@ CREATE TABLE habitaciones (
 );
 
 -- FK participantes → habitaciones
-ALTER TABLE participantes ADD CONSTRAINT fk_participantes_habitacion
-    FOREIGN KEY (habitacion_id) REFERENCES habitaciones(id) ON DELETE SET NULL;
+DO $$ 
+BEGIN 
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_participantes_habitacion') THEN
+        ALTER TABLE participantes ADD CONSTRAINT fk_participantes_habitacion FOREIGN KEY (habitacion_id) REFERENCES habitaciones(id) ON DELETE SET NULL;
+    END IF;
+END $$;
 
 -- ============================================================
 -- informacion_viaje
 -- ============================================================
-CREATE TABLE informacion_viaje (
+CREATE TABLE IF NOT EXISTS informacion_viaje (
     id                  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     participante_id     UUID        REFERENCES participantes(id),
     tipo_transporte     VARCHAR(20),
@@ -96,7 +104,7 @@ CREATE TABLE informacion_viaje (
 -- ============================================================
 -- cuenta_pago
 -- ============================================================
-CREATE TABLE cuenta_pago (
+CREATE TABLE IF NOT EXISTS cuenta_pago (
     id                  UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
     tarifa_congelada    NUMERIC(12,2)   NOT NULL,
     total_abonado       NUMERIC(12,2)   NOT NULL DEFAULT 0,
@@ -112,7 +120,7 @@ CREATE TABLE cuenta_pago (
 -- ============================================================
 -- transacciones
 -- ============================================================
-CREATE TABLE transacciones (
+CREATE TABLE IF NOT EXISTS transacciones (
     id              UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
     fecha_registro  TIMESTAMP       NOT NULL,
     monto           NUMERIC(12,2)   NOT NULL,
@@ -127,7 +135,7 @@ CREATE TABLE transacciones (
 -- ============================================================
 -- configuracion_tarifa
 -- ============================================================
-CREATE TABLE configuracion_tarifa (
+CREATE TABLE IF NOT EXISTS configuracion_tarifa (
     id              UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
     monto           NUMERIC(12,2)   NOT NULL,
     fecha_inicio    DATE,
@@ -143,7 +151,7 @@ CREATE TABLE configuracion_tarifa (
 -- ============================================================
 -- campos_formulario (con todas las columnas finales)
 -- ============================================================
-CREATE TABLE campos_formulario (
+CREATE TABLE IF NOT EXISTS campos_formulario (
     id                  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     llave               VARCHAR(50) NOT NULL,
     etiqueta            VARCHAR(150) NOT NULL,
@@ -158,7 +166,7 @@ CREATE TABLE campos_formulario (
 -- ============================================================
 -- plantillas_correo
 -- ============================================================
-CREATE TABLE plantillas_correo (
+CREATE TABLE IF NOT EXISTS plantillas_correo (
     id                  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     tipo_disparador     VARCHAR(50) NOT NULL UNIQUE,
     activa              BOOLEAN     NOT NULL DEFAULT true,
@@ -210,12 +218,12 @@ INSERT INTO plantillas_correo (tipo_disparador, activa, asunto, cuerpo_html, inc
   <p>Nos vemos pronto. ¡Prepárate!</p>
 </div>',
     false, false, null
-);
+) ON CONFLICT (tipo_disparador) DO NOTHING;
 
 -- ============================================================
 -- Índice único funcional: previene doble registro por documento
 -- ============================================================
-CREATE UNIQUE INDEX uq_participantes_nro_documento
+CREATE UNIQUE INDEX IF NOT EXISTS uq_participantes_nro_documento
     ON participantes ((respuestas_dinamicas->>'nroDocumento'))
     WHERE respuestas_dinamicas->>'nroDocumento' IS NOT NULL;
 
@@ -224,41 +232,41 @@ CREATE UNIQUE INDEX uq_participantes_nro_documento
 -- ============================================================
 
 -- participantes
-CREATE INDEX idx_part_grupo         ON participantes(grupo_id)       WHERE grupo_id IS NOT NULL;
-CREATE INDEX idx_part_habitacion    ON participantes(habitacion_id)  WHERE habitacion_id IS NOT NULL;
-CREATE INDEX idx_part_estado_general ON participantes(estado_general);
-CREATE INDEX idx_part_estado_pago   ON participantes(estado_pago);
-CREATE INDEX idx_part_estado_hospedaje ON participantes(estado_hospedaje);
-CREATE INDEX idx_part_respuestas_gin ON participantes USING GIN(respuestas_dinamicas);
-CREATE INDEX idx_part_sin_grupo     ON participantes(estado_grupo)     WHERE grupo_id IS NULL AND estado_general != 'BAJA';
-CREATE INDEX idx_part_sin_habitacion ON participantes(estado_hospedaje) WHERE habitacion_id IS NULL AND estado_general != 'BAJA';
-CREATE INDEX idx_participantes_categoria_tarifa ON participantes(categoria_tarifa);
-CREATE INDEX idx_participantes_categoria_estado ON participantes(categoria_tarifa, estado_pago);
+CREATE INDEX IF NOT EXISTS idx_part_grupo         ON participantes(grupo_id)       WHERE grupo_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_part_habitacion    ON participantes(habitacion_id)  WHERE habitacion_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_part_estado_general ON participantes(estado_general);
+CREATE INDEX IF NOT EXISTS idx_part_estado_pago   ON participantes(estado_pago);
+CREATE INDEX IF NOT EXISTS idx_part_estado_hospedaje ON participantes(estado_hospedaje);
+CREATE INDEX IF NOT EXISTS idx_part_respuestas_gin ON participantes USING GIN(respuestas_dinamicas);
+CREATE INDEX IF NOT EXISTS idx_part_sin_grupo     ON participantes(estado_grupo)     WHERE grupo_id IS NULL AND estado_general != 'BAJA';
+CREATE INDEX IF NOT EXISTS idx_part_sin_habitacion ON participantes(estado_hospedaje) WHERE habitacion_id IS NULL AND estado_general != 'BAJA';
+CREATE INDEX IF NOT EXISTS idx_participantes_categoria_tarifa ON participantes(categoria_tarifa);
+CREATE INDEX IF NOT EXISTS idx_participantes_categoria_estado ON participantes(categoria_tarifa, estado_pago);
 
 -- cuenta_pago
-CREATE INDEX idx_cuenta_participante ON cuenta_pago(participante_id);
-CREATE INDEX idx_cuenta_estado       ON cuenta_pago(estado_pago);
+CREATE INDEX IF NOT EXISTS idx_cuenta_participante ON cuenta_pago(participante_id);
+CREATE INDEX IF NOT EXISTS idx_cuenta_estado       ON cuenta_pago(estado_pago);
 
 -- transacciones
-CREATE INDEX idx_trans_cuenta ON transacciones(cuenta_pago_id);
-CREATE INDEX idx_trans_fecha  ON transacciones(fecha_registro DESC);
-CREATE INDEX idx_trans_tipo   ON transacciones(tipo);
+CREATE INDEX IF NOT EXISTS idx_trans_cuenta ON transacciones(cuenta_pago_id);
+CREATE INDEX IF NOT EXISTS idx_trans_fecha  ON transacciones(fecha_registro DESC);
+CREATE INDEX IF NOT EXISTS idx_trans_tipo   ON transacciones(tipo);
 
 -- configuracion_tarifa
-CREATE INDEX idx_tarifa_vigencia  ON configuracion_tarifa(fecha_inicio, fecha_fin);
-CREATE INDEX idx_tarifa_categoria ON configuracion_tarifa(categoria);
+CREATE INDEX IF NOT EXISTS idx_tarifa_vigencia  ON configuracion_tarifa(fecha_inicio, fecha_fin);
+CREATE INDEX IF NOT EXISTS idx_tarifa_categoria ON configuracion_tarifa(categoria);
 
 -- grupos
-CREATE INDEX idx_grupos_criterios ON grupos(genero, edad_minima, edad_maxima);
+CREATE INDEX IF NOT EXISTS idx_grupos_criterios ON grupos(genero, edad_minima, edad_maxima);
 
 -- habitaciones
-CREATE INDEX idx_hab_hotel     ON habitaciones(hotel_id);
-CREATE INDEX idx_hab_criterios ON habitaciones(genero, edad_minima, edad_maxima);
+CREATE INDEX IF NOT EXISTS idx_hab_hotel     ON habitaciones(hotel_id);
+CREATE INDEX IF NOT EXISTS idx_hab_criterios ON habitaciones(genero, edad_minima, edad_maxima);
 
 -- informacion_viaje
-CREATE INDEX idx_viaje_participante    ON informacion_viaje(participante_id);
-CREATE INDEX idx_viaje_tipo_transporte ON informacion_viaje(tipo_transporte);
-CREATE INDEX idx_viaje_fecha_llegada   ON informacion_viaje(fecha_llegada) WHERE fecha_llegada IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_viaje_participante    ON informacion_viaje(participante_id);
+CREATE INDEX IF NOT EXISTS idx_viaje_tipo_transporte ON informacion_viaje(tipo_transporte);
+CREATE INDEX IF NOT EXISTS idx_viaje_fecha_llegada   ON informacion_viaje(fecha_llegada) WHERE fecha_llegada IS NOT NULL;
 
 -- ============================================================
 -- Vista calculada de ocupación de habitaciones (reemplaza contador desnormalizado)
