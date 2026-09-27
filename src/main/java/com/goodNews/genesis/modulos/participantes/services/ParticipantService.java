@@ -191,21 +191,16 @@ public class ParticipantService {
 	}
 
 	public List<ParticipanteAdminDTO> listarTodos() {
-		CustomUserDetails usuarioActual = securityHelper.getCurrentUser();
-		if (usuarioActual == null) {
-			throw new BadRequestException("Usuario no autenticado");
-		}
-
-		return participantRepository.findAll()
+		return participantRepository.findAllWithRelations()
 				.stream()
 				.map(ParticipanteAdminDTO::new)
 				.toList();
 	}
 
 	public List<ParticipanteSinGrupoDTO> listarSinGrupo() {
-		return participantRepository.findByGrupoIsNull()
+		return participantRepository.findByGrupoIsNullWithRelations()
 				.stream()
-				.filter(p -> p.getEstadoGeneral() == com.goodNews.genesis.shared.enums.EstadoGeneralEnum.CONFIRMADO || 
+				.filter(p -> p.getEstadoGeneral() == com.goodNews.genesis.shared.enums.EstadoGeneralEnum.CONFIRMADO ||
 				             p.getEstadoGeneral() == com.goodNews.genesis.shared.enums.EstadoGeneralEnum.COMPLETADO)
 				.map(ParticipanteSinGrupoDTO::new)
 				.toList();

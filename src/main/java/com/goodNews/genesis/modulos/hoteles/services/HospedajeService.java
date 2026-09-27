@@ -17,6 +17,7 @@ import com.goodNews.genesis.modulos.participantes.repositories.ParticipantReposi
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
 import com.goodNews.genesis.shared.enums.EstadoHospedajeEnum;
 import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.shared.utils.CriteriosDinamicosEvaluator;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,10 +45,12 @@ public class HospedajeService {
                     "El participante debe estar CONFIRMADO para poder asignarle una habitación.");
         }
 
-        long ocupacion = participantRepository .countByHabitacionId(habitacionId);
+        long ocupacion = participantRepository.countByHabitacionId(habitacionId);
         if (ocupacion >= habitacion.getCapacidadMax()) {
             throw new BadRequestException("La habitación ya está llena.");
         }
+
+        validarCriteriosDinamicos(participante, habitacion);
 
         participante.setHabitacion(habitacion);
         participante.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
@@ -78,21 +81,8 @@ public class HospedajeService {
     }
 
     private void validarCriteriosDinamicos(ParticipantsEntity p, HabitacionEntity h) {
-        if (h.getCriteriosDinamicos() == null || h.getCriteriosDinamicos().isEmpty()) return;
-        Map<String, Object> respuestas = p.getRespuestasDinamicas();
-        if (respuestas == null) {
-            throw new BadRequestException("El participante no tiene datos dinámicos para evaluar los criterios de la habitación.");
-        }
-        for (Map.Entry<String, Object> entry : h.getCriteriosDinamicos().entrySet()) {
-            Object valorEsperado = entry.getValue();
-            if (valorEsperado == null || valorEsperado.toString().trim().isEmpty()) continue;
-            Object valorParticipante = respuestas.get(entry.getKey());
-            if (valorParticipante == null
-                    || !valorEsperado.toString().equalsIgnoreCase(valorParticipante.toString())) {
-                throw new BadRequestException(
-                        "El participante no cumple con el criterio '" + entry.getKey() +
-                        "' requerido por la habitación " + h.getNumero() + ".");
-            }
+        if (!CriteriosDinamicosEvaluator.cumpleCriterios(p.getRespuestasDinamicas(), h.getCriteriosDinamicos())) {
+            throw new BadRequestException("El participante no cumple con los criterios dinámicos configurados para la habitación " + h.getNumero() + ".");
         }
     }
 

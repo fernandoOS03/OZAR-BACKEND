@@ -31,6 +31,7 @@ import com.goodNews.genesis.modulos.grupos.dtos.AsignacionResultadoDTO;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.shared.utils.CriteriosDinamicosEvaluator;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
 import com.goodNews.genesis.shared.enums.EstadoHospedajeEnum;
 
@@ -218,8 +219,14 @@ public class HotelService {
 
         Map<UUID, Long> ocupacionPorHabitacion = new HashMap<>();
         for (HabitacionEntity h : todasLasHabitaciones) {
-            long ocupacion = participantRepository.countByHabitacionId(h.getId());
-            ocupacionPorHabitacion.put(h.getId(), ocupacion);
+            ocupacionPorHabitacion.put(h.getId(), 0L);
+        }
+        for (Object[] res : participantRepository.countParticipantesPorHabitacion()) {
+            UUID habId = (UUID) res[0];
+            Long count = (Long) res[1];
+            if (habId != null) {
+                ocupacionPorHabitacion.put(habId, count);
+            }
         }
 
         for (ParticipantsEntity participante : sinHabitacion) {
@@ -280,23 +287,7 @@ public class HotelService {
     }
 
     private boolean cumpleCriteriosDinamicos(ParticipantsEntity p, HabitacionEntity h) {
-        if (h.getCriteriosDinamicos() == null || h.getCriteriosDinamicos().isEmpty()) {
-            return true;
-        }
-        Map<String, Object> respuestas = p.getRespuestasDinamicas();
-        if (respuestas == null) return false;
-
-        for (Map.Entry<String, Object> entry : h.getCriteriosDinamicos().entrySet()) {
-            String llave = entry.getKey();
-            Object valorEsperado = entry.getValue();
-            if (valorEsperado == null || valorEsperado.toString().trim().isEmpty()) continue;
-            Object valorParticipante = respuestas.get(llave);
-            if (valorParticipante == null
-                    || !valorEsperado.toString().equalsIgnoreCase(valorParticipante.toString())) {
-                return false;
-            }
-        }
-        return true;
+        return CriteriosDinamicosEvaluator.cumpleCriterios(p.getRespuestasDinamicas(), h.getCriteriosDinamicos());
     }
 
     private void recalcularEstadoGeneral(ParticipantsEntity participante) {

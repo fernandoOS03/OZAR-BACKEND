@@ -23,6 +23,7 @@ import com.goodNews.genesis.modulos.participantes.repositories.ParticipantReposi
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
 import com.goodNews.genesis.shared.enums.EstadoGrupoEnum;
 import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.shared.utils.CriteriosDinamicosEvaluator;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.core.multitenancy.TenantContext;
@@ -315,28 +316,7 @@ public class GrupoService {
     }
 
     private boolean participanteCumpleCriteriosDinamicos(ParticipantsEntity p, GrupoEntity g) {
-        if (g.getCriteriosDinamicos() == null || g.getCriteriosDinamicos().isEmpty()) {
-            return true;
-        }
-        Map<String, Object> respuestas = p.getRespuestasDinamicas();
-        if (respuestas == null) {
-            return false;
-        }
-
-        for (Map.Entry<String, Object> entry : g.getCriteriosDinamicos().entrySet()) {
-            String llave = entry.getKey();
-            Object valorEsperado = entry.getValue();
-
-            if (valorEsperado == null || valorEsperado.toString().trim().isEmpty()) {
-                continue;
-            }
-
-            Object valorParticipante = respuestas.get(llave);
-            if (valorParticipante == null || !valorEsperado.toString().equalsIgnoreCase(valorParticipante.toString())) {
-                return false;
-            }
-        }
-        return true;
+        return CriteriosDinamicosEvaluator.cumpleCriterios(p.getRespuestasDinamicas(), g.getCriteriosDinamicos());
     }
 
     private GrupoEntity encontrarGrupo(UUID id) {

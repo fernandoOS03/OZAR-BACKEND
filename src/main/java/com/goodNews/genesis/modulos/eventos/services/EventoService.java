@@ -57,8 +57,13 @@ public class EventoService {
     private final DataSource dataSource;
     private final TenantRunner tenantRunner;
 
+	// ── findByActivoTrue() vs findAll(): evita cargar eventos eliminados (activo=false)
+	// y permite que PostgreSQL use el índice parcial sobre la columna activo.
+	// EventoService no tiene @Transactional de clase, por lo que aquí sí es seguro
+	// aplicar readOnly=true a nivel de método sin conflicto con el multitenancy. ──
+	@Transactional(readOnly = true)
     public List<EventoResponseDTO> obtenerTodosLosEventos() {
-        return eventoRepository.findAll().stream()
+        return eventoRepository.findByActivoTrue().stream()
                 .map(e -> mapToDTO(e, true))
                 .collect(Collectors.toList());
     }
