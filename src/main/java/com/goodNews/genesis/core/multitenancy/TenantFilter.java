@@ -1,7 +1,5 @@
 package com.goodNews.genesis.core.multitenancy;
 
-import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
-import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -9,16 +7,17 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.List;
 
 /**
  * Filtro HTTP que resuelve el tenant del request a partir del encabezado {@code X-Tenant-ID}.
  * Soporta identificadores de tenant nativos (ej: "evt_campamento"), UUID del evento y slug.
+ * Usa JdbcTemplate para evitar la inicialización prematura de JPA/Hibernate con el schema 'public'.
  */
 @Slf4j
 @Component
@@ -26,11 +25,11 @@ public class TenantFilter extends OncePerRequestFilter {
 
     private static final String TENANT_HEADER = "X-Tenant-ID";
 
-    private final EventoRepository eventoRepository;
+    private final JdbcTemplate jdbcTemplate;
     private final TenantMigrationService tenantMigrationService;
 
-    public TenantFilter(@Lazy EventoRepository eventoRepository, @Lazy TenantMigrationService tenantMigrationService) {
-        this.eventoRepository = eventoRepository;
+    public TenantFilter(JdbcTemplate jdbcTemplate, @Lazy TenantMigrationService tenantMigrationService) {
+        this.jdbcTemplate = jdbcTemplate;
         this.tenantMigrationService = tenantMigrationService;
     }
 
@@ -45,54 +44,32 @@ public class TenantFilter extends OncePerRequestFilter {
         }
 
         String tenantHeader = request.getHeader(TENANT_HEADER);
+        boolean hasValidTenantHeader = tenantHeader != null && !tenantHeader.trim().isEmpty() 
+                && !"undefined".equalsIgnoreCase(tenantHeader.trim()) 
+                && !"null".equalsIgnoreCase(tenantHeader.trim());
 
-        if (tenantHeader != null && !tenantHeader.trim().isEmpty()) {
+        if (hasValidTenantHeader) {
             tenantHeader = tenantHeader.trim();
-            String resolvedTenantId = null;
+            String resolvedTenantId = resolveTenantWithoutJpa(tenantHeader);
 
-            // 1. Intentar buscar por tenantId nativo exacto
-            Optional<EventoEntity> evOpt = eventoRepository.findByTenantId(tenantHeader);
-            if (evOpt.isPresent() && evOpt.get().isActivo()) {
-                resolvedTenantId = evOpt.get().getTenantId();
-            } else if (eventoRepository.existsByTenantIdAndActivoTrue(tenantHeader)) {
-                resolvedTenantId = tenantHeader;
-            } else {
-                // 2. Intentar buscar por UUID de evento
-                try {
-                    UUID id = UUID.fromString(tenantHeader);
-                    Optional<EventoEntity> ev = eventoRepository.findById(id);
-                    if (ev.isPresent() && ev.get().isActivo()) {
-                        resolvedTenantId = ev.get().getTenantId();
-                    }
-                } catch (IllegalArgumentException ignored) {
-                    // 3. Intentar buscar por slug de evento
-                    Optional<EventoEntity> ev = eventoRepository.findBySlug(tenantHeader);
-                    if (ev.isPresent() && ev.get().isActivo()) {
-                        resolvedTenantId = ev.get().getTenantId();
-                    } else if (tenantHeader.startsWith("evt_")) {
-                        // 4. Fallback si se pasa tenantId como 'evt_slug'
-                        String slugFallback = tenantHeader.substring(4).replace('_', '-');
-                        Optional<EventoEntity> evFb = eventoRepository.findBySlug(slugFallback);
-                        if (evFb.isPresent() && evFb.get().isActivo()) {
-                            resolvedTenantId = evFb.get().getTenantId();
-                        }
-                    }
-                }
-            }
-
+            String uri = request.getRequestURI();
             if (resolvedTenantId == null) {
-                log.warn("[TenantFilter] Header X-Tenant-ID '{}' no pudo ser resuelto a un evento activo", tenantHeader);
-                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                response.setCharacterEncoding("UTF-8");
-                response.getWriter().write(
-                    "{\"error\": \"Tenant o Evento inválido o inactivo: " + tenantHeader + "\"}"
-                );
-                return;
+                if (!isTenantScopedPath(uri)) {
+                    TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+                } else {
+                    log.warn("[TenantFilter] Header X-Tenant-ID '{}' no pudo ser resuelto a un evento activo para {}", tenantHeader, uri);
+                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                    response.setCharacterEncoding("UTF-8");
+                    response.getWriter().write(
+                        "{\"error\": \"Tenant o Evento inválido o inactivo: " + tenantHeader + "\"}"
+                    );
+                    return;
+                }
+            } else {
+                tenantMigrationService.ensureTenantMigrated(resolvedTenantId);
+                TenantContext.setCurrentTenant(resolvedTenantId);
             }
-
-            tenantMigrationService.ensureTenantMigrated(resolvedTenantId);
-            TenantContext.setCurrentTenant(resolvedTenantId);
         } else {
             String uri = request.getRequestURI();
             if (isTenantScopedPath(uri)) {
@@ -113,6 +90,46 @@ public class TenantFilter extends OncePerRequestFilter {
         } finally {
             TenantContext.clear();
         }
+    }
+
+    private static final long CACHE_TTL_MS = 300_000L; // 5 minutos
+    private final java.util.Map<String, CachedTenantResolution> tenantCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static record CachedTenantResolution(String tenantId, long timestamp) {
+        boolean isExpired() {
+            return System.currentTimeMillis() - timestamp > CACHE_TTL_MS;
+        }
+    }
+
+    private String resolveTenantWithoutJpa(String tenantHeader) {
+        CachedTenantResolution cached = tenantCache.get(tenantHeader);
+        if (cached != null && !cached.isExpired()) {
+            return cached.tenantId();
+        }
+
+        String slugFallback = null;
+        if (tenantHeader.startsWith("evt_")) {
+            slugFallback = tenantHeader.substring(4).replace('_', '-');
+        }
+
+        String sql = """
+            SELECT tenant_id FROM public.eventos 
+            WHERE activo = true 
+              AND (tenant_id = ? OR CAST(id AS text) = ? OR slug = ? OR slug = ?) 
+            LIMIT 1
+        """;
+
+        List<String> results = jdbcTemplate.query(
+            sql,
+            (rs, rowNum) -> rs.getString("tenant_id"),
+            tenantHeader, tenantHeader, tenantHeader, slugFallback != null ? slugFallback : tenantHeader
+        );
+
+        String resolved = !results.isEmpty() ? results.get(0) : null;
+        if (resolved != null) {
+            tenantCache.put(tenantHeader, new CachedTenantResolution(resolved, System.currentTimeMillis()));
+        }
+        return resolved;
     }
 
     /**
@@ -138,3 +155,4 @@ public class TenantFilter extends OncePerRequestFilter {
                 || uri.startsWith("/api/v1/catalogos");
     }
 }
+

@@ -9,6 +9,6 @@ public record DashboardResponse(
     @JsonProperty("registrosPorDia") List<RegistroPorDiaDTO> registrosPorDia,
     @JsonProperty("demografia") DashboardDemografia demografia,
     @JsonProperty("camposDinamicos") List<CampoAnaliticaDTO> camposDinamicos,
+    @JsonProperty("graficos") List<GraficoDinamicoDTO> graficos,
     @JsonProperty("modulos") ReporteModulosDTO modulos
 ) {}
-

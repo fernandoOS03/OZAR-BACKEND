@@ -36,18 +36,16 @@ public class TenantRunner {
             return template.execute(status -> {
                 try {
                     return action.get();
+                } catch (RuntimeException e) {
+                    status.setRollbackOnly();
+                    log.error("[TenantRunner] Error de ejecución en tenant context '{}': {}", tenantId, e.getMessage(), e);
+                    throw e;
                 } catch (Exception e) {
                     status.setRollbackOnly();
-                    log.warn("[TenantRunner] Error ejecutando acción en tenant {}: {}", tenantId, e.getMessage());
-                    return null;
+                    log.error("[TenantRunner] Error no controlado en tenant context '{}': {}", tenantId, e.getMessage(), e);
+                    throw new IllegalStateException("Error en contexto del tenant: " + e.getMessage(), e);
                 }
             });
-        } catch (org.springframework.transaction.UnexpectedRollbackException ex) {
-            log.warn("[TenantRunner] Transacción revertida en tenant {}: {}", tenantId, ex.getMessage());
-            return null;
-        } catch (Exception ex) {
-            log.error("[TenantRunner] Error inesperado en tenant context {}: {}", tenantId, ex.getMessage(), ex);
-            return null;
         } finally {
             if (tenantAnterior != null) {
                 TenantContext.setCurrentTenant(tenantAnterior);

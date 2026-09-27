@@ -35,6 +35,10 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
         String safeTenant = (tenantIdentifier != null && !tenantIdentifier.isBlank())
                 ? tenantIdentifier : TenantContext.DEFAULT_TENANT;
         log.debug("[MultiTenancy] Setting JDBC connection search_path to: {}, public", safeTenant);
+        
+        if (connection.getAutoCommit()) {
+            connection.setAutoCommit(false);
+        }
         try (Statement statement = connection.createStatement()) {
             statement.execute("SET search_path TO \"" + safeTenant + "\", public");
         }
@@ -45,15 +49,26 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
     public void releaseConnection(String tenantIdentifier, Connection connection) throws SQLException {
         try {
             if (connection != null && !connection.isClosed()) {
+                if (!connection.getAutoCommit()) {
+                    try {
+                        connection.rollback();
+                    } catch (Exception ex) {
+                        log.trace("[MultiTenancy] Rollback previo al cierre de conexión: {}", ex.getMessage());
+                    }
+                }
                 try (Statement statement = connection.createStatement()) {
                     statement.execute("SET search_path TO \"" + TenantContext.DEFAULT_TENANT + "\", public");
                 }
             }
-        } catch (Exception ignored) {
-            // Ignorar para evitar enmascarar errores SQL originales si la transacción fue abortada
+        } catch (Exception e) {
+            log.warn("[MultiTenancy] No se pudo resetear el search_path en releaseConnection: {}", e.getMessage());
         } finally {
             if (connection != null) {
-                connection.close();
+                try {
+                    connection.close();
+                } catch (Exception e) {
+                    log.error("[MultiTenancy] Error al cerrar conexión JDBC: {}", e.getMessage());
+                }
             }
         }
     }

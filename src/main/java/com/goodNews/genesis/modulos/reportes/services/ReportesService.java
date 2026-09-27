@@ -10,6 +10,8 @@ import com.goodNews.genesis.modulos.reportes.dtos.DashboardEstados;
 import com.goodNews.genesis.modulos.reportes.dtos.DashboardResumen;
 import com.goodNews.genesis.modulos.reportes.dtos.DashboardResponse;
 import com.goodNews.genesis.modulos.reportes.dtos.DemografiaItemDTO;
+import com.goodNews.genesis.modulos.reportes.dtos.DataPointDTO;
+import com.goodNews.genesis.modulos.reportes.dtos.GraficoDinamicoDTO;
 import com.goodNews.genesis.modulos.reportes.dtos.RegistroPorDiaDTO;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -51,27 +53,37 @@ public class ReportesService {
 
     private static final long RESUMEN_CACHE_TTL_MILLIS = 60_000L;
     private final Map<UUID, CacheEntry> resumenCache = new ConcurrentHashMap<>();
+    private final Map<UUID, DashboardCacheEntry> dashboardCache = new ConcurrentHashMap<>();
 
     private record CacheEntry(DashboardResumen value, long expiresAt) {}
+    private record DashboardCacheEntry(DashboardResponse value, long expiresAt) {}
 
     public DashboardResponse obtenerDashboard(UUID eventoId) {
+        long now = System.currentTimeMillis();
+        DashboardCacheEntry cachedDashboard = dashboardCache.get(eventoId);
+        if (cachedDashboard != null && cachedDashboard.expiresAt() > now) {
+            return cachedDashboard.value();
+        }
+
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
-        if (evento.getTenantId() != null && !evento.getTenantId().isBlank()) {
-            tenantMigrationService.initDatabaseForTenant(evento.getTenantId());
-        }
-
-        return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
+        DashboardResponse response = tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
             DashboardResumen resumen = agregarResumen();
             DashboardEstados estados = agregarEstados();
             List<RegistroPorDiaDTO> registrosPorDia = agregarRegistrosPorDia();
             DashboardDemografia demografia = agregarDemografia();
             List<CampoAnaliticaDTO> camposDinamicos = agregarCamposDinamicos();
+            List<GraficoDinamicoDTO> graficos = agregarGraficosDinamicos();
             ReporteModulosDTO modulos = agregarModulos(evento);
 
-            return new DashboardResponse(resumen, estados, registrosPorDia, demografia, camposDinamicos, modulos);
+            return new DashboardResponse(resumen, estados, registrosPorDia, demografia, camposDinamicos, graficos, modulos);
         });
+
+        if (response != null) {
+            dashboardCache.put(eventoId, new DashboardCacheEntry(response, now + RESUMEN_CACHE_TTL_MILLIS));
+        }
+        return response;
     }
 
     public DashboardResumen obtenerResumen(UUID eventoId) {
@@ -93,8 +105,6 @@ public class ReportesService {
         if (evento.getTenantId() == null || evento.getTenantId().isBlank()) {
             return new DashboardResumen(0, 0, 0, 0.0, 0.0);
         }
-
-        tenantMigrationService.ensureTenantMigrated(evento.getTenantId());
 
         DashboardResumen resumen = tenantRunner.runInTenantContext(evento.getTenantId(), () -> agregarResumen());
         return resumen != null ? resumen : new DashboardResumen(0, 0, 0, 0.0, 0.0);
@@ -211,9 +221,9 @@ public class ReportesService {
     private DashboardDemografia agregarDemografia() {
         try {
             return new DashboardDemografia(
-                    agruparPorCampoJsonb("pais"),
-                    agruparPorCampoJsonb("genero"),
-                    agruparPorCampoJsonb("sede")
+                    agruparPorCampoJsonbDemografia("pais"),
+                    agruparPorCampoJsonbDemografia("genero"),
+                    agruparPorCampoJsonbDemografia("sede")
             );
         } catch (Exception e) {
             log.warn("Error agrupando demografía: {}", e.getMessage());
@@ -222,7 +232,7 @@ public class ReportesService {
     }
 
     @SuppressWarnings("unchecked")
-    private List<DemografiaItemDTO> agruparPorCampoJsonb(String campo) {
+    private List<DemografiaItemDTO> agruparPorCampoJsonbDemografia(String campo) {
         try {
             Query query = entityManager.createNativeQuery(
                     """
@@ -236,7 +246,7 @@ public class ReportesService {
             List<Object[]> rows = query.getResultList();
             List<DemografiaItemDTO> result = new ArrayList<>();
             for (Object[] row : rows) {
-                String label = row[0] != null ? row[0].toString() : "Sin especificar";
+                String label = row[0] != null ? formatLabel(row[0].toString()) : "Sin especificar";
                 long value = toLong(row[1]);
                 result.add(new DemografiaItemDTO(label, value));
             }
@@ -247,51 +257,109 @@ public class ReportesService {
         }
     }
 
-    private List<CampoAnaliticaDTO> agregarCamposDinamicos() {
+    /**
+     * Motor Agnositco de Agregación Dinámica de Preguntas Cuantificables.
+     * Identifica dinámicamente cualquier campo cuantificable (Select, Radio, Checkbox, Boolean, etc.)
+     * ignora campos de texto libre y devuelve un contrato estandarizado de gráficos.
+     */
+    private List<GraficoDinamicoDTO> agregarGraficosDinamicos() {
         try {
             List<FormularioCampoEntity> campos = formularioCampoRepository.findAllByOrderByOrdenAsc();
-            List<CampoAnaliticaDTO> resultado = new ArrayList<>();
+            List<GraficoDinamicoDTO> graficos = new ArrayList<>();
 
             for (FormularioCampoEntity campo : campos) {
                 if (campo.getTipo() == null) continue;
                 String llave = campo.getLlave();
                 if (llave == null || llave.isBlank()) continue;
 
-                if (llave.equals("nombres") || llave.equals("apellidos") || llave.equals("email") || llave.equals("telefono")) {
+                if (esCampoIgnorado(llave, campo.getTipo())) {
                     continue;
                 }
 
-                String tipoStr = campo.getTipo().name();
+                if (esCuantificable(campo.getTipo())) {
+                    List<DataPointDTO> dataPoints;
+                    if (campo.getTipo() == TipoCampoEnum.CHECKBOX || campo.getTipo() == TipoCampoEnum.GRID_CHECKBOX) {
+                        dataPoints = agruparCheckboxDataPoints(llave);
+                    } else {
+                        dataPoints = agruparGenericoDataPoints(llave);
+                    }
 
-                if (campo.getTipo() == TipoCampoEnum.SELECT || campo.getTipo() == TipoCampoEnum.RADIO || campo.getTipo() == TipoCampoEnum.DOCUMENTO) {
-                    List<DemografiaItemDTO> opciones = agruparPorCampoJsonb(llave);
-                    if (!opciones.isEmpty()) {
-                        long total = opciones.stream().mapToLong(DemografiaItemDTO::value).sum();
-                        resultado.add(new CampoAnaliticaDTO(llave, campo.getEtiqueta(), tipoStr, total, opciones));
-                    }
-                } else if (campo.getTipo() == TipoCampoEnum.CHECKBOX) {
-                    List<DemografiaItemDTO> opciones = agruparCheckboxJsonb(llave);
-                    if (!opciones.isEmpty()) {
-                        long total = opciones.stream().mapToLong(DemografiaItemDTO::value).sum();
-                        resultado.add(new CampoAnaliticaDTO(llave, campo.getEtiqueta(), tipoStr, total, opciones));
-                    }
-                } else if (campo.getTipo() == TipoCampoEnum.NUMBER) {
-                    List<DemografiaItemDTO> opciones = agruparRangosNumericosJsonb(llave);
-                    if (!opciones.isEmpty()) {
-                        long total = opciones.stream().mapToLong(DemografiaItemDTO::value).sum();
-                        resultado.add(new CampoAnaliticaDTO(llave, campo.getEtiqueta(), tipoStr, total, opciones));
-                    }
+                    long totalRespuestas = dataPoints.stream().mapToLong(DataPointDTO::value).sum();
+                    String chartType = (campo.getTipo() == TipoCampoEnum.CHECKBOX ||
+                                        campo.getTipo() == TipoCampoEnum.GRID_CHECKBOX ||
+                                        dataPoints.size() > 5)
+                            ? "BAR" : "PIE";
+
+                    String titulo = (campo.getEtiqueta() != null && !campo.getEtiqueta().isBlank())
+                            ? campo.getEtiqueta()
+                            : llave;
+
+                    graficos.add(new GraficoDinamicoDTO(
+                            llave,
+                            titulo,
+                            chartType,
+                            campo.getTipo().name(),
+                            totalRespuestas,
+                            dataPoints
+                    ));
                 }
             }
-            return resultado;
+            return graficos;
         } catch (Exception e) {
-            log.warn("Error agregando campos dinámicos para analíticas: {}", e.getMessage());
+            log.warn("Error calculando gráficos dinámicos del formulario: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private boolean esCampoIgnorado(String llave, TipoCampoEnum tipo) {
+        if (tipo == TipoCampoEnum.TEXT || tipo == TipoCampoEnum.PARAGRAPH || tipo == TipoCampoEnum.EMAIL ||
+            tipo == TipoCampoEnum.TEL || tipo == TipoCampoEnum.FILE || tipo == TipoCampoEnum.DATE ||
+            tipo == TipoCampoEnum.TIME || tipo == TipoCampoEnum.DATETIME) {
+            return true;
+        }
+        String l = llave.toLowerCase().trim();
+        return l.equals("nombres") || l.equals("apellidos") || l.equals("email") || l.equals("telefono") || l.equals("codigoviaje");
+    }
+
+    private boolean esCuantificable(TipoCampoEnum tipo) {
+        return tipo == TipoCampoEnum.SELECT ||
+               tipo == TipoCampoEnum.RADIO ||
+               tipo == TipoCampoEnum.CHECKBOX ||
+               tipo == TipoCampoEnum.DOCUMENTO ||
+               tipo == TipoCampoEnum.SCALE ||
+               tipo == TipoCampoEnum.GRID_RADIO ||
+               tipo == TipoCampoEnum.GRID_CHECKBOX ||
+               tipo == TipoCampoEnum.NUMBER;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<DataPointDTO> agruparGenericoDataPoints(String campo) {
+        try {
+            Query query = entityManager.createNativeQuery(
+                    """
+                    SELECT respuestas_dinamicas->>'%s' AS label, CAST(COUNT(*) AS BIGINT) AS value
+                    FROM participantes
+                    WHERE respuestas_dinamicas->>'%s' IS NOT NULL
+                      AND trim(respuestas_dinamicas->>'%s') != ''
+                    GROUP BY respuestas_dinamicas->>'%s'
+                    ORDER BY value DESC
+                    """.formatted(campo, campo, campo, campo)
+            );
+            List<Object[]> rows = query.getResultList();
+            List<DataPointDTO> result = new ArrayList<>();
+            for (Object[] row : rows) {
+                String rawLabel = row[0] != null ? row[0].toString() : "Sin especificar";
+                result.add(new DataPointDTO(formatLabel(rawLabel), toLong(row[1])));
+            }
+            return result;
+        } catch (Exception e) {
+            log.warn("Error agrupando data points por campo JSONB {}: {}", campo, e.getMessage());
             return List.of();
         }
     }
 
     @SuppressWarnings("unchecked")
-    private List<DemografiaItemDTO> agruparCheckboxJsonb(String campo) {
+    private List<DataPointDTO> agruparCheckboxDataPoints(String campo) {
         try {
             Query query = entityManager.createNativeQuery(
                 """
@@ -317,57 +385,76 @@ public class ReportesService {
                 """.formatted(campo, campo, campo, campo, campo, campo)
             );
             List<Object[]> rows = query.getResultList();
-            List<DemografiaItemDTO> result = new ArrayList<>();
+            List<DataPointDTO> result = new ArrayList<>();
             for (Object[] row : rows) {
-                String label = row[0] != null ? row[0].toString() : "";
-                long value = toLong(row[1]);
-                if (!label.isBlank()) {
-                    result.add(new DemografiaItemDTO(label, value));
+                String rawLabel = row[0] != null ? row[0].toString() : "";
+                if (!rawLabel.isBlank()) {
+                    result.add(new DataPointDTO(formatLabel(rawLabel), toLong(row[1])));
                 }
             }
             return result;
         } catch (Exception e) {
-            log.warn("Error agrupando checkbox jsonb para campo {}: {}", campo, e.getMessage());
+            log.warn("Error agrupando checkbox data points para campo {}: {}", campo, e.getMessage());
+            return List.of();
+        }
+    }
+
+    private String formatLabel(String raw) {
+        if (raw == null) return "Sin especificar";
+        String trimmed = raw.trim();
+        if (trimmed.equalsIgnoreCase("true") || trimmed.equalsIgnoreCase("si") || trimmed.equalsIgnoreCase("sí")) return "Sí";
+        if (trimmed.equalsIgnoreCase("false") || trimmed.equalsIgnoreCase("no")) return "No";
+        return trimmed;
+    }
+
+    private List<CampoAnaliticaDTO> agregarCamposDinamicos() {
+        try {
+            List<FormularioCampoEntity> campos = formularioCampoRepository.findAllByOrderByOrdenAsc();
+            List<CampoAnaliticaDTO> resultado = new ArrayList<>();
+
+            for (FormularioCampoEntity campo : campos) {
+                if (campo.getTipo() == null) continue;
+                String llave = campo.getLlave();
+                if (llave == null || llave.isBlank()) continue;
+
+                if (esCampoIgnorado(llave, campo.getTipo())) {
+                    continue;
+                }
+
+                String tipoStr = campo.getTipo().name();
+
+                if (campo.getTipo() == TipoCampoEnum.SELECT || campo.getTipo() == TipoCampoEnum.RADIO || campo.getTipo() == TipoCampoEnum.DOCUMENTO) {
+                    List<DemografiaItemDTO> opciones = agruparPorCampoJsonbDemografia(llave);
+                    if (!opciones.isEmpty()) {
+                        long total = opciones.stream().mapToLong(DemografiaItemDTO::value).sum();
+                        resultado.add(new CampoAnaliticaDTO(llave, campo.getEtiqueta(), tipoStr, total, opciones));
+                    }
+                } else if (campo.getTipo() == TipoCampoEnum.CHECKBOX) {
+                    List<DemografiaItemDTO> opciones = agruparCheckboxDemografia(llave);
+                    if (!opciones.isEmpty()) {
+                        long total = opciones.stream().mapToLong(DemografiaItemDTO::value).sum();
+                        resultado.add(new CampoAnaliticaDTO(llave, campo.getEtiqueta(), tipoStr, total, opciones));
+                    }
+                }
+            }
+            return resultado;
+        } catch (Exception e) {
+            log.warn("Error agregando campos dinámicos para analíticas: {}", e.getMessage());
             return List.of();
         }
     }
 
     @SuppressWarnings("unchecked")
-    private List<DemografiaItemDTO> agruparRangosNumericosJsonb(String campo) {
+    private List<DemografiaItemDTO> agruparCheckboxDemografia(String campo) {
         try {
-            Query query = entityManager.createNativeQuery(
-                """
-                WITH valores AS (
-                    SELECT CAST(NULLIF(regexp_replace(respuestas_dinamicas->>'%s', '[^0-9.]', '', 'g'), '') AS NUMERIC) AS num
-                    FROM participantes
-                    WHERE respuestas_dinamicas->>'%s' IS NOT NULL
-                )
-                SELECT
-                    CASE
-                        WHEN num < 18 THEN 'Menor de 18'
-                        WHEN num BETWEEN 18 AND 25 THEN '18 a 25'
-                        WHEN num BETWEEN 26 AND 35 THEN '26 a 35'
-                        WHEN num BETWEEN 36 AND 50 THEN '36 a 50'
-                        WHEN num > 50 THEN 'Mayor de 50'
-                        ELSE 'Sin especificar'
-                    END AS label,
-                    CAST(COUNT(*) AS BIGINT) AS value
-                FROM valores
-                WHERE num IS NOT NULL
-                GROUP BY label
-                ORDER BY value DESC
-                """.formatted(campo, campo)
-            );
-            List<Object[]> rows = query.getResultList();
+            List<DataPointDTO> dataPoints = agruparCheckboxDataPoints(campo);
             List<DemografiaItemDTO> result = new ArrayList<>();
-            for (Object[] row : rows) {
-                String label = row[0] != null ? row[0].toString() : "Sin especificar";
-                long value = toLong(row[1]);
-                result.add(new DemografiaItemDTO(label, value));
+            for (DataPointDTO dp : dataPoints) {
+                result.add(new DemografiaItemDTO(dp.name(), dp.value()));
             }
             return result;
         } catch (Exception e) {
-            log.warn("Error agrupando numérico jsonb para campo {}: {}", campo, e.getMessage());
+            log.warn("Error agrupando checkbox demografia para campo {}: {}", campo, e.getMessage());
             return List.of();
         }
     }
@@ -419,7 +506,7 @@ public class ReportesService {
                         g.nombre AS grupo_nombre,
                         g.genero,
                         CAST(COALESCE((SELECT COUNT(*) FROM participantes p WHERE p.grupo_id = g.id), 0) AS INTEGER) AS total_miembros,
-                        COALESCE(g.capacidad_maxima, 0) AS capacidad_maxima,
+                        COALESCE(g.capacidad_max, 0) AS capacidad_maxima,
                         COALESCE(g.edad_minima, 0) AS edad_minima,
                         COALESCE(g.edad_maxima, 0) AS edad_maxima
                     FROM grupos g

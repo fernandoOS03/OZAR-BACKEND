@@ -17,6 +17,6 @@ public class TenantIdentifierResolver implements CurrentTenantIdentifierResolver
 
     @Override
     public boolean validateExistingCurrentSessions() {
-        return true;
+        return false;
     }
 }

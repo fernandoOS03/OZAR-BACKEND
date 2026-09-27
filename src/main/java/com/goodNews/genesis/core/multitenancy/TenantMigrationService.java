@@ -135,16 +135,45 @@ public class TenantMigrationService {
                 + "VALUES (1, '1', 'init tenant', 'SQL', '" + SCRIPT_INICIAL + "', NULL, CURRENT_USER, 0, TRUE)\n"
                 + "ON CONFLICT (installed_rank) DO NOTHING;\n";
 
-        String sql = "CREATE SCHEMA IF NOT EXISTS \"" + tenantId + "\";\n"
-                + "SET search_path TO \"" + tenantId + "\";\n"
+        // Primero crear el schema en una conexión separada (DDL sin transacción)
+        // CREATE SCHEMA no puede ejecutarse dentro de una transacción en algunos contextos.
+        try (Connection conn = dataSource.getConnection();
+                Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE SCHEMA IF NOT EXISTS \"" + tenantId + "\"");
+        } catch (Exception e) {
+            log.error("[TenantMigration] Error al crear el schema '{}': {}", tenantId, e.getMessage(), e);
+            throw new IllegalStateException(
+                    "No se pudo crear el schema del tenant '" + tenantId + "': " + e.getMessage(), e);
+        }
+
+        // Ejecutar el script de tablas + flyway_schema_history dentro de una transacción
+        // explícita con SET LOCAL search_path, compatible con PgBouncer transaction pooling.
+        // SET LOCAL es válido solo dentro de una transacción y afecta únicamente a esa
+        // transacción, por lo que PgBouncer lo respeta correctamente.
+        String sql = "SET LOCAL search_path TO \"" + tenantId + "\";\n"
                 + scriptContent + "\n"
                 + flywayHistorySql;
 
-        try (Connection connection = dataSource.getConnection();
-                Statement statement = connection.createStatement()) {
-            statement.execute(sql);
+        try (Connection connection = dataSource.getConnection()) {
+            boolean originalAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(sql);
+                connection.commit();
+                log.debug("[TenantMigration] Script inicial ejecutado exitosamente en schema '{}'", tenantId);
+            } catch (Exception e) {
+                connection.rollback();
+                log.error("[TenantMigration] Error al ejecutar el script inicial para el tenant '{}': {}",
+                        tenantId, e.getMessage(), e);
+                throw new IllegalStateException(
+                        "No se pudo ejecutar el script inicial del tenant '" + tenantId + "': " + e.getMessage(), e);
+            } finally {
+                connection.setAutoCommit(originalAutoCommit);
+            }
+        } catch (IllegalStateException e) {
+            throw e;
         } catch (Exception e) {
-            log.error("[TenantMigration] Error al ejecutar el script inicial para el tenant '{}'", tenantId, e);
+            log.error("[TenantMigration] Error de conexión al provisionar tenant '{}': {}", tenantId, e.getMessage(), e);
             throw new IllegalStateException(
                     "No se pudo ejecutar el script inicial del tenant '" + tenantId + "': " + e.getMessage(), e);
         }
@@ -181,13 +210,16 @@ public class TenantMigrationService {
      */
     private boolean esTenantInicializado(String tenantId) {
         try {
-            Boolean conHistorial = jdbcTemplate.queryForObject(
-                    "SELECT to_regclass(quote_ident(?) || '.flyway_schema_history') IS NOT NULL",
-                    Boolean.class, tenantId);
             Boolean conParticipantes = jdbcTemplate.queryForObject(
                     "SELECT to_regclass(quote_ident(?) || '.participantes') IS NOT NULL",
                     Boolean.class, tenantId);
-            return Boolean.TRUE.equals(conHistorial) || Boolean.TRUE.equals(conParticipantes);
+            Boolean conGrupos = jdbcTemplate.queryForObject(
+                    "SELECT to_regclass(quote_ident(?) || '.grupos') IS NOT NULL",
+                    Boolean.class, tenantId);
+            Boolean conHoteles = jdbcTemplate.queryForObject(
+                    "SELECT to_regclass(quote_ident(?) || '.hoteles') IS NOT NULL",
+                    Boolean.class, tenantId);
+            return Boolean.TRUE.equals(conParticipantes) && Boolean.TRUE.equals(conGrupos) && Boolean.TRUE.equals(conHoteles);
         } catch (Exception e) {
             log.warn("[TenantMigration] No se pudo verificar el estado del esquema '{}'. Se asume no inicializado: {}",
                     tenantId, e.getMessage());
@@ -261,22 +293,19 @@ public class TenantMigrationService {
 
     /**
      * Verifica si el esquema del tenant fue previamente baselineado de forma incompleta
-     * (por ejemplo, registrando V1 en flyway_schema_history sin haber creado la tabla participantes).
-     * Si detecta esta inconsistencia, limpia flyway_schema_history para forzar la migración desde V1.
+     * (por ejemplo, si faltan tablas clave como 'grupos' u 'hoteles').
+     * Si detecta esta inconsistencia, ejecuta la creación de tablas faltantes.
      */
     private void asegurarEsquemaValido(String tenantId) {
         try {
-            String checkTableSql = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = ? AND table_name = 'participantes'";
-            Integer count = jdbcTemplate.queryForObject(checkTableSql, Integer.class, tenantId);
+            Boolean conPart = jdbcTemplate.queryForObject("SELECT to_regclass(quote_ident(?) || '.participantes') IS NOT NULL", Boolean.class, tenantId);
+            Boolean conGrup = jdbcTemplate.queryForObject("SELECT to_regclass(quote_ident(?) || '.grupos') IS NOT NULL", Boolean.class, tenantId);
+            Boolean conHot = jdbcTemplate.queryForObject("SELECT to_regclass(quote_ident(?) || '.hoteles') IS NOT NULL", Boolean.class, tenantId);
+            int count = (Boolean.TRUE.equals(conPart) ? 1 : 0) + (Boolean.TRUE.equals(conGrup) ? 1 : 0) + (Boolean.TRUE.equals(conHot) ? 1 : 0);
 
-            if (count == null || count == 0) {
-                String checkFlywaySql = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = ? AND table_name = 'flyway_schema_history'";
-                Integer flywayCount = jdbcTemplate.queryForObject(checkFlywaySql, Integer.class, tenantId);
-
-                if (flywayCount != null && flywayCount > 0) {
-                    log.warn("[TenantMigration] El tenant '{}' tiene flyway_schema_history pero no contiene la tabla 'participantes'. Reseteando historia de Flyway...", tenantId);
-                    jdbcTemplate.execute("DROP TABLE IF EXISTS \"" + tenantId + "\".flyway_schema_history CASCADE");
-                }
+            if (count < 3) {
+                log.warn("[TenantMigration] El tenant '{}' no contiene todas las tablas principales (encontradas: {}/3). Reparando esquema...", tenantId, count);
+                provisionarEsquemaNuevo(tenantId);
             }
         } catch (Exception ex) {
             log.warn("[TenantMigration] No se pudo verificar la integridad del esquema '{}': {}", tenantId, ex.getMessage());

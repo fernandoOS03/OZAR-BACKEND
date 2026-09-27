@@ -13,7 +13,26 @@ import java.util.UUID;
 
 @Repository
 public interface ParticipantRepository extends JpaRepository<ParticipantsEntity, UUID> {
-    
+
+    // ── OPTIMIZADO: Un solo JOIN FETCH elimina el N+1 en travelInformation,
+    //    accountPay, grupo y habitacion. Sin esto, cada participante genera 4 SELECTs lazy. ──
+    @Query("""
+            SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.travelInformation
+            LEFT JOIN FETCH p.accountPay
+            LEFT JOIN FETCH p.grupo
+            LEFT JOIN FETCH p.habitacion
+            """)
+    List<ParticipantsEntity> findAllWithRelations();
+
+    // ── Para sin-grupo: trae solo las relaciones necesarias (pago + grupo es null) ──
+    @Query("""
+            SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.accountPay
+            WHERE p.grupo IS NULL
+            """)
+    List<ParticipantsEntity> findByGrupoIsNullWithRelations();
+
     @Query(value = "SELECT EXISTS(SELECT 1 FROM participantes WHERE respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento)", nativeQuery = true)
     boolean existsByNroDocumento(@Param("nroDocumento") String nroDocumento);
 
@@ -43,4 +62,7 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     List<ParticipantsEntity> findByGrupoId(UUID grupoId);
 
     long countByHabitacionId(UUID habitacionId);
+
+    @Query("SELECT p.habitacion.id, COUNT(p) FROM ParticipantsEntity p WHERE p.habitacion IS NOT NULL GROUP BY p.habitacion.id")
+    List<Object[]> countParticipantesPorHabitacion();
 }

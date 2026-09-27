@@ -34,7 +34,8 @@ public class SecurityConfig {
 	// Seguridad
 	// ==========================================================
 	@Bean
-	public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtFilter jwtFilter, TenantFilter tenantFilter) throws Exception {
+	public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtFilter jwtFilter, TenantFilter tenantFilter)
+			throws Exception {
 		http
 				.cors(cors -> cors.configurationSource(corsConfigurationSource()))
 				.csrf(csrf -> csrf.disable())
@@ -44,7 +45,7 @@ public class SecurityConfig {
 						.requestMatchers("/v3/api-docs").permitAll()
 						.requestMatchers("/v3/api-docs/**").permitAll()
 						.requestMatchers("/swagger-ui/**").permitAll()
-						.requestMatchers(HttpMethod.POST, "/auth").permitAll()
+						.requestMatchers("/auth/**").permitAll()
 						.requestMatchers(HttpMethod.POST, "/api/v1/scanner/auth").permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/v1/formularios/campos").permitAll()
 						.requestMatchers(HttpMethod.POST, "/api/v1/participantes").permitAll()
