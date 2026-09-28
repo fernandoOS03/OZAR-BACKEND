@@ -58,6 +58,29 @@ public class TenantMigrationService {
         }
     }
 
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void precalentarTenantsExistentes() {
+        new Thread(() -> {
+            try {
+                log.info("[TenantMigration] Precalentando esquemas de tenants en segundo plano...");
+                List<String> tenants = jdbcTemplate.queryForList(
+                    "SELECT DISTINCT tenant_id FROM public.eventos WHERE tenant_id IS NOT NULL",
+                    String.class
+                );
+                for (String tenantId : tenants) {
+                    try {
+                        ensureTenantMigrated(tenantId);
+                    } catch (Exception ex) {
+                        log.warn("[TenantMigration] Error precalentando tenant '{}': {}", tenantId, ex.getMessage());
+                    }
+                }
+                log.info("[TenantMigration] Precalentamiento completado para {} tenants.", tenants.size());
+            } catch (Exception e) {
+                log.warn("[TenantMigration] Error al listar tenants para precalentamiento: {}", e.getMessage());
+            }
+        }, "tenant-prewarmer").start();
+    }
+
     /**
      * Garantiza que el esquema del tenant esté creado y migrado.
      * Si el esquema no ha sido migrado durante esta sesión, ejecuta initDatabaseForTenant.
@@ -187,7 +210,6 @@ public class TenantMigrationService {
         jdbcTemplate.execute("CREATE SCHEMA IF NOT EXISTS \"" + tenantId + "\"");
         asegurarEsquemaValido(tenantId);
         Flyway flyway = crearFlyway(tenantId);
-        flyway.repair();
         flyway.migrate();
         log.info("[TenantMigration] Esquema del tenant '{}' migrado exitosamente.", tenantId);
     }
