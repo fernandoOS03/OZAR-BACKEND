@@ -8,6 +8,9 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -22,48 +25,50 @@ public class AccountPayEntity {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    /**
-     * Campo de control para Optimistic Locking (JPA/Hibernate).
-     * Previene la condición de carrera (Lost Update) en pagos concurrentes:
-     * si dos hilos leen el mismo saldo y ambos intentan guardar, el segundo
-     * recibirá OptimisticLockException y deberá reintentar.
-     */
     @Version
     @Column(name = "version", nullable = false)
     private Long version = 0L;
 
-    @Column( name = "tarifa_congelada")
-    private Double tarifaCongelada;
+    @Column(name = "tarifa_congelada", precision = 12, scale = 2, nullable = false)
+    private BigDecimal tarifaCongelada;
 
-    @Column(name = "total_abonado")
-    private Double totalAbonado;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "moneda_congelada")
-    private MonedasEnum monedaCongelada;
+    @Column(name = "total_abonado", precision = 12, scale = 2, nullable = false)
+    private BigDecimal totalAbonado = BigDecimal.ZERO;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "estado_pago")
+    @Column(name = "codigo_moneda", length = 3, nullable = false)
+    private MonedasEnum codigoMoneda;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "estado_pago", length = 30)
     private EstadoPagoEnum estado;
 
-    @OneToOne (fetch = FetchType.LAZY)
+    @OneToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "participante_id", referencedColumnName = "id")
     private ParticipantsEntity participante;
 
-    @OneToMany(mappedBy = "accountPay",  cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    private List<TransaccionEntity> transacciones = new java.util.ArrayList<>();
+    @OneToMany(mappedBy = "accountPay", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<TransaccionEntity> transacciones = new ArrayList<>();
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private LocalDateTime createdAt;
 
     @PrePersist
-    public void onCreate(){
-        if(this.estado == null){
+    public void onCreate() {
+        this.createdAt = LocalDateTime.now();
+        if (this.estado == null) {
             this.estado = EstadoPagoEnum.PENDIENTE;
         }
-        if(this.totalAbonado == null){
-            this.totalAbonado = 0.0;
+        if (this.totalAbonado == null) {
+            this.totalAbonado = BigDecimal.ZERO;
         }
-        if(this.version == null){
+        if (this.version == null) {
             this.version = 0L;
         }
     }
-}
 
+    public BigDecimal getSaldoPendiente() {
+        if (tarifaCongelada == null) return BigDecimal.ZERO;
+        return tarifaCongelada.subtract(totalAbonado != null ? totalAbonado : BigDecimal.ZERO);
+    }
+}

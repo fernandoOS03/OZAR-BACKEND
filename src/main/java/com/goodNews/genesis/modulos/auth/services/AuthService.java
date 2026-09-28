@@ -1,7 +1,7 @@
 package com.goodNews.genesis.modulos.auth.services;
 
+import com.goodNews.genesis.modulos.auth.dtos.AuthResultDTO;
 import com.goodNews.genesis.modulos.auth.dtos.LoginAdminRequestDTO;
-import com.goodNews.genesis.modulos.auth.dtos.LoginAdminResponseDTO;
 import com.goodNews.genesis.modulos.auth.dtos.UserResponse;
 import com.goodNews.genesis.modulos.usuarios.entities.UsersEntity;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
@@ -13,6 +13,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -21,7 +22,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
 
-    public LoginAdminResponseDTO login(LoginAdminRequestDTO request) {
+    public AuthResultDTO login(LoginAdminRequestDTO request) {
         UsersEntity usuario = userRepository.findByEmail(request.email())
                 .orElseThrow(() -> new BadRequestException("Usuario no encontrado"));
 
@@ -29,19 +30,32 @@ public class AuthService {
             throw new BadRequestException("Contraseña Incorrecta");
         }
 
-        // Se prepara el formato de envio al frontend
-        UserResponse datosUsuario = new UserResponse(
-                usuario.getUserId(),
-                usuario.getNombre(),
-                usuario.getEmail()
-        );
+        UserResponse datosUsuario = mapToUserResponse(usuario);
 
-        // Generamos el token
         Map<String, Object> datosExtra = new HashMap<>();
         datosExtra.put("userId", usuario.getUserId().toString());
 
         String token = jwtUtil.generarToken(usuario.getEmail(), datosExtra);
 
-        return new LoginAdminResponseDTO(token, datosUsuario);
+        return new AuthResultDTO(token, datosUsuario);
+    }
+
+    public UserResponse getUserById(UUID userId) {
+        if (userId == null) {
+            throw new BadRequestException("ID de usuario no proporcionado");
+        }
+        UsersEntity usuario = userRepository.findById(userId)
+                .orElseThrow(() -> new BadRequestException("Usuario no encontrado"));
+        return mapToUserResponse(usuario);
+    }
+
+    private UserResponse mapToUserResponse(UsersEntity usuario) {
+        return new UserResponse(
+                usuario.getUserId(),
+                usuario.getNombre(),
+                usuario.getEmail(),
+                usuario.getRol(),
+                usuario.getEstado()
+        );
     }
 }

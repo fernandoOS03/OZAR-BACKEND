@@ -39,28 +39,20 @@ public class BoletoService {
     private final QrGeneratorService qrGeneratorService;
     private final EmailWithAttachmentService emailWithAttachmentService;
 
-    /**
-     * TemplateEngine dedicado para el boleto PDF.
-     * Usa modo XML (no HTML5) porque OpenHTMLToPDF requiere XHTML bien formado.
-     * Se usa SpringTemplateEngine porque Spring Boot excluye OGNL a favor de SpEL.
-     */
     private static final SpringTemplateEngine BOLETO_TEMPLATE_ENGINE = crearBoletoTemplateEngine();
 
     private static SpringTemplateEngine crearBoletoTemplateEngine() {
         ClassLoaderTemplateResolver resolver = new ClassLoaderTemplateResolver();
         resolver.setPrefix("templates/");
         resolver.setSuffix(".html");
-        resolver.setTemplateMode(TemplateMode.XML);   // ← clave: XHTML estricto
+        resolver.setTemplateMode(TemplateMode.XML);
         resolver.setCharacterEncoding("UTF-8");
-        resolver.setCacheable(false);                  // false para desarrollo; true en producción
+        resolver.setCacheable(false);
         SpringTemplateEngine engine = new SpringTemplateEngine();
         engine.setTemplateResolver(resolver);
         return engine;
     }
 
-    // =========================================================
-    // Configurables desde application.properties
-    // =========================================================
     @Value("${boleto.default.nroBus:Por confirmar}")
     private String nroBusPorDefecto;
 
@@ -76,9 +68,6 @@ public class BoletoService {
     @Value("${boleto.default.grupo:Por confirmar}")
     private String grupoPorDefecto;
 
-    // =========================================================
-    // Textos estáticos del boleto (NO cambian por evento)
-    // =========================================================
     private static final String AVISO_SEGURIDAD =
             "*Recuerda: Tu código QR es lo más\nimportante de tu boleto.\nCuídalo, no lo publiques ni\nlo compartas con nadie.";
     private static final String PIE_LEGAL =
@@ -97,28 +86,9 @@ public class BoletoService {
             "• Prohibido el uso de pintura facial, prendas o accesorios que dificulten la identificación.\n" +
             "• Prohibido introducir, vender o encontrarse bajo los efectos de bebidas alcohólicas, estupefacientes, psicotrópicos o sustancias análogas.";
 
-
-
-    // =========================================================
-    // Rutas de recursos (src/main/resources/)
-    // Imágenes en static/imagenes/ según estructura real del proyecto
-    // =========================================================
     private static final String PATH_LOGO        = "static/imagenes/logo-iyg.png";
     private static final String PATH_FONDO_WC    = "static/imagenes/fondo-wc.png";
 
-    // (Paleta de colores gestionada ahora en el template HTML/CSS)
-
-    // =========================================================
-    // API Pública
-    // =========================================================
-
-    /**
-     * Genera el PDF del boleto de un participante CONFIRMADO y lo envía a su correo.
-     *
-     * @param participanteId UUID del participante
-     * @throws ResourceNotFoundException si el participante no existe
-     * @throws IllegalStateException     si el participante no está CONFIRMADO
-     */
     public void enviarBoletoIndividual(UUID participanteId) {
         ParticipantsEntity participante = participantRepository.findById(participanteId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -147,13 +117,6 @@ public class BoletoService {
         log.info("Boleto enviado exitosamente a: {} ({})", participante.getEmail(), participante.getIdentificador());
     }
 
-    /**
-     * Genera el PDF del boleto sin enviarlo por correo.
-     * Útil para preview/descarga directa desde el panel admin.
-     *
-     * @param participanteId UUID del participante
-     * @return PDF como byte[]
-     */
     public byte[] generarPdfParticipante(UUID participanteId) {
         ParticipantsEntity participante = participantRepository.findById(participanteId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -162,10 +125,6 @@ public class BoletoService {
         return construirPdf(mapearADto(participante));
     }
 
-    /**
-     * Verifica que el evento del tenant actual tenga el módulo de boletos habilitado.
-     * Si el tenant no es resoluble (p. ej. contexto async), se omite la verificación.
-     */
     private void validarEventoConBoletos() {
         String tenantId = TenantContext.getCurrentTenant();
         if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
@@ -178,14 +137,6 @@ public class BoletoService {
         }
     }
 
-    // =========================================================
-    // Mapeo entidad → DTO
-    // =========================================================
-
-    /**
-     * Mapea el participante a un DTO de boleto, incluyendo los datos del evento
-     * obtenidos dinámicamente desde el tenant actual (no hardcodeados).
-     */
     private BoletoParticipanteDTO mapearADto(ParticipantsEntity entity) {
         String grupoNombre = grupoPorDefecto;
         String maestroNombre = maestroPorDefecto;
@@ -198,7 +149,6 @@ public class BoletoService {
             }
         }
 
-        // Obtener el evento del tenant actual para datos dinámicos del boleto
         EventoEntity evento = resolverEventoActual();
 
         return new BoletoParticipanteDTO(
@@ -208,14 +158,10 @@ public class BoletoService {
                 nroHabitacionPorDefecto,
                 maestroNombre,
                 grupoNombre,
-                evento  // datos dinámicos del evento
+                evento
         );
     }
 
-    /**
-     * Obtiene el evento del tenant actual desde la BD.
-     * Retorna null si no hay tenant activo o si el evento no existe.
-     */
     private EventoEntity resolverEventoActual() {
         String tenantId = TenantContext.getCurrentTenant();
         if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
@@ -223,12 +169,6 @@ public class BoletoService {
         }
         return eventoRepository.findByTenantId(tenantId).orElse(null);
     }
-
-
-
-    // =========================================================
-    // Construcción del PDF — flujo principal (OpenHTMLToPDF)
-    // =========================================================
 
     private byte[] construirPdf(BoletoParticipanteDTO dto) {
         try {
@@ -245,14 +185,6 @@ public class BoletoService {
         }
     }
 
-    // =========================================================
-    // Helpers — HTML → PDF (OpenHTMLToPDF)
-    // =========================================================
-
-    /**
-     * Puebla la plantilla Thymeleaf boletos/boleto.html con los datos del participante
-     * y devuelve el HTML renderizado como String.
-     */
     private String renderizarHtml(BoletoParticipanteDTO dto, String qrBase64, String fondoWcBase64) {
         Context ctx = new Context();
         ctx.setVariable("dto",           dto);
@@ -261,13 +193,7 @@ public class BoletoService {
         return BOLETO_TEMPLATE_ENGINE.process("boletos/boleto", ctx);
     }
 
-    /**
-     * Convierte un String HTML a bytes de PDF usando OpenHTMLToPDF + PDFBox.
-     * El HTML puede contener imágenes en Base64 (data: URIs), por lo que
-     * no requiere acceso a internet ni a disco en runtime.
-     */
     private byte[] htmlAPdf(String html) throws Exception {
-        // Remover BOM (Byte Order Mark) y espacios iniciales que rompen el parser XML estricto
         html = html.replace("\uFEFF", "").trim();
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -279,13 +205,6 @@ public class BoletoService {
         return baos.toByteArray();
     }
 
-    /**
-     * Carga un recurso del classpath y lo devuelve codificado en Base64.
-     * Si el archivo no existe devuelve cadena vacía (sin lanzar excepción).
-     *
-     * @param path Ruta classpath, ej. "static/imagenes/fondo-wc.png"
-     * @return Base64 del archivo, o cadena vacía si no existe
-     */
     private String cargarBase64(String path) {
         try {
             ClassPathResource resource = new ClassPathResource(path);
@@ -300,14 +219,6 @@ public class BoletoService {
         }
         return "";
     }
-
-
-    // =========================================================
-    // Cuerpo HTML del correo — Paleta alineada con el frontend Genesis
-    // Primario: #004E9A (azul IYF)
-    // Secundario: #15A444 (verde logo)
-    // Fondo header: #09090b (negro profundo del admin)
-    // =========================================================
 
     private String construirCuerpoCorreo(BoletoParticipanteDTO dto) {
         return """
@@ -509,13 +420,13 @@ public class BoletoService {
                 </body>
                 </html>
                 """.formatted(
-                dto.nombreEvento(),     // %s nombre evento
-                dto.nombreCompleto(),   // %s saludo
-                dto.fechasEvento(),     // %s fechas
-                dto.lugarEvento(),      // %s lugar
-                dto.tipoDocumento(),    // %s label doc
-                dto.nroDocumento(),     // %s nro doc
-                dto.sede()              // %s sede
+                dto.nombreEvento(),
+                dto.nombreCompleto(),
+                dto.fechasEvento(),
+                dto.lugarEvento(),
+                dto.tipoDocumento(),
+                dto.nroDocumento(),
+                dto.sede()
         );
     }
 }

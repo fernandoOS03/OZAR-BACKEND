@@ -14,6 +14,9 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @Slf4j
 @Component
 public class PagosEventListener {
@@ -22,15 +25,18 @@ public class PagosEventListener {
     private final EventoRepository eventoRepository;
     private final ParticipantRepository participantRepository;
     private final EstadoGeneralService estadoGeneralService;
+    private final EventModuleCapabilityService moduleCapabilityService;
 
     public PagosEventListener(AccountPayRepository accountPayRepository,
                                EventoRepository eventoRepository,
                                ParticipantRepository participantRepository,
-                               EstadoGeneralService estadoGeneralService) {
+                               EstadoGeneralService estadoGeneralService,
+                               EventModuleCapabilityService moduleCapabilityService) {
         this.accountPayRepository = accountPayRepository;
         this.eventoRepository = eventoRepository;
         this.participantRepository = participantRepository;
         this.estadoGeneralService = estadoGeneralService;
+        this.moduleCapabilityService = moduleCapabilityService;
     }
 
     @EventListener
@@ -39,7 +45,7 @@ public class PagosEventListener {
         // Verificar si el evento requiere pagos
         EventoEntity evento = eventoRepository.findById(event.getEventoId()).orElse(null);
 
-        if (evento != null && !evento.isRequierePagos()) {
+        if (evento != null && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.PAGOS)) {
             // El evento NO requiere pagos → marcar estado como NO_APLICA
             ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {

@@ -1,9 +1,11 @@
 package com.goodNews.genesis.modulos.pagos.dtos;
 
+import java.math.BigDecimal;
+
 public record AbonoResponseDTO(
         String estado,
-        Double montoActual,
-        Double tarifaTotal,
+        BigDecimal montoActual,
+        BigDecimal tarifaTotal,
         Double porcentaje
 ) {
 }

@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.grupos.dtos.AsignacionResultadoDTO;
 import com.goodNews.genesis.modulos.hoteles.dtos.HabitacionRequestDTO;
 import com.goodNews.genesis.modulos.hoteles.dtos.HabitacionResponseDTO;
@@ -22,12 +23,16 @@ import com.goodNews.genesis.modulos.hoteles.dtos.HotelResponseDTO;
 import com.goodNews.genesis.modulos.hoteles.services.HospedajeService;
 import com.goodNews.genesis.modulos.hoteles.services.HotelService;
 
+import com.goodNews.genesis.core.security.annotations.RequiresModule;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/api/v1/hoteles")
+@RequestMapping(ApiRoutes.API_V1 + "/hoteles")
 @RequiredArgsConstructor
+@RequiresModule(ModuloEnum.HOSPEDAJE)
 public class HotelController {
 
     private final HotelService hotelService;
@@ -59,7 +64,6 @@ public class HotelController {
         return ResponseEntity.noContent().build();
     }
 
-    // Endpoints para gestión de habitaciones individuales
     @PostMapping("/{hotelId}/habitaciones")
     public ResponseEntity<HabitacionResponseDTO> agregarHabitacion(
             @PathVariable UUID hotelId,
@@ -83,7 +87,6 @@ public class HotelController {
         return ResponseEntity.noContent().build();
     }
 
-    // Endpoint para Asignación Manual
     @PostMapping("/asignar/{participanteId}/habitacion/{habitacionId}")
     public ResponseEntity<Void> asignarManual(
             @PathVariable UUID participanteId,
@@ -98,7 +101,6 @@ public class HotelController {
         return ResponseEntity.ok().build();
     }
 
-    // Endpoint para Asignación Masiva Automática
     @PostMapping("/asignar-masivo")
     public ResponseEntity<AsignacionResultadoDTO> asignarMasivo() {
         AsignacionResultadoDTO resultado = hotelService.asignarHabitacionesMasivo();

@@ -5,6 +5,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -19,23 +20,33 @@ public class TransaccionEntity {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(name = "fecha_registro", nullable = false)
+    @Column(name = "fecha_registro", nullable = false, updatable = false)
     private LocalDateTime fechaRegistro;
 
-    @Column(name = "monto")
-    private Double monto;
+    @Column(name = "monto", precision = 12, scale = 2, nullable = false)
+    private BigDecimal monto;
 
-    @Column(name = "tipo_moneda")
-    private String tipoMoneda;
+    @Column(name = "codigo_moneda", length = 3, nullable = false)
+    private String codigoMoneda;
 
-    @ManyToOne(fetch =  FetchType.LAZY)
-    @JoinColumn(name = "cuenta_pago_id", referencedColumnName = "id")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "tipo", length = 20, nullable = false)
+    private TipoTransaccionEnum tipo = TipoTransaccionEnum.ABONO;
+
+    @Column(name = "notas", columnDefinition = "TEXT")
+    private String notas;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "cuenta_pago_id", referencedColumnName = "id", nullable = false)
     private AccountPayEntity accountPay;
 
     @PrePersist
-    public void onCreate(){
-        if(this.fechaRegistro == null){
+    public void onCreate() {
+        if (this.fechaRegistro == null) {
             this.fechaRegistro = LocalDateTime.now();
+        }
+        if (this.tipo == null) {
+            this.tipo = TipoTransaccionEnum.ABONO;
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.goodNews.genesis.modulos.hoteles.services;
 
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -16,6 +17,7 @@ import com.goodNews.genesis.modulos.participantes.repositories.ParticipantReposi
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
 import com.goodNews.genesis.shared.enums.EstadoHospedajeEnum;
 import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.shared.utils.CriteriosDinamicosEvaluator;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,19 +33,6 @@ public class HospedajeService {
     private final EventoRepository eventoRepository;
     private final EstadoGeneralService estadoGeneralService;
 
-    /**
-     * Asigna manualmente un participante a una habitación.
-     *
-     * <p><strong>Guard de capacidad dentro de la transacción:</strong>
-     * La validación de capacidad usa {@code countByHabitacionId} dentro del mismo
-     * contexto transaccional ({@code @Transactional}). Esto garantiza que, incluso
-     * si dos admins asignan al mismo tiempo, solo uno tendrá éxito — el segundo
-     * leerá el conteo actualizado por el flush del primero (o lo verá en la
-     * siguiente lectura si usan sesiones separadas con aislamiento READ_COMMITTED).
-     *
-     * <p>Para escenarios de alta concurrencia se recomienda agregar un lock
-     * optimista ({@code @Version}) a la entidad habitación en el futuro.
-     */
     public void asignarManual(UUID participanteId, UUID habitacionId) {
         ParticipantsEntity participante = participantRepository.findById(participanteId)
                 .orElseThrow(() -> new ResourceNotFoundException("Participante no encontrado"));
@@ -56,10 +45,12 @@ public class HospedajeService {
                     "El participante debe estar CONFIRMADO para poder asignarle una habitación.");
         }
 
-        long ocupacion = participantRepository .countByHabitacionId(habitacionId);
+        long ocupacion = participantRepository.countByHabitacionId(habitacionId);
         if (ocupacion >= habitacion.getCapacidadMax()) {
             throw new BadRequestException("La habitación ya está llena.");
         }
+
+        validarCriteriosDinamicos(participante, habitacion);
 
         participante.setHabitacion(habitacion);
         participante.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
@@ -89,26 +80,9 @@ public class HospedajeService {
         log.info("Participante {} desasignado de su habitación.", participanteId);
     }
 
-    // =========================================================
-    // Helpers privados
-    // =========================================================
-
     private void validarCriteriosDinamicos(ParticipantsEntity p, HabitacionEntity h) {
-        if (h.getCriteriosDinamicos() == null || h.getCriteriosDinamicos().isEmpty()) return;
-        java.util.Map<String, Object> respuestas = p.getRespuestasDinamicas();
-        if (respuestas == null) {
-            throw new BadRequestException("El participante no tiene datos dinámicos para evaluar los criterios de la habitación.");
-        }
-        for (java.util.Map.Entry<String, Object> entry : h.getCriteriosDinamicos().entrySet()) {
-            Object valorEsperado = entry.getValue();
-            if (valorEsperado == null || valorEsperado.toString().trim().isEmpty()) continue;
-            Object valorParticipante = respuestas.get(entry.getKey());
-            if (valorParticipante == null
-                    || !valorEsperado.toString().equalsIgnoreCase(valorParticipante.toString())) {
-                throw new BadRequestException(
-                        "El participante no cumple con el criterio '" + entry.getKey() +
-                        "' requerido por la habitación " + h.getNumero() + ".");
-            }
+        if (!CriteriosDinamicosEvaluator.cumpleCriterios(p.getRespuestasDinamicas(), h.getCriteriosDinamicos())) {
+            throw new BadRequestException("El participante no cumple con los criterios dinámicos configurados para la habitación " + h.getNumero() + ".");
         }
     }
 

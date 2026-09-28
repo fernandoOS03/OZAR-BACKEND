@@ -12,6 +12,9 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @Slf4j
 @Component
 public class HospedajeEventListener {
@@ -19,13 +22,16 @@ public class HospedajeEventListener {
     private final EventoRepository eventoRepository;
     private final ParticipantRepository participantRepository;
     private final EstadoGeneralService estadoGeneralService;
+    private final EventModuleCapabilityService moduleCapabilityService;
 
     public HospedajeEventListener(EventoRepository eventoRepository,
                                    ParticipantRepository participantRepository,
-                                   EstadoGeneralService estadoGeneralService) {
+                                   EstadoGeneralService estadoGeneralService,
+                                   EventModuleCapabilityService moduleCapabilityService) {
         this.eventoRepository = eventoRepository;
         this.participantRepository = participantRepository;
         this.estadoGeneralService = estadoGeneralService;
+        this.moduleCapabilityService = moduleCapabilityService;
     }
 
     @EventListener
@@ -33,7 +39,7 @@ public class HospedajeEventListener {
     public void onParticipanteRegistrado(ParticipanteRegistradoEvent event) {
         EventoEntity evento = eventoRepository.findById(event.getEventoId()).orElse(null);
 
-        if (evento != null && !evento.isRequiereHoteles()) {
+        if (evento != null && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.HOSPEDAJE)) {
             ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {
                 participante.setEstadoHospedaje(EstadoHospedajeEnum.NO_APLICA);

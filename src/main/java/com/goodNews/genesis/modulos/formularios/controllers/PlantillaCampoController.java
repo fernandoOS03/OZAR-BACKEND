@@ -8,18 +8,22 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.formularios.dtos.PlantillaCampoDTO;
 import com.goodNews.genesis.modulos.formularios.services.PlantillaCampoService;
 
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/api/v1/plantillas-campo")
+@RequestMapping(ApiRoutes.API_V1 + "/plantillas-campo")
 @RequiredArgsConstructor
 public class PlantillaCampoController {
 
     private final PlantillaCampoService plantillaCampoService;
 
+    // ==========================================================
+    // 1. ENDPOINT : Obtener plantillas de campos (opcionalmente filtradas por módulo)
+    // ==========================================================
     @GetMapping
     public ResponseEntity<List<PlantillaCampoDTO>> obtenerTodas(
             @RequestParam(required = false) String modulo) {

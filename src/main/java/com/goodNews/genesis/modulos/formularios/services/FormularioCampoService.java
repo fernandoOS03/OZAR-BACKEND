@@ -1,14 +1,21 @@
 package com.goodNews.genesis.modulos.formularios.services;
 
-import java.util.List;
-import java.util.UUID;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
+import com.goodNews.genesis.core.multitenancy.TenantContext;
+import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoBulkItemDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoRequestDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
@@ -31,22 +38,47 @@ public class FormularioCampoService {
     private final FormularioCampoRepository repository;
     private final PlantillaCampoRepository plantillaRepository;
 
-    /**
-     * Lista todos los campos del formulario del evento actual (tenant).
-     * No necesita eventoId — el schema del tenant ES el evento.
-     */
-    public List<FormularioCampoResponseDTO> listarCampos() {
-        return repository.findAllByOrderByOrdenAsc().stream()
-                .map(FormularioCampoResponseDTO::new)
-                .toList();
+    private void requireTenantContext() {
+        String tenant = TenantContext.getCurrentTenant();
+        if (tenant == null || tenant.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenant)) {
+            throw new BadRequestException(
+                "Se requiere el header 'X-Tenant-ID' para operar con campos del formulario. " +
+                "Los campos pertenecen al schema del evento, no al schema global."
+            );
+        }
     }
 
-    /**
-     * Crea en el formulario del evento todos los campos de la plantilla de un
-     * módulo
-     * (ej: VIAJES). Los campos cuya llave ya existe se omiten (idempotente).
-     */
+    private static final long CACHE_TTL_MS = 300_000L; // 5 minutos
+    private final Map<String, CamposCacheEntry> camposCache = new ConcurrentHashMap<>();
+
+    private record CamposCacheEntry(List<FormularioCampoResponseDTO> value, long expiresAt) {}
+
+    public void invalidarCache() {
+        String tenant = TenantContext.getCurrentTenant();
+        if (tenant != null) {
+            camposCache.remove(tenant);
+        }
+    }
+
+    public List<FormularioCampoResponseDTO> listarCampos() {
+        requireTenantContext();
+        String tenant = TenantContext.getCurrentTenant();
+        long now = System.currentTimeMillis();
+        CamposCacheEntry cached = camposCache.get(tenant);
+        if (cached != null && cached.expiresAt() > now) {
+            return cached.value();
+        }
+
+        List<FormularioCampoResponseDTO> lista = repository.findAllByOrderByOrdenAsc().stream()
+                .map(FormularioCampoResponseDTO::new)
+                .toList();
+
+        camposCache.put(tenant, new CamposCacheEntry(lista, now + CACHE_TTL_MS));
+        return lista;
+    }
+
     public List<FormularioCampoResponseDTO> crearDesdePlantilla(String modulo) {
+        requireTenantContext();
         String moduloNormalizado = (modulo == null ? "" : modulo).trim().toUpperCase();
         List<PlantillaCampoEntity> plantillas = plantillaRepository.findByModuloOrderByOrdenAsc(moduloNormalizado);
         if (plantillas.isEmpty()) {
@@ -62,7 +94,7 @@ public class FormularioCampoService {
         List<FormularioCampoResponseDTO> creados = new ArrayList<>();
         for (PlantillaCampoEntity plantilla : plantillas) {
             if (repository.existsByLlave(plantilla.getLlave())) {
-                continue; // Idempotente: no duplicar
+                continue;
             }
 
             FormularioCampoEntity entity = new FormularioCampoEntity();
@@ -78,19 +110,16 @@ public class FormularioCampoService {
             creados.add(new FormularioCampoResponseDTO(repository.save(entity)));
         }
 
+        invalidarCache();
         log.info("Se crearon {} campos desde la plantilla '{}'.", creados.size(), moduloNormalizado);
         return creados;
     }
 
-    /**
-     * Convierte el JSON de opciones de una plantilla (array de strings) a
-     * List<String>.
-     */
     private List<String> opcionesDePlantilla(JsonNode opciones) {
         if (opciones == null || !opciones.isArray()) {
             return null;
         }
-        List<String> lista = new java.util.ArrayList<>();
+        List<String> lista = new ArrayList<>();
         opciones.forEach(nodo -> {
             if (nodo.isTextual()) {
                 lista.add(nodo.asText());
@@ -100,6 +129,7 @@ public class FormularioCampoService {
     }
 
     public FormularioCampoResponseDTO crearCampo(FormularioCampoRequestDTO dto) {
+        requireTenantContext();
         if (repository.existsByLlave(dto.llave())) {
             throw new BadRequestException("Ya existe un campo con la llave: " + dto.llave() + " en este evento.");
         }
@@ -117,7 +147,51 @@ public class FormularioCampoService {
         entity.setEsEsencial(false);
 
         FormularioCampoEntity guardado = repository.save(entity);
+        invalidarCache();
         return new FormularioCampoResponseDTO(guardado);
+    }
+
+    public List<FormularioCampoResponseDTO> crearCamposEnLote(List<FormularioCampoRequestDTO> dtos) {
+        requireTenantContext();
+        if (dtos == null || dtos.isEmpty()) {
+            throw new BadRequestException("Debe enviar al menos un campo para crear.");
+        }
+
+        Set<String> llavesDelLote = new HashSet<>();
+        for (FormularioCampoRequestDTO dto : dtos) {
+            if (!llavesDelLote.add(dto.llave())) {
+                throw new BadRequestException("Llave duplicada dentro del lote: " + dto.llave());
+            }
+            if (repository.existsByLlave(dto.llave())) {
+                throw new BadRequestException("Ya existe un campo con la llave: " + dto.llave() + " en este evento.");
+            }
+            validarOpcionesSegunTipo(dto.tipo(), dto.opciones(), dto.reglasValidacion());
+        }
+
+        int siguienteOrden = 1;
+        FormularioCampoEntity ultimo = repository.findTopByOrderByOrdenDesc();
+        if (ultimo != null) {
+            siguienteOrden = ultimo.getOrden() + 1;
+        }
+
+        List<FormularioCampoResponseDTO> creados = new ArrayList<>();
+        for (FormularioCampoRequestDTO dto : dtos) {
+            FormularioCampoEntity entity = new FormularioCampoEntity();
+            entity.setLlave(dto.llave());
+            entity.setEtiqueta(dto.etiqueta());
+            entity.setTipo(dto.tipo());
+            entity.setRequerido(dto.requerido());
+            entity.setOpciones(dto.opciones());
+            entity.setOrden(siguienteOrden++);
+            entity.setReglasValidacion(dto.reglasValidacion());
+            entity.setEsEsencial(false);
+
+            creados.add(new FormularioCampoResponseDTO(repository.save(entity)));
+        }
+
+        invalidarCache();
+        log.info("Se crearon {} campos en lote para el evento.", creados.size());
+        return creados;
     }
 
     public FormularioCampoResponseDTO actualizarCampo(UUID id, FormularioCampoRequestDTO dto) {
@@ -138,26 +212,79 @@ public class FormularioCampoService {
         entity.setReglasValidacion(dto.reglasValidacion());
 
         FormularioCampoEntity actualizado = repository.save(entity);
+        invalidarCache();
         return new FormularioCampoResponseDTO(actualizado);
     }
 
-    /**
-     * Reordena los campos según el orden de los ids recibidos (drag & drop del
-     * admin).
-     * Los ids que no existen se ignoran.
-     */
-    public void reordenarCampos(java.util.List<UUID> ids) {
+    public List<FormularioCampoResponseDTO> actualizarCamposEnLote(List<FormularioCampoBulkItemDTO> dtos) {
+        requireTenantContext();
+        if (dtos == null || dtos.isEmpty()) {
+            throw new BadRequestException("Debe enviar al menos un campo para actualizar.");
+        }
+
+        Set<String> llavesDelLote = new HashSet<>();
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            if (!llavesDelLote.add(dto.llave())) {
+                throw new BadRequestException("Llave duplicada dentro del lote: " + dto.llave());
+            }
+            validarOpcionesSegunTipo(dto.tipo(), dto.opciones(), dto.reglasValidacion());
+        }
+
+        int siguienteOrden = 1;
+        FormularioCampoEntity ultimo = repository.findTopByOrderByOrdenDesc();
+        if (ultimo != null && ultimo.getOrden() != null) {
+            siguienteOrden = ultimo.getOrden() + 1;
+        }
+
+        List<FormularioCampoResponseDTO> resultado = new ArrayList<>();
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            Optional<FormularioCampoEntity> optEntity = Optional.empty();
+
+            if (dto.id() != null) {
+                optEntity = repository.findById(dto.id());
+            }
+            if (optEntity.isEmpty()) {
+                optEntity = repository.findByLlave(dto.llave());
+            }
+
+            FormularioCampoEntity entity;
+            if (optEntity.isPresent()) {
+                entity = optEntity.get();
+            } else {
+                entity = new FormularioCampoEntity();
+                entity.setEsEsencial(false);
+            }
+
+            entity.setLlave(dto.llave());
+            entity.setEtiqueta(dto.etiqueta());
+            entity.setTipo(dto.tipo());
+            entity.setRequerido(dto.requerido());
+            entity.setOpciones(dto.opciones());
+            entity.setOrden(dto.orden() != null ? dto.orden() : siguienteOrden++);
+            entity.setReglasValidacion(dto.reglasValidacion());
+
+            FormularioCampoEntity guardado = repository.save(entity);
+            resultado.add(new FormularioCampoResponseDTO(guardado));
+        }
+
+        invalidarCache();
+        log.info("Se actualizaron/guardaron {} campos en lote para el evento.", resultado.size());
+        return resultado;
+    }
+
+    public void reordenarCampos(List<UUID> ids) {
         if (ids == null || ids.isEmpty()) {
             return;
         }
         int orden = 1;
         for (UUID id : ids) {
-            java.util.Optional<FormularioCampoEntity> opt = repository.findById(id);
+            Optional<FormularioCampoEntity> opt = repository.findById(id);
             if (opt.isPresent()) {
                 opt.get().setOrden(orden++);
                 repository.save(opt.get());
             }
         }
+        invalidarCache();
     }
 
     public void eliminarCampo(UUID id) {
@@ -165,20 +292,20 @@ public class FormularioCampoService {
                 .orElseThrow(() -> new ResourceNotFoundException("Campo no encontrado"));
 
         repository.delete(entity);
+        invalidarCache();
         log.info("Campo dinámico '{}' eliminado.", entity.getLlave());
     }
 
-    private static final java.util.Set<String> DATASOURCES_VALIDOS = java.util.Set.of("COUNTRIES", "TIPOS_DOCUMENTO",
+    private static final Set<String> DATASOURCES_VALIDOS = Set.of("COUNTRIES", "TIPOS_DOCUMENTO",
             "DOCUMENTO");
 
     private void validarOpcionesSegunTipo(TipoCampoEnum tipo, List<String> opciones,
-            com.fasterxml.jackson.databind.JsonNode reglasValidacion) {
+            JsonNode reglasValidacion) {
         if (reglasValidacion != null && reglasValidacion.has("dataSource")) {
             String dataSource = reglasValidacion.get("dataSource").asText();
             if (!DATASOURCES_VALIDOS.contains(dataSource)) {
                 throw new BadRequestException("El dataSource '" + dataSource + "' no es válido.");
             }
-            // El catálogo provee las opciones; no se exigen opciones manuales
             return;
         }
 

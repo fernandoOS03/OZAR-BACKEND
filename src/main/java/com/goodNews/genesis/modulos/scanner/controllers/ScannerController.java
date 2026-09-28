@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.scanner.dtos.StaffResponseDTO;
 import java.util.List;
 
@@ -22,7 +23,7 @@ import com.goodNews.genesis.modulos.scanner.services.EscaneoService;
 import java.security.Principal;
 
 @RestController
-@RequestMapping("/api/scanner")
+@RequestMapping(ApiRoutes.API_V1 + "/scanner")
 @RequiredArgsConstructor
 public class ScannerController {
 
@@ -33,13 +34,6 @@ public class ScannerController {
     // Auth (Pública - usada por la app móvil)
     // ==========================================================
 
-    /**
-     * Endpoint de autenticación exclusivo para la app móvil Ozar Events Scanner.
-     * No requiere token previo (ruta pública configurada en SecurityConfig).
-     *
-     * POST /api/scanner/auth
-     * Body: { "documentoIdentidad": "...", "pinAcceso": "123456" }
-     */
     @PostMapping("/auth")
     public ResponseEntity<StaffLoginResponseDTO> loginStaff(
             @RequestBody @Valid StaffLoginRequestDTO request) {
@@ -50,12 +44,6 @@ public class ScannerController {
     // Gestión de Staff (Protegida - solo admins web)
     // ==========================================================
 
-    /**
-     * Crea un nuevo miembro del staff asignado a un evento específico.
-     *
-     * POST /api/scanner/eventos/{eventoId}/staff
-     * Requiere: JWT de administrador web
-     */
     @PostMapping("/eventos/{eventoId}/staff")
     public ResponseEntity<CrearStaffResponseDTO> crearStaff(
             @PathVariable UUID eventoId,
@@ -64,13 +52,6 @@ public class ScannerController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
-    /**
-     * Obtiene el listado de todos los miembros del staff asignados a un evento.
-     * Incluye el PIN en texto plano para consulta administrativa.
-     *
-     * GET /api/scanner/eventos/{eventoId}/staff
-     * Requiere: JWT de administrador web
-     */
     @GetMapping("/eventos/{eventoId}/staff")
     public ResponseEntity<List<StaffResponseDTO>> listarStaffPorEvento(
             @PathVariable UUID eventoId) {
@@ -82,12 +63,6 @@ public class ScannerController {
     // Operaciones de Escaneo (usadas por la App Móvil)
     // ==========================================================
 
-    /**
-     * Endpoint consumido por la App Móvil Ozar Events Scanner para registrar
-     * la entrega de un beneficio a un participante en tiempo real.
-     *
-     * POST /api/scanner/escaneos
-     */
     @PostMapping("/escaneos")
     public ResponseEntity<RegistrarEscaneoResponseDTO> registrarEscaneo(
             @RequestBody @Valid RegistrarEscaneoRequestDTO request,

@@ -1,7 +1,7 @@
 spring.application.name=genesis
 
 # Base de datos principal (PostgreSQL)
-spring.datasource.url=${DB_URL:jdbc:postgresql://localhost:5432/db_genesis}
+spring.datasource.url=${DB_URL:jdbc:postgresql://localhost:5432/db_ozarevents
 spring.datasource.username=${DB_USERNAME:postgres}
 spring.datasource.password=${DB_PASSWORD:your_db_password}
 spring.datasource.driver-class-name=org.postgresql.Driver

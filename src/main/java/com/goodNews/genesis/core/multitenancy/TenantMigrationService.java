@@ -1,72 +1,364 @@
 package com.goodNews.genesis.core.multitenancy;
 
+import jakarta.annotation.PostConstruct;
+import lombok.extern.slf4j.Slf4j;
 import org.flywaydb.core.Flyway;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import javax.sql.DataSource;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+@Slf4j
 @Service
 public class TenantMigrationService {
 
+    private static final String SCRIPT_INICIAL = "V1__init_tenant.sql";
+    private static final Pattern PATTERN_VERSION = Pattern.compile("^V(\\d+(?:[_.]\\d+)*)__.*\\.sql$");
+
     private final DataSource dataSource;
     private final JdbcTemplate jdbcTemplate;
+    private final PathMatchingResourcePatternResolver resourceResolver = new PathMatchingResourcePatternResolver();
 
     @Value("${multitenancy.tenant.migration-locations:classpath:db/migration/tenants}")
     private String tenantMigrationLocations;
+
+    private String cachedScriptInicialContent;
+    private Boolean cachedTieneIncrementales;
 
     public TenantMigrationService(DataSource dataSource, JdbcTemplate jdbcTemplate) {
         this.dataSource = dataSource;
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    private final Set<String> initializedTenants = Collections.synchronizedSet(new HashSet<>());
+
+    @PostConstruct
+    public void init() {
+        try {
+            this.cachedScriptInicialContent = cargarScriptInicial();
+            this.cachedTieneIncrementales = verificarMigracionesIncrementales("1");
+            log.info("[TenantMigration] Script inicial pre-cargado en memoria ({} bytes)",
+                    cachedScriptInicialContent.length());
+        } catch (Exception e) {
+            log.warn("[TenantMigration] No se pudo pre-cargar el script inicial: {}", e.getMessage());
+        }
+    }
+
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void precalentarTenantsExistentes() {
+        new Thread(() -> {
+            try {
+                log.info("[TenantMigration] Precalentando esquemas de tenants en segundo plano...");
+                List<String> tenants = jdbcTemplate.queryForList(
+                    "SELECT DISTINCT tenant_id FROM public.eventos WHERE tenant_id IS NOT NULL",
+                    String.class
+                );
+                for (String tenantId : tenants) {
+                    try {
+                        ensureTenantMigrated(tenantId);
+                    } catch (Exception ex) {
+                        log.warn("[TenantMigration] Error precalentando tenant '{}': {}", tenantId, ex.getMessage());
+                    }
+                }
+                log.info("[TenantMigration] Precalentamiento completado para {} tenants.", tenants.size());
+            } catch (Exception e) {
+                log.warn("[TenantMigration] Error al listar tenants para precalentamiento: {}", e.getMessage());
+            }
+        }, "tenant-prewarmer").start();
+    }
+
+    /**
+     * Garantiza que el esquema del tenant esté creado y migrado.
+     * Si el esquema no ha sido migrado durante esta sesión, ejecuta initDatabaseForTenant.
+     */
+    public void ensureTenantMigrated(String tenantId) {
+        if (tenantId == null || tenantId.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
+            return;
+        }
+
+        if (!initializedTenants.contains(tenantId)) {
+            initDatabaseForTenant(tenantId);
+        }
+    }
+
+    /**
+     * Inicializa el esquema del tenant.
+     *
+     * <p><b>Fast-path (esquema nuevo):</b> Ejecuta directamente las sentencias DDL
+     * pre-cargadas en memoria y la inserción del historial Flyway en una sola transacción JDBC.
+     * Evita el arranque del framework Flyway y la lectura síncrona de disco en cada petición.</p>
+     *
+     * <p><b>Fallback (esquema existente):</b> Migración incremental estándar con Flyway.</p>
+     */
     public void initDatabaseForTenant(String tenantId) {
-        Flyway flyway = Flyway.configure()
+        if (tenantId == null || tenantId.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
+            return;
+        }
+        synchronized (initializedTenants) {
+            if (initializedTenants.contains(tenantId)) {
+                return;
+            }
+            long inicio = System.currentTimeMillis();
+            if (!esTenantInicializado(tenantId)) {
+                provisionarEsquemaNuevo(tenantId);
+                
+                boolean tieneIncrementales = (cachedTieneIncrementales != null) 
+                        ? cachedTieneIncrementales 
+                        : verificarMigracionesIncrementales("1");
+
+                if (tieneIncrementales) {
+                    crearFlyway(tenantId).migrate();
+                }
+                log.info("[TenantMigration] Fast-path: esquema '{}' creado y registrado en {} ms",
+                        tenantId, System.currentTimeMillis() - inicio);
+            } else {
+                migrarEsquemaExistente(tenantId);
+            }
+            initializedTenants.add(tenantId);
+        }
+    }
+
+    /**
+     * Crea el esquema, ejecuta todas las DDLs e inserta la fila inicial en flyway_schema_history
+     * en una sola llamada JDBC a la base de datos.
+     */
+    private void provisionarEsquemaNuevo(String tenantId) {
+        String scriptContent = (cachedScriptInicialContent != null)
+                ? cachedScriptInicialContent
+                : cargarScriptInicial();
+
+        String flywayHistorySql = "\nCREATE TABLE IF NOT EXISTS \"" + tenantId + "\".flyway_schema_history (\n"
+                + "    installed_rank INT NOT NULL PRIMARY KEY,\n"
+                + "    version VARCHAR(50),\n"
+                + "    description VARCHAR(200) NOT NULL,\n"
+                + "    type VARCHAR(20) NOT NULL,\n"
+                + "    script VARCHAR(1000) NOT NULL,\n"
+                + "    checksum INT,\n"
+                + "    installed_by VARCHAR(100) NOT NULL,\n"
+                + "    installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n"
+                + "    execution_time INT NOT NULL,\n"
+                + "    success BOOLEAN NOT NULL\n"
+                + ");\n"
+                + "INSERT INTO \"" + tenantId + "\".flyway_schema_history\n"
+                + "(installed_rank, version, description, type, script, checksum, installed_by, execution_time, success)\n"
+                + "VALUES (1, '1', 'init tenant', 'SQL', '" + SCRIPT_INICIAL + "', NULL, CURRENT_USER, 0, TRUE)\n"
+                + "ON CONFLICT (installed_rank) DO NOTHING;\n";
+
+        // Primero crear el schema en una conexión separada (DDL sin transacción)
+        // CREATE SCHEMA no puede ejecutarse dentro de una transacción en algunos contextos.
+        try (Connection conn = dataSource.getConnection();
+                Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE SCHEMA IF NOT EXISTS \"" + tenantId + "\"");
+        } catch (Exception e) {
+            log.error("[TenantMigration] Error al crear el schema '{}': {}", tenantId, e.getMessage(), e);
+            throw new IllegalStateException(
+                    "No se pudo crear el schema del tenant '" + tenantId + "': " + e.getMessage(), e);
+        }
+
+        // Ejecutar el script de tablas + flyway_schema_history dentro de una transacción
+        // explícita con SET LOCAL search_path, compatible con PgBouncer transaction pooling.
+        // SET LOCAL es válido solo dentro de una transacción y afecta únicamente a esa
+        // transacción, por lo que PgBouncer lo respeta correctamente.
+        String sql = "SET LOCAL search_path TO \"" + tenantId + "\";\n"
+                + scriptContent + "\n"
+                + flywayHistorySql;
+
+        try (Connection connection = dataSource.getConnection()) {
+            boolean originalAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(sql);
+                connection.commit();
+                log.debug("[TenantMigration] Script inicial ejecutado exitosamente en schema '{}'", tenantId);
+            } catch (Exception e) {
+                connection.rollback();
+                log.error("[TenantMigration] Error al ejecutar el script inicial para el tenant '{}': {}",
+                        tenantId, e.getMessage(), e);
+                throw new IllegalStateException(
+                        "No se pudo ejecutar el script inicial del tenant '" + tenantId + "': " + e.getMessage(), e);
+            } finally {
+                connection.setAutoCommit(originalAutoCommit);
+            }
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("[TenantMigration] Error de conexión al provisionar tenant '{}': {}", tenantId, e.getMessage(), e);
+            throw new IllegalStateException(
+                    "No se pudo ejecutar el script inicial del tenant '" + tenantId + "': " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Ruta estándar de Flyway para esquemas existentes (migración incremental).
+     */
+    private void migrarEsquemaExistente(String tenantId) {
+        log.info("[TenantMigration] Fallback Flyway estándar para el tenant: '{}'", tenantId);
+        jdbcTemplate.execute("CREATE SCHEMA IF NOT EXISTS \"" + tenantId + "\"");
+        asegurarEsquemaValido(tenantId);
+        Flyway flyway = crearFlyway(tenantId);
+        flyway.migrate();
+        log.info("[TenantMigration] Esquema del tenant '{}' migrado exitosamente.", tenantId);
+    }
+
+    private Flyway crearFlyway(String tenantId) {
+        return Flyway.configure()
                 .dataSource(dataSource)
                 .locations(tenantMigrationLocations)
                 .schemas(tenantId)
                 .baselineOnMigrate(true)
+                .baselineVersion("0")
+                .createSchemas(true)
+                .outOfOrder(true)
                 .load();
-
-        flyway.migrate();
     }
 
-    @EventListener(ApplicationReadyEvent.class)
+    /**
+     * Determina si el esquema ya fue inicializado (tiene flyway_schema_history o tablas).
+     * Consulta la caché de catálogo (to_regclass), no information_schema, para ser rápido.
+     */
+    private boolean esTenantInicializado(String tenantId) {
+        try {
+            Boolean conParticipantes = jdbcTemplate.queryForObject(
+                    "SELECT to_regclass(quote_ident(?) || '.participantes') IS NOT NULL",
+                    Boolean.class, tenantId);
+            Boolean conGrupos = jdbcTemplate.queryForObject(
+                    "SELECT to_regclass(quote_ident(?) || '.grupos') IS NOT NULL",
+                    Boolean.class, tenantId);
+            Boolean conHoteles = jdbcTemplate.queryForObject(
+                    "SELECT to_regclass(quote_ident(?) || '.hoteles') IS NOT NULL",
+                    Boolean.class, tenantId);
+            return Boolean.TRUE.equals(conParticipantes) && Boolean.TRUE.equals(conGrupos) && Boolean.TRUE.equals(conHoteles);
+        } catch (Exception e) {
+            log.warn("[TenantMigration] No se pudo verificar el estado del esquema '{}'. Se asume no inicializado: {}",
+                    tenantId, e.getMessage());
+            return false;
+        }
+    }
+
+    private String cargarScriptInicial() {
+        String ruta = rutaBase() + "/" + SCRIPT_INICIAL;
+        try {
+            Resource resource = resourceResolver.getResource(ruta);
+            if (!resource.exists()) {
+                throw new IllegalStateException("No se encontró el script consolidado: " + ruta);
+            }
+            try (InputStream input = resource.getInputStream()) {
+                return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("No se pudo leer el script consolidado " + ruta, e);
+        }
+    }
+
+    /**
+     * Indica si existen archivos de migración con versión superior a {@code versionBaseline},
+     * que deberían aplicarse con Flyway estándar tras el baseline de un esquema nuevo.
+     */
+    private boolean verificarMigracionesIncrementales(String versionBaseline) {
+        try {
+            Resource[] recursos = resourceResolver.getResources(rutaBase() + "/V*.sql");
+            for (Resource recurso : recursos) {
+                String versionArchivo = versionArchivo(recurso.getFilename());
+                if (versionArchivo != null && compararVersiones(versionArchivo, versionBaseline) > 0) {
+                    return true;
+                }
+            }
+        } catch (IOException e) {
+            log.warn("[TenantMigration] No se pudieron listar las migraciones incrementales: {}", e.getMessage());
+        }
+        return false;
+    }
+
+    private String rutaBase() {
+        String location = tenantMigrationLocations;
+        if (location.endsWith("/")) {
+            location = location.substring(0, location.length() - 1);
+        }
+        return location;
+    }
+
+    private static String versionArchivo(String nombre) {
+        if (nombre == null) {
+            return null;
+        }
+        Matcher m = PATTERN_VERSION.matcher(nombre);
+        return m.matches() ? m.group(1) : null;
+    }
+
+    private static int compararVersiones(String a, String b) {
+        String[] pa = a.split("[_.]");
+        String[] pb = b.split("[_.]");
+        int n = Math.max(pa.length, pb.length);
+        for (int i = 0; i < n; i++) {
+            int va = i < pa.length ? Integer.parseInt(pa[i]) : 0;
+            int vb = i < pb.length ? Integer.parseInt(pb[i]) : 0;
+            if (va != vb) {
+                return Integer.compare(va, vb);
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Verifica si el esquema del tenant fue previamente baselineado de forma incompleta
+     * (por ejemplo, si faltan tablas clave como 'grupos' u 'hoteles').
+     * Si detecta esta inconsistencia, ejecuta la creación de tablas faltantes.
+     */
+    private void asegurarEsquemaValido(String tenantId) {
+        try {
+            Boolean conPart = jdbcTemplate.queryForObject("SELECT to_regclass(quote_ident(?) || '.participantes') IS NOT NULL", Boolean.class, tenantId);
+            Boolean conGrup = jdbcTemplate.queryForObject("SELECT to_regclass(quote_ident(?) || '.grupos') IS NOT NULL", Boolean.class, tenantId);
+            Boolean conHot = jdbcTemplate.queryForObject("SELECT to_regclass(quote_ident(?) || '.hoteles') IS NOT NULL", Boolean.class, tenantId);
+            int count = (Boolean.TRUE.equals(conPart) ? 1 : 0) + (Boolean.TRUE.equals(conGrup) ? 1 : 0) + (Boolean.TRUE.equals(conHot) ? 1 : 0);
+
+            if (count < 3) {
+                log.warn("[TenantMigration] El tenant '{}' no contiene todas las tablas principales (encontradas: {}/3). Reparando esquema...", tenantId, count);
+                provisionarEsquemaNuevo(tenantId);
+            }
+        } catch (Exception ex) {
+            log.warn("[TenantMigration] No se pudo verificar la integridad del esquema '{}': {}", tenantId, ex.getMessage());
+        }
+    }
+
     public void migrateAllTenants() {
         try {
-            // Encontrar todos los schemas de tenants existentes
-            List<String> schemas = jdbcTemplate.queryForList(
-                    "SELECT nspname FROM pg_namespace WHERE nspname LIKE 'evt_%'", String.class);
-            
+            Set<String> schemas = new HashSet<>(
+                    jdbcTemplate.queryForList("SELECT nspname FROM pg_namespace WHERE nspname LIKE 'evt_%'", String.class)
+            );
+
+            try {
+                List<String> eventTenants = jdbcTemplate.queryForList(
+                        "SELECT DISTINCT tenant_id FROM public.eventos WHERE tenant_id IS NOT NULL AND tenant_id != '' AND tenant_id != 'public'",
+                        String.class
+                );
+                schemas.addAll(eventTenants);
+            } catch (Exception ex) {
+                log.warn("No se pudieron leer tenant_id de la tabla eventos: {}", ex.getMessage());
+            }
+
             for (String schema : schemas) {
-                try {
-                    jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS " + schema + ".campos_formulario (" +
-                            "id UUID PRIMARY KEY DEFAULT gen_random_uuid()," +
-                            "llave VARCHAR(50) NOT NULL," +
-                            "etiqueta VARCHAR(150) NOT NULL," +
-                            "tipo VARCHAR(20) NOT NULL," +
-                            "requerido BOOLEAN NOT NULL DEFAULT false," +
-                            "opciones JSONB," +
-                            "orden INT NOT NULL DEFAULT 0," +
-                            "es_esencial BOOLEAN NOT NULL DEFAULT false," +
-                            "reglas_validacion JSONB)");
-                } catch (Exception ex) {
-                    System.err.println("Error forzando tabla en schema " + schema + ": " + ex.getMessage());
-                }
-                
                 try {
                     initDatabaseForTenant(schema);
                 } catch (Exception ex) {
-                    System.err.println("Error en Flyway para schema " + schema + ": " + ex.getMessage());
+                    log.error("Error en migración para schema '{}': {}", schema, ex.getMessage(), ex);
                 }
             }
         } catch (Exception e) {
-            // Si la db no está lista o falla la consulta inicial
-            System.err.println("Error al intentar migrar schemas de tenants existentes: " + e.getMessage());
+            log.error("Error al intentar migrar schemas de tenants existentes: {}", e.getMessage(), e);
         }
     }
 }

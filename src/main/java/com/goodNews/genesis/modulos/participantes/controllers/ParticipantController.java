@@ -3,7 +3,6 @@ package com.goodNews.genesis.modulos.participantes.controllers;
 import java.util.List;
 import java.util.UUID;
 
-
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,13 +20,14 @@ import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteAdminDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteResponseDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteSinGrupoDTO;
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.participantes.services.ParticipantService;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("api/v1/participantes")
+@RequestMapping(ApiRoutes.API_V1 + "/participantes")
 @RequiredArgsConstructor
 public class ParticipantController {
 
@@ -52,21 +52,12 @@ public class ParticipantController {
 	}
 
 	// ==========================================================
-	// 2. ENDPOINT PÚBLICO: El participante se registra a sí mismo
+	// 2. ENDPOINT DE REGISTRO: El participante se registra a sí mismo.
+	// Si el body trae origenAdmin=true exige token (alto desde el panel).
 	// ==========================================================
 	@PostMapping
 	public ResponseEntity<ParticipanteResponseDTO> registrar(@RequestBody @Valid ParticipanteRegistroDTO dto) {
 		ParticipanteResponseDTO respuesta = service.registrarParticipante(dto);
-		return ResponseEntity.status(HttpStatus.CREATED).body(respuesta);
-	}
-
-	// ==========================================================
-	// 3. ENDPOINT PROTEGIDO: Un admin/editor registra participante desde su panel
-	// (requiere Bearer token de admin autenticado)
-	// ==========================================================
-	@PostMapping("/admin")
-	public ResponseEntity<ParticipanteResponseDTO> registrarDesdeAdmin(@RequestBody @Valid ParticipanteRegistroDTO dto) {
-		ParticipanteResponseDTO respuesta = service.registrarParticipanteDesdeAdmin(dto);
 		return ResponseEntity.status(HttpStatus.CREATED).body(respuesta);
 	}
 
@@ -90,5 +81,3 @@ public class ParticipantController {
 	}
 
 }
-
-

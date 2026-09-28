@@ -11,10 +11,5 @@ import java.util.UUID;
 @Repository
 public interface PlantillaCorreoRepository extends JpaRepository<PlantillaCorreoEntity, UUID> {
 
-    /**
-     * Busca la plantilla asociada a un tipo de disparador.
-     * Dado que el schema del tenant es fijo por request (via TenantContext),
-     * esta consulta opera automáticamente sobre el schema correcto.
-     */
     Optional<PlantillaCorreoEntity> findByTipoDisparador(TipoDisparadorEnum tipoDisparador);
 }

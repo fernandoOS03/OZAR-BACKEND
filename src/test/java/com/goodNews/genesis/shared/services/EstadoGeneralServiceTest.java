@@ -37,14 +37,35 @@ import com.goodNews.genesis.shared.events.ParticipanteConfirmadoEvent;
  *  - CONFIRMADO  → obligaciones OK; falta logística (grupo y/o habitación)
  *  - COMPLETADO  → todas las exigencias del evento cumplidas (o no aplican)
  */
+import org.junit.jupiter.api.BeforeEach;
+import org.mockito.Mockito;
+import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+
 @ExtendWith(MockitoExtension.class)
 class EstadoGeneralServiceTest {
 
     @Mock
     private ApplicationEventPublisher applicationEventPublisher;
 
+    @Mock
+    private EventModuleCapabilityService moduleCapabilityService;
+
     @InjectMocks
     private EstadoGeneralService service;
+
+    @BeforeEach
+    void setUp() {
+        Mockito.lenient().when(moduleCapabilityService.isModuleEnabledForEntity(any(), any()))
+                .thenAnswer(invocation -> {
+                    EventoEntity e = invocation.getArgument(0);
+                    com.goodNews.genesis.shared.enums.ModuloEnum m = invocation.getArgument(1);
+                    if (m == com.goodNews.genesis.shared.enums.ModuloEnum.PAGOS) return e.isRequierePagos();
+                    if (m == com.goodNews.genesis.shared.enums.ModuloEnum.VIAJES) return e.isRequiereViajes();
+                    if (m == com.goodNews.genesis.shared.enums.ModuloEnum.GRUPOS) return e.isRequiereGrupos();
+                    if (m == com.goodNews.genesis.shared.enums.ModuloEnum.HOSPEDAJE) return e.isRequiereHoteles();
+                    return false;
+                });
+    }
 
     // ── Helpers ────────────────────────────────────────────────────────
 

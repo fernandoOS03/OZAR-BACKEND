@@ -13,33 +13,32 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
+import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class EstadoGeneralService {
 
     private final ApplicationEventPublisher applicationEventPublisher;
+    private final EventModuleCapabilityService moduleCapabilityService;
 
-    /**
-     * Recalcula el estadoGeneral de un participante basándose
-     * solo en los módulos habilitados para el evento.
-     * Los módulos deshabilitados se ignoran (equivalente a NO_APLICA).
-     */
     public void recalcular(ParticipantsEntity participante, EventoEntity evento) {
-        boolean tier1Ok = true; // Responsabilidad del participante (pagos, viajes)
-        boolean tier2Ok = true; // Responsabilidad de logística (grupos, hoteles)
+        boolean tier1Ok = true;
+        boolean tier2Ok = true;
 
-        if (evento.isRequierePagos()) {
+        if (moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.PAGOS)) {
             tier1Ok &= participante.getEstadoPago() == EstadoPagoEnum.COMPLETADO;
         }
-        if (evento.isRequiereViajes()) {
+        if (moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES)) {
             tier1Ok &= participante.getEstadoTransporte() == EstadoTransporteEnum.ASIGNADO;
         }
 
-        if (evento.isRequiereGrupos()) {
+        if (moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.GRUPOS)) {
             tier2Ok &= participante.getEstadoGrupo() == EstadoGrupoEnum.ASIGNADO;
         }
-        if (evento.isRequiereHoteles()) {
+        if (moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.HOSPEDAJE)) {
             tier2Ok &= participante.getEstadoHospedaje() == EstadoHospedajeEnum.ASIGNADO;
         }
 
@@ -52,12 +51,6 @@ public class EstadoGeneralService {
         }
     }
 
-    /**
-     * Recalcula el estadoGeneral y publica ParticipanteConfirmadoEvent
-     * si hubo una transición de INSCRITO → CONFIRMADO (o COMPLETADO).
-     *
-     * @return true si se publicó el evento (hubo transición a CONFIRMADO)
-     */
     public boolean recalcularYNotificar(ParticipantsEntity participante, EventoEntity evento) {
         EstadoGeneralEnum anterior = participante.getEstadoGeneral();
         recalcular(participante, evento);
@@ -69,7 +62,7 @@ public class EstadoGeneralService {
             log.info("Participante {} transicionó a CONFIRMADO en evento '{}'",
                     participante.getId(), evento.getNombre());
             applicationEventPublisher.publishEvent(
-                    new ParticipanteConfirmadoEvent(this, participante.getId(), evento.isRequiereBoletos()));
+                    new ParticipanteConfirmadoEvent(this, participante.getId(), evento.getId(), evento.getTenantId(), evento.isRequiereBoletos()));
         }
 
         return transicionConfirmado;

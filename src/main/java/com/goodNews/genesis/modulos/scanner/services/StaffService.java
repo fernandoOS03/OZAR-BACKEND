@@ -29,145 +29,101 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class StaffService {
 
-    private final StaffRepository staffRepository;
-    private final EventoRepository eventoRepository;
-    private final PasswordEncoder passwordEncoder;
-    private final JwtUtil jwtUtil;
+        private final StaffRepository staffRepository;
+        private final EventoRepository eventoRepository;
+        private final PasswordEncoder passwordEncoder;
+        private final JwtUtil jwtUtil;
 
-    // ==========================================================
-    // Creación de Staff
-    // ==========================================================
+        @Transactional
+        public CrearStaffResponseDTO crearStaff(UUID eventoId, CrearStaffRequestDTO request) {
 
-    /**
-     * @param request DTO con documento, nombre y eventoId
-     * @return DTO con los datos del staff creado y el PIN en texto plano
-     */
-    @Transactional
-    public CrearStaffResponseDTO crearStaff(UUID eventoId, CrearStaffRequestDTO request) {
+                EventoEntity evento = eventoRepository.findById(eventoId)
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Evento no encontrado con ID: " + eventoId));
 
-        EventoEntity evento = eventoRepository.findById(eventoId)
-                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
+                if (staffRepository.existsByDocumentoIdentidadAndEventoId(
+                                request.documentoIdentidad(), eventoId)) {
+                        throw new BadRequestException(
+                                        "Ya existe un staff con ese documento en el evento '" + evento.getNombre()
+                                                        + "'");
+                }
 
-        if (staffRepository.existsByDocumentoIdentidadAndEventoId(
-                request.documentoIdentidad(), eventoId)) {
-            throw new BadRequestException(
-                    "Ya existe un staff con ese documento en el evento '" + evento.getNombre() + "'");
+                String pinEnTextoPlano = generarPin();
+
+                StaffEntity staff = new StaffEntity();
+                staff.setDocumentoIdentidad(request.documentoIdentidad());
+                staff.setNombreCompleto(request.nombreCompleto());
+                staff.setEvento(evento);
+                staff.setPinAcceso(passwordEncoder.encode(pinEnTextoPlano));
+                staff.setEstadoActivo(true);
+
+                StaffEntity staffGuardado = staffRepository.save(staff);
+
+                return new CrearStaffResponseDTO(
+                                staffGuardado.getId(),
+                                staffGuardado.getNombreCompleto(),
+                                staffGuardado.getDocumentoIdentidad(),
+                                pinEnTextoPlano,
+                                evento.getId(),
+                                evento.getNombre());
         }
 
-        String pinEnTextoPlano = generarPin();
-
-        StaffEntity staff = new StaffEntity();
-        staff.setDocumentoIdentidad(request.documentoIdentidad());
-        staff.setNombreCompleto(request.nombreCompleto());
-        staff.setEvento(evento);
-        staff.setPinAcceso(passwordEncoder.encode(pinEnTextoPlano));
-        staff.setPinPlano(pinEnTextoPlano);
-        staff.setEstadoActivo(true);
-
-        StaffEntity staffGuardado = staffRepository.save(staff);
-
-        return new CrearStaffResponseDTO(
-                staffGuardado.getId(),
-                staffGuardado.getNombreCompleto(),
-                staffGuardado.getDocumentoIdentidad(),
-                pinEnTextoPlano,
-                evento.getId(),
-                evento.getNombre()
-        );
-    }
-
-    /**
-     * Listar todos los miembros del staff pertenecientes a un evento.
-     */
-    @Transactional(readOnly = true)
-    public List<StaffResponseDTO> listarStaffPorEvento(UUID eventoId) {
-        if (!eventoRepository.existsById(eventoId)) {
-            throw new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId);
-        }
-        return staffRepository.findByEventoId(eventoId)
-                .stream()
-                .map(staff -> new StaffResponseDTO(
-                        staff.getId(),
-                        staff.getNombreCompleto(),
-                        staff.getDocumentoIdentidad(),
-                        staff.getPinPlano() != null ? staff.getPinPlano() : "******",
-                        staff.getEstadoActivo(),
-                        staff.getEvento().getId(),
-                        staff.getEvento().getNombre()
-                ))
-                .toList();
-    }
-
-    // ==========================================================
-    // Autenticación de Staff (para app móvil)
-    // ==========================================================
-
-    /**
-     * Autentica a un miembro del staff con su documento de identidad y PIN.
-     * Retorna un JWT que contiene el eventoId, staffId y el tenantId del evento,
-     * lo que permite a la app móvil operar sobre el schema correcto.
-     *
-     * NOTA: El repositorio realiza un JOIN FETCH explícito sobre la relación
-     * con EventoEntity para garantizar que los datos del evento estén disponibles
-     * sin depender del contexto transaccional de Hibernate.
-     *
-     * @param request DTO con documentoIdentidad y pinAcceso
-     * @return DTO con token JWT y datos del staff y evento
-     */
-    public StaffLoginResponseDTO login(StaffLoginRequestDTO request) {
-
-        // 1. Buscar staff por documento (el repositorio hace JOIN FETCH con evento)
-        StaffEntity staff = staffRepository
-                .findByDocumentoIdentidadAndActivo(request.documentoIdentidad())
-                .orElseThrow(() -> new BadRequestException("Credenciales inválidas"));
-
-        // 2. Verificar PIN
-        if (!passwordEncoder.matches(request.pinAcceso(), staff.getPinAcceso())) {
-            throw new BadRequestException("Credenciales inválidas");
+        @Transactional(readOnly = true)
+        public List<StaffResponseDTO> listarStaffPorEvento(UUID eventoId) {
+                if (!eventoRepository.existsById(eventoId)) {
+                        throw new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId);
+                }
+                return staffRepository.findByEventoId(eventoId)
+                                .stream()
+                                .map(staff -> new StaffResponseDTO(
+                                                staff.getId(),
+                                                staff.getNombreCompleto(),
+                                                staff.getDocumentoIdentidad(),
+                                                "******",
+                                                staff.getEstadoActivo(),
+                                                staff.getEvento().getId(),
+                                                staff.getEvento().getNombre()))
+                                .toList();
         }
 
-        // 3. Acceder al evento (ya cargado por el JOIN FETCH, no será null)
-        EventoEntity evento = staff.getEvento();
+        public StaffLoginResponseDTO login(StaffLoginRequestDTO request) {
 
-        // 4. Construir el JWT con claims específicos del scanner
-        Map<String, Object> claims = new HashMap<>();
-        claims.put("staffId", staff.getId().toString());
-        claims.put("eventoId", evento.getId().toString());
-        claims.put("tenantId", evento.getTenantId());
-        claims.put("rol", "SCANNER");
+                StaffEntity staff = staffRepository
+                                .findByDocumentoIdentidadAndActivo(request.documentoIdentidad())
+                                .orElseThrow(() -> new BadRequestException("Credenciales inválidas"));
 
-        // Usamos el documento como subject del token
-        String token = jwtUtil.generarToken(staff.getDocumentoIdentidad(), claims);
+                if (!passwordEncoder.matches(request.pinAcceso(), staff.getPinAcceso())) {
+                        throw new BadRequestException("Credenciales inválidas");
+                }
 
-        // 5. Construir respuesta con DTOs anidados
-        StaffLoginResponseDTO.EventoInfoDTO eventoDTO = new StaffLoginResponseDTO.EventoInfoDTO(
-                evento.getId(),
-                evento.getNombre(),
-                evento.getSlug(),
-                evento.getTenantId()
-        );
+                EventoEntity evento = staff.getEvento();
 
-        StaffLoginResponseDTO.StaffInfoDTO staffDTO = new StaffLoginResponseDTO.StaffInfoDTO(
-                staff.getId(),
-                staff.getNombreCompleto(),
-                staff.getDocumentoIdentidad(),
-                eventoDTO
-        );
+                Map<String, Object> claims = new HashMap<>();
+                claims.put("staffId", staff.getId().toString());
+                claims.put("eventoId", evento.getId().toString());
+                claims.put("tenantId", evento.getTenantId());
+                claims.put("rol", "SCANNER");
 
-        return new StaffLoginResponseDTO(token, staffDTO);
-    }
+                String token = jwtUtil.generarToken(staff.getDocumentoIdentidad(), claims);
 
-    // ==========================================================
-    // Utilidades privadas
-    // ==========================================================
+                StaffLoginResponseDTO.EventoInfoDTO eventoDTO = new StaffLoginResponseDTO.EventoInfoDTO(
+                                evento.getId(),
+                                evento.getNombre(),
+                                evento.getSlug(),
+                                evento.getTenantId());
 
-    /**
-     * Genera un PIN numérico de exactamente 6 dígitos usando SecureRandom.
-     * El rango [100000, 999999] garantiza que el PIN siempre tenga 6 dígitos.
-     */
-    private String generarPin() {
-        SecureRandom random = new SecureRandom();
-        int pin = 100000 + random.nextInt(900000);
-        return String.valueOf(pin);
-    }
+                StaffLoginResponseDTO.StaffInfoDTO staffDTO = new StaffLoginResponseDTO.StaffInfoDTO(
+                                staff.getId(),
+                                staff.getNombreCompleto(),
+                                staff.getDocumentoIdentidad(),
+                                eventoDTO);
+
+                return new StaffLoginResponseDTO(token, staffDTO);
+        }
+
+        private String generarPin() {
+                SecureRandom random = new SecureRandom();
+                int pin = 100000 + random.nextInt(900000);
+                return String.valueOf(pin);
+        }
 }

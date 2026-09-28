@@ -42,9 +42,6 @@ public class ViajeService {
     private final EstadoGeneralService estadoGeneralService;
     private final ApplicationEventPublisher applicationEventPublisher;
 
-    /**
-     * Valida los datos de transporte usando la estrategia correspondiente (Aéreo, Bus, Personal).
-     */
     public void validarTransporte(ViajeData dto) {
         if (dto == null || dto.tipoTransporte() == null) {
             return;
@@ -58,9 +55,6 @@ public class ViajeService {
         validador.validar(dto);
     }
 
-    /**
-     * Verifica el documento y código de viaje para el check-in público.
-     */
     @Transactional(readOnly = true)
     public VerificacionResponseDTO verificarCodigoViaje(VerificarViajeDTO dto) {
         ParticipantsEntity participante = participantRepository
@@ -69,10 +63,6 @@ public class ViajeService {
         return new VerificacionResponseDTO(participante.getId(), participante.getNombres());
     }
 
-    /**
-     * Actualiza o crea la información de viaje de un participante, recalcula su estado general
-     * y dispara el evento de confirmación de transporte.
-     */
     public ActualizarViajeDTO actualizarViajeParticipante(ActualizarViajeDTO dto, UUID participanteId) {
         validarTransporte(dto);
 

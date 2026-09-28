@@ -19,14 +19,19 @@ import org.springframework.web.bind.annotation.RestController;
 import com.goodNews.genesis.modulos.grupos.dtos.AsignacionResultadoDTO;
 import com.goodNews.genesis.modulos.grupos.dtos.GrupoRequestDTO;
 import com.goodNews.genesis.modulos.grupos.dtos.GrupoResponseDTO;
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.grupos.services.GrupoService;
+
+import com.goodNews.genesis.core.security.annotations.RequiresModule;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("api/v1/grupos")
+@RequestMapping(ApiRoutes.API_V1 + "/grupos")
 @RequiredArgsConstructor
+@RequiresModule(ModuloEnum.GRUPOS)
 public class GrupoController {
 
     private final GrupoService grupoService;

@@ -1,6 +1,7 @@
 package com.goodNews.genesis.modulos.reportes.controllers;
 
 import com.goodNews.genesis.modulos.reportes.dtos.DashboardResponse;
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.reportes.services.ReportesService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -12,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("api/v1/reportes")
+@RequestMapping(ApiRoutes.API_V1 + "/reportes")
 @RequiredArgsConstructor
 public class ReportesController {
 

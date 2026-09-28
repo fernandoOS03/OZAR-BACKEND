@@ -25,31 +25,6 @@ import com.goodNews.genesis.shared.services.EmailService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-/**
- * Servicio central del Módulo de Correos.
- *
- * <p><b>Responsabilidades:</b>
- * <ol>
- *   <li>CRUD de {@link PlantillaCorreoEntity} por disparador.</li>
- *   <li>Resolución y envío de correo: obtiene la plantilla activa, construye el mapa de
- *       variables del participante, reemplaza placeholders {@code {{variable}}} y delega
- *       el envío a {@link EmailService}.</li>
- *   <li>Endpoint de preview: reemplaza placeholders con datos de ejemplo.</li>
- * </ol>
- *
- * <p><b>Placeholders disponibles:</b>
- * <ul>
- *   <li>{@code {{nombre_participante}}}</li>
- *   <li>{@code {{apellidos_participante}}}</li>
- *   <li>{@code {{email_participante}}}</li>
- *   <li>{@code {{nro_documento}}}</li>
- *   <li>{@code {{codigo_viaje}}}</li>
- *   <li>{@code {{fecha_registro}}}</li>
- *   <li>{@code {{pais}}}</li>
- *   <li>{@code {{nombre_evento}}}</li>
- *   <li>{@code {{url_actualizacion}}}</li>
- * </ul>
- */
 @Slf4j
 @Service
 @Transactional
@@ -64,10 +39,6 @@ public class PlantillaCorreoService {
 
     @Value("${frontend.url.registro.viaje}")
     private String urlActualizacion;
-
-    // ==========================================================
-    // CRUD
-    // ==========================================================
 
     public List<PlantillaCorreoResponseDTO> listarTodas() {
         return plantillaCorreoRepository.findAll()
@@ -105,14 +76,6 @@ public class PlantillaCorreoService {
         entity.setTextoPautas(dto.getTextoPautas());
     }
 
-    // ==========================================================
-    // Preview con datos de ejemplo
-    // ==========================================================
-
-    /**
-     * Retorna el HTML de una plantilla con los placeholders reemplazados por
-     * datos de ejemplo. Útil para la vista previa en el panel de administrador.
-     */
     public String previewConEjemplo(UUID id) {
         PlantillaCorreoEntity plantilla = plantillaCorreoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Plantilla no encontrada: " + id));
@@ -132,22 +95,6 @@ public class PlantillaCorreoService {
         return reemplazarPlaceholders(cuerpoFinal, vars);
     }
 
-    // ==========================================================
-    // Resolución y envío real
-    // ==========================================================
-
-    /**
-     * Busca la plantilla activa para el {@code tipoDisparador} indicado,
-     * construye el mapa de variables desde el {@code participante} y el {@code evento},
-     * reemplaza los placeholders y envía el correo vía {@link EmailService}.
-     *
-     * <p>Si no existe plantilla para ese disparador, o está inactiva,
-     * el correo <b>no se envía</b> y se registra un log de advertencia.</p>
-     *
-     * @param tipoDisparador el tipo de acción que activa el correo
-     * @param participante   entidad del participante destinatario
-     * @param evento         entidad del evento (puede ser null en contextos sin evento)
-     */
     public void resolverYEnviar(TipoDisparadorEnum tipoDisparador,
                                 ParticipantsEntity participante,
                                 EventoEntity evento) {
@@ -184,13 +131,6 @@ public class PlantillaCorreoService {
                 tipoDisparador, email, participante.getId());
     }
 
-    // ==========================================================
-    // Helpers privados
-    // ==========================================================
-
-    /**
-     * Construye el mapa de variables reemplazables a partir del participante y el evento.
-     */
     private Map<String, String> construirVariables(ParticipantsEntity participante, EventoEntity evento) {
         Map<String, String> vars = new HashMap<>();
 
@@ -202,7 +142,11 @@ public class PlantillaCorreoService {
 
         boolean requiereViajes = evento == null || evento.isRequiereViajes();
         vars.put("codigo_viaje",           requiereViajes ? safe(participante.getCodigoViaje()) : "");
-        vars.put("url_actualizacion",      requiereViajes ? urlActualizacion : "");
+        String urlFinal = urlActualizacion;
+        if (evento != null && evento.getSlug() != null && urlActualizacion != null && !urlActualizacion.contains("?")) {
+            urlFinal = urlActualizacion + "?evento=" + evento.getSlug();
+        }
+        vars.put("url_actualizacion",      requiereViajes ? urlFinal : "");
 
         vars.put("fecha_registro", participante.getFechaRegistro() != null
                 ? participante.getFechaRegistro().format(DATE_FMT)
@@ -213,10 +157,6 @@ public class PlantillaCorreoService {
         return vars;
     }
 
-    /**
-     * Ensambla el cuerpo HTML final: agrega el bloque de resumen y/o pautas
-     * según la configuración de la plantilla.
-     */
     private String ensamblarCuerpo(PlantillaCorreoEntity plantilla, Map<String, String> vars, EventoEntity evento) {
         StringBuilder sb = new StringBuilder(plantilla.getCuerpoHtml());
 
@@ -237,10 +177,6 @@ public class PlantillaCorreoService {
         return sb.toString();
     }
 
-    /**
-     * Construye el bloque de resumen de registro dinámicamente, omitiendo la fila de viaje
-     * si el evento o el usuario no requieren viajes.
-     */
     private String construirBloqueResumen(Map<String, String> vars, EventoEntity evento) {
         boolean requiereViajes = evento == null || evento.isRequiereViajes();
 
@@ -259,16 +195,12 @@ public class PlantillaCorreoService {
         return sb.toString();
     }
 
-    /**
-     * Reemplaza todos los {@code {{placeholder}}} en el texto usando el mapa de variables.
-     * Los placeholders sin correspondencia en el mapa se dejan vacíos.
-     */
     private String reemplazarPlaceholders(String texto, Map<String, String> vars) {
         if (texto == null) return "";
         Matcher matcher = PLACEHOLDER_PATTERN.matcher(texto);
         StringBuilder resultado = new StringBuilder();
         while (matcher.find()) {
-            String clave = matcher.group(1); // el nombre sin {{ }}
+            String clave = matcher.group(1);
             String valor = vars.getOrDefault(clave, "");
             matcher.appendReplacement(resultado, Matcher.quoteReplacement(valor));
         }
@@ -276,7 +208,6 @@ public class PlantillaCorreoService {
         return resultado.toString();
     }
 
-    /** Retorna el valor o cadena vacía si es null. */
     private String safe(String val) {
         return val != null ? val : "";
     }

@@ -1,5 +1,6 @@
 package com.goodNews.genesis.modulos.pagos.controllers;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.pagos.dtos.TarifaRequestDTO;
 import com.goodNews.genesis.modulos.pagos.dtos.TarifaResponseDTO;
 import com.goodNews.genesis.modulos.pagos.services.TarifaConfigService;
@@ -11,9 +12,13 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+import com.goodNews.genesis.core.security.annotations.RequiresModule;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
+
 @RestController
-@RequestMapping("/api/tarifas")
+@RequestMapping(ApiRoutes.API_V1 + "/tarifas")
 @RequiredArgsConstructor
+@RequiresModule(ModuloEnum.PAGOS)
 public class TarifaConfigController {
 
     private final TarifaConfigService service;

@@ -1,6 +1,7 @@
 package com.goodNews.genesis.modulos.formularios.controllers;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -14,7 +15,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.formularios.dtos.DesdePlantillaRequestDTO;
+import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoBulkItemDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoRequestDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.goodNews.genesis.modulos.formularios.services.FormularioCampoService;
@@ -22,36 +25,52 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/api/formularios/campos")
+@RequestMapping(ApiRoutes.API_V1 + "/formularios/campos")
 @RequiredArgsConstructor
 public class FormularioCampoController {
 
     private final FormularioCampoService service;
 
-    // Este endpoint es público para que el frontend público (formulario de
-    // registro)
+    // ==========================================================
+    // 1. ENDPOINT : Listar campos dinámicos del formulario
+    // Respeta el tenant vía X-Tenant-ID header.
+    // ==========================================================
     @GetMapping
     public ResponseEntity<List<FormularioCampoResponseDTO>> listarCampos() {
         return ResponseEntity.ok(service.listarCampos());
     }
 
+    // ==========================================================
+    // 2. ENDPOINT : Crear un nuevo campo personalizado
+    // ==========================================================
     @PostMapping
     public ResponseEntity<FormularioCampoResponseDTO> crearCampo(
             @Valid @RequestBody FormularioCampoRequestDTO dto) {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.crearCampo(dto));
     }
 
-    /**
-     * Crea en el formulario del evento los campos de la plantilla de un módulo (ej:
-     * VIAJES).
-     * Idempotente: las llaves ya existentes se omiten.
-     */
+    // ==========================================================
+    // 2.1 ENDPOINT : Crear varios campos personalizados en un solo request (batch)
+    // Atómico: si un campo falla la validación, no se crea ninguno.
+    // ==========================================================
+    @PostMapping("/bulk")
+    public ResponseEntity<List<FormularioCampoResponseDTO>> crearCamposEnLote(
+            @RequestBody List<@Valid FormularioCampoRequestDTO> dtos) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.crearCamposEnLote(dtos));
+    }
+
+    // ==========================================================
+    // 3. ENDPOINT : Crear campos predeterminados desde plantilla según el módulo
+    // ==========================================================
     @PostMapping("/desde-plantilla")
     public ResponseEntity<List<FormularioCampoResponseDTO>> crearDesdePlantilla(
             @Valid @RequestBody DesdePlantillaRequestDTO dto) {
         return ResponseEntity.ok(service.crearDesdePlantilla(dto.modulo()));
     }
 
+    // ==========================================================
+    // 4. ENDPOINT : Actualizar configuración de un campo dinámico por ID
+    // ==========================================================
     @PutMapping("/{id}")
     public ResponseEntity<FormularioCampoResponseDTO> actualizarCampo(
             @PathVariable UUID id,
@@ -59,14 +78,37 @@ public class FormularioCampoController {
         return ResponseEntity.ok(service.actualizarCampo(id, dto));
     }
 
+    // ==========================================================
+    // 4.1 ENDPOINT : Guardar / Actualizar lista completa de campos en un solo request (Bulk Upsert)
+    // Permite guardar todos los cambios del formulario en una sola llamada PUT
+    // ==========================================================
+    @PutMapping("/bulk")
+    public ResponseEntity<List<FormularioCampoResponseDTO>> actualizarCamposEnLote(
+            @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
+        return ResponseEntity.ok(service.actualizarCamposEnLote(dtos));
+    }
+
+    @PutMapping
+    public ResponseEntity<List<FormularioCampoResponseDTO>> guardarCamposCompleto(
+            @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
+        return ResponseEntity.ok(service.actualizarCamposEnLote(dtos));
+    }
+
+    // ==========================================================
+    // 5. ENDPOINT : Eliminar un campo del formulario (no permite eliminar
+    // esenciales)
+    // ==========================================================
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> eliminarCampo(@PathVariable UUID id) {
         service.eliminarCampo(id);
         return ResponseEntity.noContent().build();
     }
 
+    // ==========================================================
+    // 6. ENDPOINT : Reordenar la lista de campos del formulario
+    // ==========================================================
     @PostMapping("/reorder")
-    public ResponseEntity<Void> reordenarCampos(@RequestBody java.util.Map<String, List<UUID>> body) {
+    public ResponseEntity<Void> reordenarCampos(@RequestBody Map<String, List<UUID>> body) {
         service.reordenarCampos(body.getOrDefault("ids", List.of()));
         return ResponseEntity.ok().build();
     }

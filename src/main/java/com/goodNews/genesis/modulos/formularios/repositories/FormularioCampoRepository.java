@@ -1,6 +1,7 @@
 package com.goodNews.genesis.modulos.formularios.repositories;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -10,11 +11,12 @@ import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
 
 @Repository
 public interface FormularioCampoRepository extends JpaRepository<FormularioCampoEntity, UUID> {
-    
+
     List<FormularioCampoEntity> findAllByOrderByOrdenAsc();
 
-    // Comprobar si existe un campo por su llave (sin eventoId, dentro del schema del tenant)
     boolean existsByLlave(String llave);
+
+    Optional<FormularioCampoEntity> findByLlave(String llave);
 
     FormularioCampoEntity findTopByOrderByOrdenDesc();
 }

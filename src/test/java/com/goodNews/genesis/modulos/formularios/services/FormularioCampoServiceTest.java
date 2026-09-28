@@ -4,12 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -17,8 +20,11 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
+import com.goodNews.genesis.core.multitenancy.TenantContext;
+import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoBulkItemDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoRequestDTO;
 import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
@@ -40,23 +46,33 @@ class FormularioCampoServiceTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    private FormularioCampoRequestDTO dto(TipoCampoEnum tipo, List<String> opciones, String reglasJson) {
+    private FormularioCampoRequestDTO dto(String llave, TipoCampoEnum tipo, List<String> opciones, String reglasJson) {
         try {
             return new FormularioCampoRequestDTO(
-                    "campo_test",
+                    llave,
                     "Campo de prueba",
                     tipo,
                     true,
                     opciones,
                     1,
                     reglasJson == null ? null : objectMapper.readTree(reglasJson));
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JsonProcessingException e) {
             throw new RuntimeException(e);
         }
     }
 
+    private FormularioCampoRequestDTO dto(TipoCampoEnum tipo, List<String> opciones, String reglasJson) {
+        return dto("campo_test", tipo, opciones, reglasJson);
+    }
+
     @BeforeEach
     void setUp() {
+        TenantContext.setCurrentTenant("test_tenant");
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
     }
 
     @Test
@@ -120,5 +136,95 @@ class FormularioCampoServiceTest {
 
         assertEquals(1, campoA.getOrden());
         assertEquals(2, campoB.getOrden());
+    }
+
+    @Test
+    void loteCreaTodosLosCamposConOrdenSecuencial() {
+        FormularioCampoEntity ultimo = new FormularioCampoEntity();
+        ultimo.setOrden(3);
+        when(repository.existsByLlave(any())).thenReturn(false);
+        when(repository.findTopByOrderByOrdenDesc()).thenReturn(ultimo);
+        when(repository.save(any(FormularioCampoEntity.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        List<FormularioCampoResponseDTO> res = service.crearCamposEnLote(List.of(
+                dto("campo_1", TipoCampoEnum.TEXT, List.of(), null),
+                dto("campo_2", TipoCampoEnum.EMAIL, null, null)));
+
+        assertEquals(2, res.size());
+        assertEquals("campo_1", res.get(0).llave());
+        assertEquals("campo_2", res.get(1).llave());
+        assertEquals(4, res.get(0).orden());
+        assertEquals(5, res.get(1).orden());
+    }
+
+    @Test
+    void loteConLlaveDuplicadaRechazado() {
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.crearCamposEnLote(List.of(
+                        dto("duplicada", TipoCampoEnum.TEXT, null, null),
+                        dto("duplicada", TipoCampoEnum.EMAIL, null, null))));
+        assertTrue(ex.getMessage().contains("duplicada"));
+        verify(repository, never()).save(any(FormularioCampoEntity.class));
+    }
+
+    @Test
+    void loteConLlaveExistenteEnDbRechazado() {
+        when(repository.existsByLlave("existente")).thenReturn(true);
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.crearCamposEnLote(
+                        List.of(dto("existente", TipoCampoEnum.TEXT, null, null))));
+        assertTrue(ex.getMessage().contains("existente"));
+        verify(repository, never()).save(any(FormularioCampoEntity.class));
+    }
+
+    @Test
+    void loteConSelectSinOpcionesRechazado() {
+        when(repository.existsByLlave(any())).thenReturn(false);
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.crearCamposEnLote(List.of(
+                        dto("campo_ok", TipoCampoEnum.TEXT, null, null),
+                        dto("campo_sel", TipoCampoEnum.SELECT, null, null))));
+        assertTrue(ex.getMessage().contains("SELECT"));
+        verify(repository, never()).save(any(FormularioCampoEntity.class));
+    }
+
+    @Test
+    void loteConDataSourceInvalidoRechazado() {
+        when(repository.existsByLlave(any())).thenReturn(false);
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.crearCamposEnLote(
+                        List.of(dto("campo_sel", TipoCampoEnum.SELECT, List.of(), "{\"dataSource\": \"ALIENS\"}"))));
+        assertTrue(ex.getMessage().contains("ALIENS"));
+        verify(repository, never()).save(any(FormularioCampoEntity.class));
+    }
+
+    @Test
+    void loteVacioRechazado() {
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.crearCamposEnLote(List.of()));
+        assertTrue(ex.getMessage().contains("campo"));
+        verify(repository, never()).save(any(FormularioCampoEntity.class));
+    }
+
+    @Test
+    void actualizarCamposEnLoteExitoso() {
+        FormularioCampoBulkItemDTO item1 = new FormularioCampoBulkItemDTO(
+                UUID.randomUUID(), "campo_1", "Campo Uno", TipoCampoEnum.TEXT, true, null, 1, null);
+        FormularioCampoBulkItemDTO item2 = new FormularioCampoBulkItemDTO(
+                null, "campo_2", "Campo Dos", TipoCampoEnum.NUMBER, false, null, 2, null);
+
+        when(repository.findById(any())).thenReturn(Optional.empty());
+        when(repository.findByLlave(any())).thenReturn(Optional.empty());
+        when(repository.save(any(FormularioCampoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        List<FormularioCampoResponseDTO> res = service.actualizarCamposEnLote(List.of(item1, item2));
+
+        assertEquals(2, res.size());
+        assertEquals("campo_1", res.get(0).llave());
+        assertEquals("campo_2", res.get(1).llave());
     }
 }

@@ -32,14 +32,13 @@ target/
 # ==========================================
 # Environment & Sensitive Configs
 # ==========================================
+env
+.env
 *.env
 *.env.local
 *.env.*.local
 *.pem
 *.key
-src/main/resources/application.properties
-!src/main/resources/application.properties.example
-
 # ==========================================
 # OS Files
 # ==========================================

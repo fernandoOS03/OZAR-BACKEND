@@ -54,6 +54,18 @@ public class GlobalExceptionHandler {
 		return new ResponseEntity<ErrorResponse>(error, HttpStatus.NOT_FOUND);
 	}
 
+	// ========== ERROR 403 (MÓDULO DESHABILITADO) ==========
+	@ExceptionHandler(ModuleDisabledException.class)
+	public ResponseEntity<ErrorResponse> handleModuleDisabled(ModuleDisabledException ex) {
+		ErrorResponse error = new ErrorResponse(
+				HttpStatus.FORBIDDEN.value(),
+				"Módulo Deshabilitado",
+				ex.getMessage(),
+				LocalDateTime.now());
+
+		return new ResponseEntity<ErrorResponse>(error, HttpStatus.FORBIDDEN);
+	}
+
 	// ========== ERRORES INESPERADOS BUGS, 500 ==========
 	@ExceptionHandler(Exception.class)
 	public ResponseEntity<ErrorResponse> handleGlobalException(Exception ex) {
