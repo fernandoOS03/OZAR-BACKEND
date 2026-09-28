@@ -34,6 +34,7 @@ public class HistorialEscaneoService {
     private final EscaneoRepository escaneoRepository;
     private final TenantRunner tenantRunner;
 
+    @Transactional(readOnly = true)
     public List<ParticipanteHistorialDTO> obtenerHistorialEventos(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
