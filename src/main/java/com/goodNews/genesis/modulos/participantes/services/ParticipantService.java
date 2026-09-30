@@ -206,6 +206,15 @@ public class ParticipantService {
 				.toList();
 	}
 
+	public List<ParticipanteAdminDTO> listarSinHabitacion() {
+		return participantRepository.findByHabitacionIsNullWithRelations()
+				.stream()
+				.filter(p -> p.getEstadoGeneral() == com.goodNews.genesis.shared.enums.EstadoGeneralEnum.CONFIRMADO ||
+				             p.getEstadoGeneral() == com.goodNews.genesis.shared.enums.EstadoGeneralEnum.COMPLETADO)
+				.map(ParticipanteAdminDTO::new)
+				.toList();
+	}
+
 	public ParticipanteResponseDTO registrarParticipante(ParticipanteRegistroDTO dto) {
 		validarRespuestasDinamicas(dto.respuestasDinamicas());
 

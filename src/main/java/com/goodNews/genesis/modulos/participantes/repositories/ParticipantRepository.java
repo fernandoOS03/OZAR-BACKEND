@@ -33,6 +33,15 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
             """)
     List<ParticipantsEntity> findByGrupoIsNullWithRelations();
 
+    // ── Para sin-habitación: trae relaciones necesarias (pago + habitacion es null) ──
+    @Query("""
+            SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.accountPay
+            LEFT JOIN FETCH p.grupo
+            WHERE p.habitacion IS NULL
+            """)
+    List<ParticipantsEntity> findByHabitacionIsNullWithRelations();
+
     @Query(value = "SELECT EXISTS(SELECT 1 FROM participantes WHERE respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento)", nativeQuery = true)
     boolean existsByNroDocumento(@Param("nroDocumento") String nroDocumento);
 

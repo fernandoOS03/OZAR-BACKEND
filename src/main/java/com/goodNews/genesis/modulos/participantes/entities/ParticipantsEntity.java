@@ -3,7 +3,6 @@ package com.goodNews.genesis.modulos.participantes.entities;
 import com.goodNews.genesis.modulos.grupos.entities.GrupoEntity;
 import com.goodNews.genesis.modulos.hoteles.entities.HabitacionEntity;
 import com.goodNews.genesis.modulos.pagos.entities.AccountPayEntity;
-import com.goodNews.genesis.modulos.participantes.utils.CodigoViajeGenerator;
 import com.goodNews.genesis.modulos.viajes.entities.TravelInformationEntity;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
 import com.goodNews.genesis.shared.enums.EstadoGrupoEnum;
@@ -59,10 +58,6 @@ public class ParticipantsEntity {
 
 	@Column(name = "codigo_viaje", length = 5)
 	private String codigoViaje;
-
-	@Column(name = "categoria_tarifa", length = 30, nullable = false)
-	@Builder.Default
-	private String categoriaTarifa = "GENERAL";
 
 	@Enumerated(EnumType.STRING)
 	@Column(name = "estado_general", length = 30)
@@ -120,10 +115,6 @@ public class ParticipantsEntity {
 		}
 		this.createdAt = now;
 		this.updatedAt = now;
-
-		if (this.codigoViaje == null) {
-			this.codigoViaje = CodigoViajeGenerator.generar();
-		}
 	}
 
 	@PreUpdate

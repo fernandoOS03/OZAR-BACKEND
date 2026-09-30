@@ -5,6 +5,7 @@ import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
+import com.goodNews.genesis.modulos.participantes.utils.CodigoViajeGenerator;
 import com.goodNews.genesis.modulos.viajes.entities.TravelInformationEntity;
 import com.goodNews.genesis.modulos.viajes.repositories.TravelInformationRepository;
 import com.goodNews.genesis.modulos.viajes.services.ViajeService;
@@ -51,7 +52,14 @@ public class ViajesEventListener {
             return;
         }
 
-        // El evento SÍ requiere viajes → procesar datos de viaje si vienen en el DTO
+        // El evento SÍ requiere viajes → asignar código de viaje y procesar datos
+        ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
+        if (participante != null && participante.getCodigoViaje() == null) {
+            participante.setCodigoViaje(CodigoViajeGenerator.generar());
+            participantRepository.save(participante);
+            log.info("Código de viaje generado para participante {}", event.getParticipanteId());
+        }
+
         ParticipanteRegistroDTO dto = event.getDto();
 
         if (dto.viaje() != null && dto.viaje().tipoTransporte() != null) {
