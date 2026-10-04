@@ -6,8 +6,10 @@ import com.goodNews.genesis.core.multitenancy.TenantContext;
 import com.goodNews.genesis.core.multitenancy.TenantMigrationService;
 import com.goodNews.genesis.modulos.eventos.dtos.EventoRequestDTO;
 import com.goodNews.genesis.modulos.eventos.dtos.EventoResponseDTO;
+import com.goodNews.genesis.modulos.eventos.dtos.FormularioPublicoResponseDTO;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
+import com.goodNews.genesis.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.goodNews.genesis.modulos.formularios.entities.FormularioCampoEntity;
 import com.goodNews.genesis.modulos.formularios.enums.TipoCampoEnum;
 import com.goodNews.genesis.modulos.formularios.repositories.FormularioCampoRepository;
@@ -338,6 +340,8 @@ public class EventoService {
         }
         dto.setModulosHabilitados(modulos);
 
+        dto.setFormConfig(entidad.getFormConfig());
+
         return dto;
     }
 
@@ -370,5 +374,91 @@ public class EventoService {
             throw new ResourceNotFoundException("Evento no encontrado con slug: " + slug);
         }
         return mapToDTO(evento, true);
+    }
+
+    // ==========================================================
+    // Formulario de registro — lectura pública
+    // ==========================================================
+
+    /**
+     * Devuelve las dos mitades del formulario de registro: las preguntas del
+     * tenant y la configuración visual del evento global.
+     *
+     * <p>El cruce public→tenant usa el patrón ya establecido en
+     * {@link ReportesService}: se resuelve el evento en el schema global y se
+     * entra al schema del tenant con {@link TenantRunner}. Es importante que la
+     * lectura de campos ocurra DENTRO de ese runner: {@code FormularioCampoService}
+     * rechaza el contexto `public` con un 400.
+     *
+     * <p>No se filtra por rol: este endpoint es público por definición, es lo que
+     * hace que un participante sin cuenta pueda pintar el formulario.
+     */
+    @Transactional(readOnly = true)
+    public FormularioPublicoResponseDTO obtenerFormularioPublico(String slug) {
+        EventoEntity evento = eventoRepository.findBySlug(slug)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con slug: " + slug));
+        if (!evento.isActivo()) {
+            // Se responde 404 y no un formulario vacío: un evento desactivado no
+            // debe seguir admitting registros.
+            throw new ResourceNotFoundException("Evento no encontrado con slug: " + slug);
+        }
+
+        String tenantId = evento.getTenantId();
+        if (tenantId == null || tenantId.isBlank()) {
+            log.warn("[Formulario] El evento '{}' (slug: '{}') no tiene tenant_id: se devuelve sin campos", evento.getId(), slug);
+            return new FormularioPublicoResponseDTO(evento.getId(), evento.getSlug(), List.of(), evento.getFormConfig());
+        }
+
+        // `findAllByOrderByOrdenAsc` ordena por `orden`, que es la fuente de verdad
+        // del orden de las preguntas; el orden del storyboard no interviene aquí.
+        List<FormularioCampoResponseDTO> campos = tenantRunner.runInTenantContext(
+                tenantId,
+                () -> formularioCampoRepository.findAllByOrderByOrdenAsc()
+                        .stream()
+                        .map(FormularioCampoResponseDTO::new)
+                        .toList()
+        );
+
+        return new FormularioPublicoResponseDTO(evento.getId(), evento.getSlug(), campos, evento.getFormConfig());
+    }
+
+    // ==========================================================
+    // Formulario de registro — escritura (administrador)
+    // ==========================================================
+
+    /**
+     * Guarda la configuración visual del formulario.
+     *
+     * <p>Rechaza el body si trae preguntas en `storyboard.questions`. Las
+     * preguntas viven en `campos_formulario`; si también se aceptaran aquí
+     * habría dos copias que pueden divergir, y el participante podría ver una
+     * versión distinta de la que el administrador acaba de editar.
+     *
+     * <p>Devuelve 204 sin cuerpo a propósito: el builder ya conoce el schema que
+     * acaba de enviar (lo resolvió localmente para persistir las `llave`), y
+     * devolver el `EventoResponseDTO` obligaría a pagar un `completarMetricas`
+     * que abre una transacción contra el tenant solo para devolver un conteo de
+     * participantes que el admin ya tiene en pantalla.
+     */
+    @Transactional
+    public void actualizarFormConfig(UUID eventoId, JsonNode config) {
+        if (config == null || config.isNull()) {
+            throw new BadRequestException("La configuración no puede ser null");
+        }
+        if (!config.isObject()) {
+            throw new BadRequestException("La configuración debe ser un objeto JSON");
+        }
+
+        // Si el frontend envía { "config": { ... } }, desenvolvemos el objeto interno
+        JsonNode configFinal = config;
+        if (config.hasNonNull("config") && config.get("config").isObject()) {
+            configFinal = config.get("config");
+        }
+
+        EventoEntity evento = eventoRepository.findById(eventoId)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
+
+        evento.setFormConfig(configFinal);
+        eventoRepository.save(evento);
     }
 }

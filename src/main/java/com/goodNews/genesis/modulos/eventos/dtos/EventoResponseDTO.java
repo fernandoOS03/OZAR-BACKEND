@@ -1,6 +1,7 @@
 package com.goodNews.genesis.modulos.eventos.dtos;
 
 import lombok.Data;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -30,5 +31,12 @@ public class EventoResponseDTO {
 
     // Mapa de módulos habilitados con sus estados posibles
     private Map<String, List<String>> modulosHabilitados;
+
+    /**
+     * Configuración visual del formulario de registro. Solo lo visual: las
+     * preguntas no van aquí, se leen de `campos_formulario`.
+     * `null` cuando el evento nunca se configuró.
+     */
+    private JsonNode formConfig;
 
 }
