@@ -6,6 +6,9 @@ import java.util.UUID;
 public record AbonoRequestDTO(
         UUID cuentaId,
         BigDecimal montoIngresado,
-        String tipoMoneda
+        String tipoMoneda,
+        com.goodNews.genesis.shared.enums.MetodoPagoEnum metodoPago,
+        String entidadFinanciera,
+        String numeroOperacion
 ) {
 }

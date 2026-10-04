@@ -525,11 +525,12 @@ public class ReportesService {
                 Query qPagos = entityManager.createNativeQuery(
                     """
                     SELECT 
-                        COALESCE(cp.metodo_pago, 'OTROS') AS metodo,
+                        COALESCE(t.metodo_pago, 'OTROS') AS metodo,
                         CAST(COUNT(*) AS BIGINT) AS cantidad,
-                        CAST(COALESCE(SUM(cp.total_abonado), 0.0) AS DOUBLE PRECISION) AS total
-                    FROM cuenta_pago cp
-                    GROUP BY cp.metodo_pago
+                        CAST(COALESCE(SUM(t.monto), 0.0) AS DOUBLE PRECISION) AS total
+                    FROM transacciones t
+                    WHERE t.tipo = 'ABONO'
+                    GROUP BY t.metodo_pago
                     ORDER BY total DESC
                     """
                 );

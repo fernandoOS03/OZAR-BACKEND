@@ -6,9 +6,13 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
+
+import com.goodNews.genesis.modulos.pagos.models.CondicionTarifa;
 
 @Entity
 @Data
@@ -21,8 +25,9 @@ public class TarifaConfigEntity {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(name = "monto", precision = 12, scale = 2, nullable = false)
-    private BigDecimal monto;
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "precios", columnDefinition = "jsonb", nullable = false)
+    private java.util.Map<MonedasEnum, BigDecimal> precios = new java.util.HashMap<>();
 
     @Column(name = "fecha_inicio", nullable = false)
     private LocalDate fechaInicio;
@@ -30,12 +35,18 @@ public class TarifaConfigEntity {
     @Column(name = "fecha_fin", nullable = false)
     private LocalDate fechaFin;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "codigo_moneda", length = 3, nullable = false)
-    private MonedasEnum codigoMoneda;
+    @Column(name = "nombre", length = 100, nullable = false)
+    private String nombre;
 
-    @Column(name = "categoria", length = 30, nullable = false)
-    private String categoria = "GENERAL";
+    @Column(name = "es_tarifa_base", nullable = false)
+    private boolean esTarifaBase = false;
+
+    @Column(name = "prioridad")
+    private Integer prioridad = 0;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "reglas_condicionales", columnDefinition = "jsonb")
+    private java.util.List<CondicionTarifa> reglasCondicionales;
 
     @Column(name = "descripcion", columnDefinition = "TEXT")
     private String descripcion;

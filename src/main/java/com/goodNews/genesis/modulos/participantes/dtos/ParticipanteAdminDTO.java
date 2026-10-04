@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
+import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
@@ -38,7 +39,19 @@ public record ParticipanteAdminDTO(
                         UUID cuentaId,
                         BigDecimal totalAbonado,
                         BigDecimal tarifaCongelada,
-                        String cuentaMoneda) {
+                        String cuentaMoneda,
+                        List<TransaccionResumenDTO> transacciones) {
+        }
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public record TransaccionResumenDTO(
+                        UUID id,
+                        BigDecimal monto,
+                        String codigoMoneda,
+                        String metodoPago,
+                        String entidadFinanciera,
+                        String numeroOperacion,
+                        LocalDateTime fechaRegistro) {
         }
 
         @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -83,7 +96,19 @@ public record ParticipanteAdminDTO(
                                                                 : BigDecimal.ZERO,
                                                 entity.getAccountPay().getCodigoMoneda() != null
                                                                 ? entity.getAccountPay().getCodigoMoneda().name()
-                                                                : null)
+                                                                : null,
+                                                entity.getAccountPay().getTransacciones() != null
+                                                                ? entity.getAccountPay().getTransacciones().stream()
+                                                                        .map(t -> new TransaccionResumenDTO(
+                                                                                t.getId(),
+                                                                                t.getMonto(),
+                                                                                t.getCodigoMoneda(),
+                                                                                t.getMetodoPago() != null ? t.getMetodoPago().name() : null,
+                                                                                t.getEntidadFinanciera(),
+                                                                                t.getNumeroOperacion(),
+                                                                                t.getFechaRegistro()
+                                                                        )).toList()
+                                                                : java.util.Collections.emptyList())
                                                 : null,
                                 entity.getGrupo() != null ? new GrupoResumenDTO(
                                                 entity.getGrupo().getId(),
