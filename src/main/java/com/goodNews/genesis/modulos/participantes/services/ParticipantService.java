@@ -2,6 +2,7 @@ package com.goodNews.genesis.modulos.participantes.services;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -70,7 +71,9 @@ public class ParticipantService {
 
 			boolean esCampoDocumento = tipo == TipoCampoEnum.DOCUMENTO
 					|| (reglas != null && reglas.has("dataSource")
-						&& "DOCUMENTO".equals(reglas.get("dataSource").asText()));
+						&& ("DOCUMENTO".equalsIgnoreCase(reglas.get("dataSource").asText())
+							|| "TIPOS_DOCUMENTO".equalsIgnoreCase(reglas.get("dataSource").asText())
+							|| "DOCUMENTOS".equalsIgnoreCase(reglas.get("dataSource").asText())));
 			if (esCampoDocumento) {
 				validarDocumento(respuestas, campo.getEtiqueta());
 				continue;
@@ -88,16 +91,16 @@ public class ParticipantService {
 				String valorStr = valor.toString();
 
 				if (tipo == TipoCampoEnum.SELECT || tipo == TipoCampoEnum.RADIO) {
-					List<String> opciones = campo.getOpciones();
-					if (opciones != null && !opciones.isEmpty()) {
+					List<String> opciones = extraerOpcionesValidas(campo.getOpciones());
+					if (!opciones.isEmpty()) {
 						boolean opcionValida = opciones.stream().anyMatch(op -> op.equalsIgnoreCase(valorStr));
 						if (!opcionValida) {
 							throw new BadRequestException("El valor '" + valorStr + "' no es una opción válida para '" + campo.getEtiqueta() + "'.");
 						}
 					}
 				} else if (tipo == TipoCampoEnum.CHECKBOX) {
-					List<String> opciones = campo.getOpciones();
-					if (opciones != null && !opciones.isEmpty()) {
+					List<String> opciones = extraerOpcionesValidas(campo.getOpciones());
+					if (!opciones.isEmpty()) {
 						if (valor instanceof Collection) {
 							Collection<?> col = (Collection<?>) valor;
 							for (Object item : col) {
@@ -115,7 +118,12 @@ public class ParticipantService {
 				}
 
 				if (reglas != null && !reglas.isNull()) {
-					String errMsg = reglas.has("errorMessage") ? reglas.get("errorMessage").asText() : null;
+					String errMsg = null;
+					if (reglas.hasNonNull("errorMessage")) {
+						errMsg = reglas.get("errorMessage").asText();
+					} else if (reglas.hasNonNull("mensajeError")) {
+						errMsg = reglas.get("mensajeError").asText();
+					}
 					if (errMsg == null || errMsg.trim().isEmpty()) {
 						errMsg = "El valor del campo '" + campo.getEtiqueta() + "' no cumple con las reglas de validación.";
 					}
@@ -134,8 +142,13 @@ public class ParticipantService {
 						}
 					}
 
-					if (reglas.has("pattern")) {
-						String patternStr = reglas.get("pattern").asText();
+					String patternStr = null;
+					if (reglas.hasNonNull("pattern")) {
+						patternStr = reglas.get("pattern").asText();
+					} else if (reglas.hasNonNull("regex")) {
+						patternStr = reglas.get("regex").asText();
+					}
+					if (patternStr != null && !patternStr.isBlank()) {
 						try {
 							if (!Pattern.matches(patternStr, valorStr)) {
 								throw new BadRequestException(errMsg);
@@ -168,6 +181,41 @@ public class ParticipantService {
 				}
 			}
 		}
+	}
+
+	private List<String> extraerOpcionesValidas(JsonNode opcionesNode) {
+		if (opcionesNode == null || opcionesNode.isNull() || opcionesNode.isEmpty()) {
+			return List.of();
+		}
+		List<String> lista = new ArrayList<>();
+		if (opcionesNode.isArray()) {
+			for (JsonNode item : opcionesNode) {
+				if (item.isTextual()) {
+					lista.add(item.asText());
+				} else if (item.isObject()) {
+					if (item.hasNonNull("value")) {
+						lista.add(item.get("value").asText());
+					}
+					if (item.hasNonNull("label")) {
+						lista.add(item.get("label").asText());
+					}
+				}
+			}
+		} else if (opcionesNode.isObject()) {
+			if (opcionesNode.has("columnas") && opcionesNode.get("columnas").isArray()) {
+				for (JsonNode col : opcionesNode.get("columnas")) {
+					if (col.isTextual()) lista.add(col.asText());
+					else if (col.hasNonNull("value")) lista.add(col.get("value").asText());
+				}
+			}
+			if (opcionesNode.has("columns") && opcionesNode.get("columns").isArray()) {
+				for (JsonNode col : opcionesNode.get("columns")) {
+					if (col.isTextual()) lista.add(col.asText());
+					else if (col.hasNonNull("value")) lista.add(col.get("value").asText());
+				}
+			}
+		}
+		return lista;
 	}
 
 	private void validarDocumento(Map<String, Object> respuestas, String etiqueta) {

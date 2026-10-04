@@ -1,6 +1,7 @@
 package com.goodNews.genesis.modulos.formularios.entities;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.goodNews.genesis.modulos.formularios.enums.TipoCampoEnum;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -55,8 +56,7 @@ public class FormularioCampoEntity {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
-    @Builder.Default
-    private List<String> opciones = new ArrayList<>();
+    private JsonNode opciones;
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "reglas_validacion", columnDefinition = "jsonb")
@@ -71,4 +71,30 @@ public class FormularioCampoEntity {
     @Column(name = "es_esencial", nullable = false)
     @Builder.Default
     private Boolean esEsencial = false;
+
+    public void setOpciones(List<String> opcionesList) {
+        if (opcionesList == null) {
+            this.opciones = null;
+        } else {
+            ObjectMapper mapper = new ObjectMapper();
+            this.opciones = mapper.valueToTree(opcionesList);
+        }
+    }
+
+    public void setOpciones(JsonNode opcionesNode) {
+        this.opciones = opcionesNode;
+    }
+
+    public List<String> getOpcionesComoLista() {
+        if (opciones == null || !opciones.isArray()) {
+            return List.of();
+        }
+        List<String> list = new ArrayList<>();
+        for (JsonNode item : opciones) {
+            if (item.isTextual()) {
+                list.add(item.asText());
+            }
+        }
+        return list;
+    }
 }

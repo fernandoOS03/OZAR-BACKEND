@@ -17,6 +17,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.multitenancy.TenantMigrationService;
@@ -193,5 +194,46 @@ class ParticipantServiceValidacionDinamicaTest {
         Map<String, Object> respuestas = new HashMap<>();
         respuestas.put("fechaNacimiento", "2999-01-01");
         assertThrows(BadRequestException.class, () -> validar(respuestas, fecha));
+    }
+
+    // ── Validaciones regex (tanto 'pattern' como 'regex') ──
+
+    @Test
+    void regexValidoPasa() throws Exception {
+        FormularioCampoEntity campoCodigo = campo("codigo_postal", TipoCampoEnum.TEXT, true, null,
+                "{\"regex\": \"^[0-9]{5}$\", \"errorMessage\": \"Debe tener 5 dígitos\"}");
+
+        assertDoesNotThrow(() -> validar(Map.of("codigo_postal", "15001"), campoCodigo));
+    }
+
+    @Test
+    void regexInvalidoEsRechazadoConMensajePersonalizado() throws Exception {
+        FormularioCampoEntity campoCodigo = campo("codigo_postal", TipoCampoEnum.TEXT, true, null,
+                "{\"regex\": \"^[0-9]{5}$\", \"errorMessage\": \"Debe tener 5 dígitos\"}");
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> validar(Map.of("codigo_postal", "ABC"), campoCodigo));
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getMessage().contains("Debe tener 5 dígitos"));
+    }
+
+    // ── Opciones compuestas como objetos (value / label) ──
+
+    @Test
+    void opcionesComoObjetosLabelValueSonAceptadas() throws Exception {
+        JsonNode opcionesJson = objectMapper.readTree("""
+                [
+                    {"label": "Opción A", "value": "A"},
+                    {"label": "Opción B", "value": "B"}
+                ]
+                """);
+        FormularioCampoEntity campoSelect = new FormularioCampoEntity();
+        campoSelect.setLlave("preferencia");
+        campoSelect.setEtiqueta("Preferencia");
+        campoSelect.setTipo(TipoCampoEnum.SELECT);
+        campoSelect.setRequerido(true);
+        campoSelect.setOpciones(opcionesJson);
+
+        assertDoesNotThrow(() -> validar(Map.of("preferencia", "A"), campoSelect));
+        assertDoesNotThrow(() -> validar(Map.of("preferencia", "Opción B"), campoSelect));
     }
 }

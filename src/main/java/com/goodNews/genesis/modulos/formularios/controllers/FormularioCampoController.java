@@ -55,8 +55,8 @@ public class FormularioCampoController {
     // ==========================================================
     @PostMapping("/bulk")
     public ResponseEntity<List<FormularioCampoResponseDTO>> crearCamposEnLote(
-            @RequestBody List<@Valid FormularioCampoRequestDTO> dtos) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(service.crearCamposEnLote(dtos));
+            @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.actualizarCamposEnLote(dtos));
     }
 
     // ==========================================================
@@ -69,11 +69,19 @@ public class FormularioCampoController {
     }
 
     // ==========================================================
-    // 4. ENDPOINT : Actualizar configuración de un campo dinámico por ID
+    // 3.1 ENDPOINT : Obtener un campo por ID o Llave
+    // ==========================================================
+    @GetMapping("/{id}")
+    public ResponseEntity<FormularioCampoResponseDTO> obtenerCampoPorId(@PathVariable String id) {
+        return ResponseEntity.ok(service.obtenerCampoPorId(id));
+    }
+
+    // ==========================================================
+    // 4. ENDPOINT : Actualizar configuración de un campo dinámico por ID o ID temporal
     // ==========================================================
     @PutMapping("/{id}")
     public ResponseEntity<FormularioCampoResponseDTO> actualizarCampo(
-            @PathVariable UUID id,
+            @PathVariable String id,
             @Valid @RequestBody FormularioCampoRequestDTO dto) {
         return ResponseEntity.ok(service.actualizarCampo(id, dto));
     }
@@ -95,11 +103,10 @@ public class FormularioCampoController {
     }
 
     // ==========================================================
-    // 5. ENDPOINT : Eliminar un campo del formulario (no permite eliminar
-    // esenciales)
+    // 5. ENDPOINT : Eliminar un campo del formulario (no permite eliminar esenciales)
     // ==========================================================
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> eliminarCampo(@PathVariable UUID id) {
+    public ResponseEntity<Void> eliminarCampo(@PathVariable String id) {
         service.eliminarCampo(id);
         return ResponseEntity.noContent().build();
     }
@@ -108,8 +115,8 @@ public class FormularioCampoController {
     // 6. ENDPOINT : Reordenar la lista de campos del formulario
     // ==========================================================
     @PostMapping("/reorder")
-    public ResponseEntity<Void> reordenarCampos(@RequestBody Map<String, List<UUID>> body) {
-        service.reordenarCampos(body.getOrDefault("ids", List.of()));
+    public ResponseEntity<Void> reordenarCampos(@RequestBody Map<String, List<String>> body) {
+        service.reordenarCamposPorString(body.getOrDefault("ids", List.of()));
         return ResponseEntity.ok().build();
     }
 }

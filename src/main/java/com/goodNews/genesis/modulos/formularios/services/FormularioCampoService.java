@@ -77,6 +77,21 @@ public class FormularioCampoService {
         return lista;
     }
 
+    public FormularioCampoResponseDTO obtenerCampoPorId(String idStr) {
+        requireTenantContext();
+        UUID uuid = parseUuidSeguro(idStr);
+        Optional<FormularioCampoEntity> opt = Optional.empty();
+        if (uuid != null) {
+            opt = repository.findById(uuid);
+        }
+        if (opt.isEmpty()) {
+            opt = repository.findByLlave(idStr);
+        }
+        FormularioCampoEntity entity = opt
+                .orElseThrow(() -> new ResourceNotFoundException("Campo no encontrado: " + idStr));
+        return new FormularioCampoResponseDTO(entity);
+    }
+
     public List<FormularioCampoResponseDTO> crearDesdePlantilla(String modulo) {
         requireTenantContext();
         String moduloNormalizado = (modulo == null ? "" : modulo).trim().toUpperCase();
@@ -87,7 +102,7 @@ public class FormularioCampoService {
 
         int siguienteOrden = 1;
         FormularioCampoEntity ultimo = repository.findTopByOrderByOrdenDesc();
-        if (ultimo != null) {
+        if (ultimo != null && ultimo.getOrden() != null) {
             siguienteOrden = ultimo.getOrden() + 1;
         }
 
@@ -102,7 +117,7 @@ public class FormularioCampoService {
             entity.setEtiqueta(plantilla.getEtiqueta());
             entity.setTipo(plantilla.getTipo());
             entity.setRequerido(Boolean.TRUE.equals(plantilla.getRequerido()));
-            entity.setOpciones(opcionesDePlantilla(plantilla.getOpciones()));
+            entity.setOpciones(plantilla.getOpciones());
             entity.setOrden(siguienteOrden++);
             entity.setReglasValidacion(plantilla.getReglasValidacion());
             entity.setEsEsencial(false);
@@ -113,19 +128,6 @@ public class FormularioCampoService {
         invalidarCache();
         log.info("Se crearon {} campos desde la plantilla '{}'.", creados.size(), moduloNormalizado);
         return creados;
-    }
-
-    private List<String> opcionesDePlantilla(JsonNode opciones) {
-        if (opciones == null || !opciones.isArray()) {
-            return null;
-        }
-        List<String> lista = new ArrayList<>();
-        opciones.forEach(nodo -> {
-            if (nodo.isTextual()) {
-                lista.add(nodo.asText());
-            }
-        });
-        return lista.isEmpty() ? null : lista;
     }
 
     public FormularioCampoResponseDTO crearCampo(FormularioCampoRequestDTO dto) {
@@ -144,7 +146,7 @@ public class FormularioCampoService {
         entity.setOpciones(dto.opciones());
         entity.setOrden(dto.orden());
         entity.setReglasValidacion(dto.reglasValidacion());
-        entity.setEsEsencial(false);
+        entity.setEsEsencial(Boolean.TRUE.equals(dto.esEsencial()));
 
         FormularioCampoEntity guardado = repository.save(entity);
         invalidarCache();
@@ -170,7 +172,7 @@ public class FormularioCampoService {
 
         int siguienteOrden = 1;
         FormularioCampoEntity ultimo = repository.findTopByOrderByOrdenDesc();
-        if (ultimo != null) {
+        if (ultimo != null && ultimo.getOrden() != null) {
             siguienteOrden = ultimo.getOrden() + 1;
         }
 
@@ -184,7 +186,7 @@ public class FormularioCampoService {
             entity.setOpciones(dto.opciones());
             entity.setOrden(siguienteOrden++);
             entity.setReglasValidacion(dto.reglasValidacion());
-            entity.setEsEsencial(false);
+            entity.setEsEsencial(Boolean.TRUE.equals(dto.esEsencial()));
 
             creados.add(new FormularioCampoResponseDTO(repository.save(entity)));
         }
@@ -195,21 +197,52 @@ public class FormularioCampoService {
     }
 
     public FormularioCampoResponseDTO actualizarCampo(UUID id, FormularioCampoRequestDTO dto) {
-        FormularioCampoEntity entity = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Campo no encontrado"));
+        return actualizarCampo(id != null ? id.toString() : null, dto);
+    }
 
+    public FormularioCampoResponseDTO actualizarCampo(String idStr, FormularioCampoRequestDTO dto) {
+        requireTenantContext();
         validarOpcionesSegunTipo(dto.tipo(), dto.opciones(), dto.reglasValidacion());
 
-        if (!entity.getLlave().equals(dto.llave()) && repository.existsByLlave(dto.llave())) {
-            throw new BadRequestException("Ya existe un campo con la llave: " + dto.llave() + " en este evento.");
+        Optional<FormularioCampoEntity> optEntity = Optional.empty();
+        UUID uuid = parseUuidSeguro(idStr);
+        if (uuid != null) {
+            optEntity = repository.findById(uuid);
         }
+        if (optEntity.isEmpty() && dto.llave() != null && !dto.llave().isBlank()) {
+            optEntity = repository.findByLlave(dto.llave());
+        }
+
+        FormularioCampoEntity entity;
+        if (optEntity.isPresent()) {
+            entity = optEntity.get();
+            if (!entity.getLlave().equals(dto.llave()) && repository.existsByLlave(dto.llave())) {
+                throw new BadRequestException("Ya existe un campo con la llave: " + dto.llave() + " en este evento.");
+            }
+        } else {
+            // Si el campo aún no existe en DB (ej: campo nuevo creado con id temporal en frontend), lo creamos (upsert)
+            if (repository.existsByLlave(dto.llave())) {
+                throw new BadRequestException("Ya existe un campo con la llave: " + dto.llave() + " en este evento.");
+            }
+            entity = new FormularioCampoEntity();
+            entity.setEsEsencial(Boolean.TRUE.equals(dto.esEsencial()));
+        }
+
         entity.setLlave(dto.llave());
         entity.setTipo(dto.tipo());
         entity.setEtiqueta(dto.etiqueta());
         entity.setRequerido(dto.requerido());
         entity.setOpciones(dto.opciones());
-        entity.setOrden(dto.orden());
+        if (dto.orden() != null) {
+            entity.setOrden(dto.orden());
+        } else if (entity.getOrden() == null || entity.getOrden() == 0) {
+            FormularioCampoEntity ultimo = repository.findTopByOrderByOrdenDesc();
+            entity.setOrden(ultimo != null && ultimo.getOrden() != null ? ultimo.getOrden() + 1 : 1);
+        }
         entity.setReglasValidacion(dto.reglasValidacion());
+        if (dto.esEsencial() != null) {
+            entity.setEsEsencial(dto.esEsencial());
+        }
 
         FormularioCampoEntity actualizado = repository.save(entity);
         invalidarCache();
@@ -240,8 +273,9 @@ public class FormularioCampoService {
         for (FormularioCampoBulkItemDTO dto : dtos) {
             Optional<FormularioCampoEntity> optEntity = Optional.empty();
 
-            if (dto.id() != null) {
-                optEntity = repository.findById(dto.id());
+            UUID uuid = dto.getUuid();
+            if (uuid != null) {
+                optEntity = repository.findById(uuid);
             }
             if (optEntity.isEmpty()) {
                 optEntity = repository.findByLlave(dto.llave());
@@ -252,7 +286,11 @@ public class FormularioCampoService {
                 entity = optEntity.get();
             } else {
                 entity = new FormularioCampoEntity();
-                entity.setEsEsencial(false);
+                entity.setEsEsencial(Boolean.TRUE.equals(dto.esEsencial()));
+            }
+
+            if (dto.esEsencial() != null) {
+                entity.setEsEsencial(dto.esEsencial());
             }
 
             entity.setLlave(dto.llave());
@@ -273,44 +311,94 @@ public class FormularioCampoService {
     }
 
     public void reordenarCampos(List<UUID> ids) {
+        if (ids == null) return;
+        reordenarCamposPorString(ids.stream().map(UUID::toString).toList());
+    }
+
+    public void reordenarCamposPorString(List<String> ids) {
         if (ids == null || ids.isEmpty()) {
             return;
         }
         int orden = 1;
-        for (UUID id : ids) {
-            Optional<FormularioCampoEntity> opt = repository.findById(id);
+        for (String idStr : ids) {
+            if (idStr == null || idStr.isBlank()) continue;
+            UUID uuid = parseUuidSeguro(idStr);
+            Optional<FormularioCampoEntity> opt = Optional.empty();
+            if (uuid != null) {
+                opt = repository.findById(uuid);
+            }
+            if (opt.isEmpty()) {
+                opt = repository.findByLlave(idStr);
+            }
             if (opt.isPresent()) {
-                opt.get().setOrden(orden++);
-                repository.save(opt.get());
+                FormularioCampoEntity campo = opt.get();
+                campo.setOrden(orden++);
+                repository.save(campo);
             }
         }
         invalidarCache();
     }
 
     public void eliminarCampo(UUID id) {
-        FormularioCampoEntity entity = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Campo no encontrado"));
-
-        repository.delete(entity);
-        invalidarCache();
-        log.info("Campo dinámico '{}' eliminado.", entity.getLlave());
+        eliminarCampo(id != null ? id.toString() : null);
     }
 
-    private static final Set<String> DATASOURCES_VALIDOS = Set.of("COUNTRIES", "TIPOS_DOCUMENTO",
-            "DOCUMENTO");
+    public void eliminarCampo(String idStr) {
+        requireTenantContext();
+        if (idStr == null || idStr.isBlank()) {
+            return;
+        }
+        UUID uuid = parseUuidSeguro(idStr);
+        Optional<FormularioCampoEntity> opt = Optional.empty();
+        if (uuid != null) {
+            opt = repository.findById(uuid);
+        }
+        if (opt.isEmpty()) {
+            opt = repository.findByLlave(idStr);
+        }
+        if (opt.isPresent()) {
+            FormularioCampoEntity entity = opt.get();
+            if (Boolean.TRUE.equals(entity.getEsEsencial())) {
+                throw new BadRequestException("No se puede eliminar un campo esencial del formulario.");
+            }
+            repository.delete(entity);
+            invalidarCache();
+            log.info("Campo dinámico '{}' eliminado.", entity.getLlave());
+        } else {
+            log.info("Campo con id/llave '{}' no encontrado en BD para eliminar; operación idempotente completada.", idStr);
+        }
+    }
 
-    private void validarOpcionesSegunTipo(TipoCampoEnum tipo, List<String> opciones,
+    private UUID parseUuidSeguro(String idStr) {
+        if (idStr == null || idStr.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(idStr.trim());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static final Set<String> DATASOURCES_VALIDOS = Set.of(
+            "COUNTRIES", "PAISES", "TIPOS_DOCUMENTO", "DOCUMENTO", "DOCUMENTOS", "CATALOGO");
+
+    private void validarOpcionesSegunTipo(TipoCampoEnum tipo, JsonNode opciones,
             JsonNode reglasValidacion) {
         if (reglasValidacion != null && reglasValidacion.has("dataSource")) {
             String dataSource = reglasValidacion.get("dataSource").asText();
-            if (!DATASOURCES_VALIDOS.contains(dataSource)) {
+            String dsNormalizado = dataSource == null ? "" : dataSource.trim().toUpperCase();
+            if (!DATASOURCES_VALIDOS.contains(dsNormalizado)) {
                 throw new BadRequestException("El dataSource '" + dataSource + "' no es válido.");
             }
             return;
         }
 
         if (tipo == TipoCampoEnum.SELECT || tipo == TipoCampoEnum.RADIO) {
-            if (opciones == null || opciones.isEmpty()) {
+            if (opciones == null || opciones.isNull() || opciones.isEmpty()) {
+                throw new BadRequestException("Los campos de tipo SELECT o RADIO deben tener al menos una opción.");
+            }
+            if (opciones.isArray() && opciones.isEmpty()) {
                 throw new BadRequestException("Los campos de tipo SELECT o RADIO deben tener al menos una opción.");
             }
         }
