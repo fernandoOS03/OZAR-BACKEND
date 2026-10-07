@@ -1,14 +1,17 @@
 package com.goodNews.genesis.modulos.usuarios.controllers;
 
 import com.goodNews.genesis.core.config.ApiRoutes;
+import com.goodNews.genesis.modulos.usuarios.dtos.UserListResponse;
 import com.goodNews.genesis.modulos.usuarios.dtos.UserRegisterRequest;
 import com.goodNews.genesis.modulos.auth.dtos.UserResponse;
 import com.goodNews.genesis.modulos.usuarios.services.UserService;
 
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -38,7 +41,15 @@ public class UserController {
     }
 
     // ==========================================================
-    // 2. ENDPOINT ADMIN : Cambiar estado de un usuario (ej. Activar/Inactivar)
+    // 2. ENDPOINT ADMIN : Listar usuarios
+    // ==========================================================
+    @GetMapping
+    public ResponseEntity<List<UserListResponse>> listarUsuarios() {
+        return ResponseEntity.ok(userService.listarUsuarios());
+    }
+
+    // ==========================================================
+    // 3. ENDPOINT ADMIN : Cambiar estado de un usuario (ej. Activar/Inactivar)
     // Requiere rol ROLE_ADMIN.
     // ==========================================================
     @PatchMapping("/{id}/estado")

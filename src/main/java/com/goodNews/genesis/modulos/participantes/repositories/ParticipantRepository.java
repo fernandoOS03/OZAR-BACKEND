@@ -15,20 +15,25 @@ import java.util.UUID;
 public interface ParticipantRepository extends JpaRepository<ParticipantsEntity, UUID> {
 
     // ── OPTIMIZADO: Un solo JOIN FETCH elimina el N+1 en travelInformation,
-    //    accountPay, grupo y habitacion. Sin esto, cada participante genera 4 SELECTs lazy. ──
+    //    accountPay, grupo (con maestro) y habitacion (con hotel). ──
     @Query("""
             SELECT p FROM ParticipantsEntity p
             LEFT JOIN FETCH p.travelInformation
             LEFT JOIN FETCH p.accountPay
-            LEFT JOIN FETCH p.grupo
-            LEFT JOIN FETCH p.habitacion
+            LEFT JOIN FETCH p.grupo g
+            LEFT JOIN FETCH g.maestro
+            LEFT JOIN FETCH p.habitacion h
+            LEFT JOIN FETCH h.hotel
             """)
     List<ParticipantsEntity> findAllWithRelations();
 
     // ── Para sin-grupo: trae solo las relaciones necesarias (pago + grupo es null) ──
     @Query("""
             SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.travelInformation
             LEFT JOIN FETCH p.accountPay
+            LEFT JOIN FETCH p.habitacion h
+            LEFT JOIN FETCH h.hotel
             WHERE p.grupo IS NULL
             """)
     List<ParticipantsEntity> findByGrupoIsNullWithRelations();
@@ -36,8 +41,10 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     // ── Para sin-habitación: trae relaciones necesarias (pago + habitacion es null) ──
     @Query("""
             SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.travelInformation
             LEFT JOIN FETCH p.accountPay
-            LEFT JOIN FETCH p.grupo
+            LEFT JOIN FETCH p.grupo g
+            LEFT JOIN FETCH g.maestro
             WHERE p.habitacion IS NULL
             """)
     List<ParticipantsEntity> findByHabitacionIsNullWithRelations();

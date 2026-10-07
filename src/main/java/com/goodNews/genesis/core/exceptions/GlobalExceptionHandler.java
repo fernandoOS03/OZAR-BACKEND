@@ -28,6 +28,18 @@ public class GlobalExceptionHandler {
 		return new ResponseEntity<ErrorResponse>(error, HttpStatus.BAD_REQUEST);
 	}
 
+	// ========== ERROR 422 (UNPROCESSABLE ENTITY) ==========
+	@ExceptionHandler(UnprocessableEntityException.class)
+	public ResponseEntity<ErrorResponse> handleUnprocessableEntity(UnprocessableEntityException ex) {
+		ErrorResponse error = new ErrorResponse(
+				HttpStatus.UNPROCESSABLE_ENTITY.value(),
+				"Unprocessable Entity",
+				ex.getMessage(),
+				LocalDateTime.now());
+
+		return new ResponseEntity<ErrorResponse>(error, HttpStatus.UNPROCESSABLE_ENTITY);
+	}
+
 	// ========== ERROR DE VALIDACIÓN (400) ==========
 	@ExceptionHandler(MethodArgumentNotValidException.class)
 	public ResponseEntity<ErrorResponse> handleValidationException(MethodArgumentNotValidException ex) {

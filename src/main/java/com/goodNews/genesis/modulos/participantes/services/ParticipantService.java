@@ -1,9 +1,11 @@
 package com.goodNews.genesis.modulos.participantes.services;
 
+import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -66,6 +68,17 @@ public class ParticipantService {
 		
 		for (FormularioCampoEntity campo : campos) {
 			String llave = campo.getLlave();
+
+			// 1. Evaluar si el campo está activo/visible según sus reglas condicionales
+			if (!esCampoVisible(campo, respuestas)) {
+				// Si no es visible, eliminamos cualquier dato residual y no validamos obligatoriedad
+				try {
+					respuestas.remove(llave);
+				} catch (UnsupportedOperationException ignored) {
+				}
+				continue;
+			}
+
 			TipoCampoEnum tipo = campo.getTipo();
 			JsonNode reglas = campo.getReglasValidacion();
 
@@ -90,10 +103,14 @@ public class ParticipantService {
 			if (valor != null && !valor.toString().trim().isEmpty()) {
 				String valorStr = valor.toString();
 
-				if (tipo == TipoCampoEnum.SELECT || tipo == TipoCampoEnum.RADIO) {
+				boolean esDataSourceCountries = reglas != null && reglas.has("dataSource")
+						&& "COUNTRIES".equalsIgnoreCase(reglas.get("dataSource").asText());
+
+				if (!esDataSourceCountries && (tipo == TipoCampoEnum.SELECT || tipo == TipoCampoEnum.RADIO)) {
 					List<String> opciones = extraerOpcionesValidas(campo.getOpciones());
 					if (!opciones.isEmpty()) {
-						boolean opcionValida = opciones.stream().anyMatch(op -> op.equalsIgnoreCase(valorStr));
+						String valorNorm = normalizarTexto(valorStr);
+						boolean opcionValida = opciones.stream().anyMatch(op -> normalizarTexto(op).equals(valorNorm));
 						if (!opcionValida) {
 							throw new BadRequestException("El valor '" + valorStr + "' no es una opción válida para '" + campo.getEtiqueta() + "'.");
 						}
@@ -104,12 +121,16 @@ public class ParticipantService {
 						if (valor instanceof Collection) {
 							Collection<?> col = (Collection<?>) valor;
 							for (Object item : col) {
-								if (item != null && opciones.stream().noneMatch(op -> op.equalsIgnoreCase(item.toString()))) {
-									throw new BadRequestException("El valor '" + item + "' no es una opción válida para '" + campo.getEtiqueta() + "'.");
+								if (item != null) {
+									String itemNorm = normalizarTexto(item.toString());
+									if (opciones.stream().noneMatch(op -> normalizarTexto(op).equals(itemNorm))) {
+										throw new BadRequestException("El valor '" + item + "' no es una opción válida para '" + campo.getEtiqueta() + "'.");
+									}
 								}
 							}
 						} else {
-							boolean opcionValida = opciones.stream().anyMatch(op -> op.equalsIgnoreCase(valorStr));
+							String valorNorm = normalizarTexto(valorStr);
+							boolean opcionValida = opciones.stream().anyMatch(op -> normalizarTexto(op).equals(valorNorm));
 							if (!opcionValida) {
 								throw new BadRequestException("El valor '" + valorStr + "' no es una opción válida para '" + campo.getEtiqueta() + "'.");
 							}
@@ -154,10 +175,11 @@ public class ParticipantService {
 								throw new BadRequestException(errMsg);
 							}
 						} catch (PatternSyntaxException e) {
+							throw new BadRequestException("Regla de validación regex inválida para el campo '" + campo.getEtiqueta() + "': " + e.getMessage());
 						}
 					}
 
-					if (reglas.has("dataSource") && "COUNTRIES".equals(reglas.get("dataSource").asText())) {
+					if (reglas.has("dataSource") && "COUNTRIES".equalsIgnoreCase(reglas.get("dataSource").asText())) {
 						if (!catalogoService.esPaisValido(valorStr)) {
 							throw new BadRequestException("El valor '" + valorStr + "' no es un país válido para '" + campo.getEtiqueta() + "'.");
 						}
@@ -238,6 +260,136 @@ public class ParticipantService {
 		}
 	}
 
+	private boolean esCampoVisible(FormularioCampoEntity campo, Map<String, Object> respuestas) {
+		JsonNode reglas = campo.getReglasValidacion();
+		if (reglas == null || reglas.isNull()) {
+			return true;
+		}
+
+		JsonNode condicion = reglas.get("condicion");
+		if (condicion == null || condicion.isNull()) {
+			condicion = reglas.get("condition");
+		}
+		if (condicion == null || condicion.isNull()) {
+			return true;
+		}
+
+		String campoPadre = null;
+		if (condicion.hasNonNull("campoPadreLlave")) {
+			campoPadre = condicion.get("campoPadreLlave").asText();
+		} else if (condicion.hasNonNull("parentFieldKey")) {
+			campoPadre = condicion.get("parentFieldKey").asText();
+		}
+
+		if (campoPadre == null || campoPadre.isBlank()) {
+			return true;
+		}
+
+		Object valorPadre = respuestas.get(campoPadre);
+		if (valorPadre == null || valorPadre.toString().trim().isEmpty()) {
+			return false;
+		}
+
+		String operador = "EQUALS";
+		if (condicion.hasNonNull("operador")) {
+			operador = condicion.get("operador").asText();
+		} else if (condicion.hasNonNull("operator")) {
+			operador = condicion.get("operator").asText();
+		}
+
+		String valorEsperado = "";
+		if (condicion.hasNonNull("valorEsperado")) {
+			valorEsperado = condicion.get("valorEsperado").asText();
+		} else if (condicion.hasNonNull("expectedValue")) {
+			valorEsperado = condicion.get("expectedValue").asText();
+		}
+
+		return evaluarCondicion(operador, valorPadre, valorEsperado, condicion);
+	}
+
+	private boolean evaluarCondicion(String operador, Object valorPadre, String valorEsperado, JsonNode condicion) {
+		String op = operador != null ? operador.trim().toUpperCase() : "EQUALS";
+		String esperadoNorm = normalizarTexto(valorEsperado);
+
+		switch (op) {
+			case "EQUALS":
+			case "EQUAL":
+			case "EQ":
+				return matchEquals(valorPadre, esperadoNorm);
+
+			case "NOT_EQUALS":
+			case "NOT_EQUAL":
+			case "NEQ":
+				return !matchEquals(valorPadre, esperadoNorm);
+
+			case "CONTAINS":
+				return matchContains(valorPadre, esperadoNorm);
+
+			case "NOT_CONTAINS":
+				return !matchContains(valorPadre, esperadoNorm);
+
+			case "IN":
+				return matchIn(valorPadre, esperadoNorm, condicion);
+
+			case "NOT_IN":
+				return !matchIn(valorPadre, esperadoNorm, condicion);
+
+			default:
+				return matchEquals(valorPadre, esperadoNorm);
+		}
+	}
+
+	private boolean matchEquals(Object valorPadre, String esperadoNorm) {
+		if (valorPadre == null) return false;
+		if (valorPadre instanceof Collection<?> col) {
+			return col.stream().anyMatch(item -> item != null && normalizarTexto(item.toString()).equals(esperadoNorm));
+		}
+		return normalizarTexto(valorPadre.toString()).equals(esperadoNorm);
+	}
+
+	private boolean matchContains(Object valorPadre, String esperadoNorm) {
+		if (valorPadre == null) return false;
+		if (valorPadre instanceof Collection<?> col) {
+			return col.stream().anyMatch(item -> item != null && normalizarTexto(item.toString()).contains(esperadoNorm));
+		}
+		return normalizarTexto(valorPadre.toString()).contains(esperadoNorm);
+	}
+
+	private boolean matchIn(Object valorPadre, String esperadoNorm, JsonNode condicion) {
+		if (valorPadre == null) return false;
+		String padreNorm = normalizarTexto(valorPadre.toString());
+
+		JsonNode valoresArray = condicion.get("valoresEsperados");
+		if (valoresArray == null || !valoresArray.isArray()) {
+			valoresArray = condicion.get("expectedValues");
+		}
+		if (valoresArray != null && valoresArray.isArray()) {
+			for (JsonNode item : valoresArray) {
+				if (item != null && normalizarTexto(item.asText()).equals(padreNorm)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		if (!esperadoNorm.isEmpty()) {
+			String[] split = esperadoNorm.split(",");
+			for (String part : split) {
+				if (normalizarTexto(part).equals(padreNorm)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private String normalizarTexto(String str) {
+		if (str == null) return "";
+		return Normalizer.normalize(str.trim(), Normalizer.Form.NFD)
+				.replaceAll("\\p{M}", "")
+				.toLowerCase();
+	}
+
 	public List<ParticipanteAdminDTO> listarTodos() {
 		return participantRepository.findAllWithRelations()
 				.stream()
@@ -264,19 +416,24 @@ public class ParticipantService {
 	}
 
 	public ParticipanteResponseDTO registrarParticipante(ParticipanteRegistroDTO dto) {
-		validarRespuestasDinamicas(dto.respuestasDinamicas());
+		Map<String, Object> respuestas = dto.respuestasDinamicas() != null
+				? new HashMap<>(dto.respuestasDinamicas())
+				: new HashMap<>();
+
+		validarRespuestasDinamicas(respuestas);
 
 		if (Boolean.TRUE.equals(dto.origenAdmin()) && securityHelper.getCurrentUser() == null) {
 			throw new BadRequestException("Usuario no autenticado");
 		}
 
-		String nroDoc = (String) dto.respuestasDinamicas().get("nroDocumento");
+		String nroDoc = (String) respuestas.get("nroDocumento");
 		if (nroDoc != null && participantRepository.existsByNroDocumento(nroDoc)) {
 			throw new BadRequestException("El participante con este documento ya está registrado.");
 		}
 
 		try {
-			return guardarParticipante(dto);
+			ParticipanteRegistroDTO dtoSanitizado = new ParticipanteRegistroDTO(respuestas, dto.viaje(), dto.origenAdmin());
+			return guardarParticipante(dtoSanitizado);
 		} catch (DataIntegrityViolationException e) {
 			throw new BadRequestException("El participante con este documento ya está registrado.");
 		}

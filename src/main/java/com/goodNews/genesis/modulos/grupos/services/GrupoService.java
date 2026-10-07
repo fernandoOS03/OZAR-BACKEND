@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
+import com.goodNews.genesis.core.exceptions.UnprocessableEntityException;
 import com.goodNews.genesis.modulos.grupos.dtos.AsignacionResultadoDTO;
 import com.goodNews.genesis.modulos.grupos.dtos.GrupoRequestDTO;
 import com.goodNews.genesis.modulos.grupos.dtos.GrupoResponseDTO;
@@ -212,22 +213,40 @@ public class GrupoService {
             }
         });
 
+        // 1. Validar cupo
+        List<ParticipantsEntity> alumnos = obtenerAlumnos(nuevoGrupo);
+        if (alumnos.size() >= nuevoGrupo.getCapacidadMax()) {
+            throw new UnprocessableEntityException(
+                    "El grupo '" + nuevoGrupo.getNombre() + "' ya alcanzó su capacidad máxima (" +
+                    nuevoGrupo.getCapacidadMax() + " alumnos).");
+        }
+
+        // 2. Validar género
         if (!"MIXTO".equalsIgnoreCase(nuevoGrupo.getGenero()) && !nuevoGrupo.getGenero().equalsIgnoreCase(participante.getGenero())) {
-            throw new BadRequestException(
-                    "El género del participante (" + participante.getGenero() +
+            throw new UnprocessableEntityException(
+                    "El género del participante (" + (participante.getGenero() != null ? participante.getGenero() : "no definido") +
                     ") no coincide con el del grupo (" + nuevoGrupo.getGenero() + ").");
         }
 
-        if (!participanteCumpleCriteriosDinamicos(participante, nuevoGrupo)) {
-            throw new BadRequestException(
-                    "El participante no cumple con los criterios dinámicos configurados para el grupo '" + nuevoGrupo.getNombre() + "'.");
+        // 3. Validar rango de edad
+        if (participante.getFechaNacimiento() != null) {
+            int edad = calcularEdad(participante.getFechaNacimiento());
+            if (nuevoGrupo.getEdadMinima() != null && edad < nuevoGrupo.getEdadMinima()) {
+                throw new UnprocessableEntityException(
+                        "La edad del participante (" + edad + " años) es menor a la edad mínima requerida (" +
+                        nuevoGrupo.getEdadMinima() + " años) para el grupo '" + nuevoGrupo.getNombre() + "'.");
+            }
+            if (nuevoGrupo.getEdadMaxima() != null && edad > nuevoGrupo.getEdadMaxima()) {
+                throw new UnprocessableEntityException(
+                        "La edad del participante (" + edad + " años) supera la edad máxima permitida (" +
+                        nuevoGrupo.getEdadMaxima() + " años) para el grupo '" + nuevoGrupo.getNombre() + "'.");
+            }
         }
 
-        List<ParticipantsEntity> alumnos = obtenerAlumnos(nuevoGrupo);
-        if (alumnos.size() >= nuevoGrupo.getCapacidadMax()) {
-            throw new BadRequestException(
-                    "El grupo '" + nuevoGrupo.getNombre() + "' ya alcanzó su capacidad máxima (" +
-                    nuevoGrupo.getCapacidadMax() + " alumnos).");
+        // 4. Validar criterios dinámicos
+        if (!participanteCumpleCriteriosDinamicos(participante, nuevoGrupo)) {
+            throw new UnprocessableEntityException(
+                    "El participante no cumple con los criterios dinámicos configurados para el grupo '" + nuevoGrupo.getNombre() + "'.");
         }
 
         participante.setGrupo(nuevoGrupo);

@@ -236,4 +236,114 @@ class ParticipantServiceValidacionDinamicaTest {
         assertDoesNotThrow(() -> validar(Map.of("preferencia", "A"), campoSelect));
         assertDoesNotThrow(() -> validar(Map.of("preferencia", "Opción B"), campoSelect));
     }
+
+    // ── Preguntas concatenadas / condicionales ──
+
+    @Test
+    void preguntaCondicionalOcultaNoExigeRequeridoYPurgaRespuestaHuerfana() throws Exception {
+        FormularioCampoEntity padre = campo("tiene_discapacidad", TipoCampoEnum.RADIO, true,
+                List.of("Sí", "No"), null);
+        padre.setOrden(1);
+
+        String reglaCondicional = """
+                {
+                    "condicion": {
+                        "campoPadreLlave": "tiene_discapacidad",
+                        "operador": "EQUALS",
+                        "valorEsperado": "Sí"
+                    }
+                }
+                """;
+        FormularioCampoEntity hijo = campo("detalle_discapacidad", TipoCampoEnum.TEXT, true,
+                null, reglaCondicional);
+        hijo.setOrden(2);
+
+        Map<String, Object> respuestas = new HashMap<>();
+        respuestas.put("tiene_discapacidad", "No");
+        respuestas.put("detalle_discapacidad", "Texto huérfano residual");
+
+        assertDoesNotThrow(() -> validar(respuestas, padre, hijo));
+        // Se debe haber purgado la respuesta huérfana
+        org.junit.jupiter.api.Assertions.assertFalse(respuestas.containsKey("detalle_discapacidad"));
+    }
+
+    @Test
+    void preguntaCondicionalVisibleExigeRequeridoSiEstaVacio() throws Exception {
+        FormularioCampoEntity padre = campo("tiene_discapacidad", TipoCampoEnum.RADIO, true,
+                List.of("Sí", "No"), null);
+        padre.setOrden(1);
+
+        String reglaCondicional = """
+                {
+                    "condicion": {
+                        "campoPadreLlave": "tiene_discapacidad",
+                        "operador": "EQUALS",
+                        "valorEsperado": "Sí"
+                    }
+                }
+                """;
+        FormularioCampoEntity hijo = campo("detalle_discapacidad", TipoCampoEnum.TEXT, true,
+                null, reglaCondicional);
+        hijo.setOrden(2);
+
+        Map<String, Object> respuestas = new HashMap<>();
+        respuestas.put("tiene_discapacidad", "Sí");
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> validar(respuestas, padre, hijo));
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getMessage().contains("es obligatorio"));
+    }
+
+    @Test
+    void preguntaCondicionalVisibleAceptaValorValidoConTildesOMinusculas() throws Exception {
+        FormularioCampoEntity padre = campo("tiene_discapacidad", TipoCampoEnum.RADIO, true,
+                List.of("Sí", "No"), null);
+        padre.setOrden(1);
+
+        String reglaCondicional = """
+                {
+                    "condicion": {
+                        "campoPadreLlave": "tiene_discapacidad",
+                        "operador": "EQUALS",
+                        "valorEsperado": "Sí"
+                    }
+                }
+                """;
+        FormularioCampoEntity hijo = campo("detalle_discapacidad", TipoCampoEnum.TEXT, true,
+                null, reglaCondicional);
+        hijo.setOrden(2);
+
+        Map<String, Object> respuestas = new HashMap<>();
+        respuestas.put("tiene_discapacidad", "si"); // sin tilde y en minúscula
+        respuestas.put("detalle_discapacidad", "Discapacidad motriz leve");
+
+        assertDoesNotThrow(() -> validar(respuestas, padre, hijo));
+        org.junit.jupiter.api.Assertions.assertEquals("Discapacidad motriz leve", respuestas.get("detalle_discapacidad"));
+    }
+
+    @Test
+    void preguntaCondicionalConOperadorContainsParaCheckbox() throws Exception {
+        FormularioCampoEntity padre = campo("intereses", TipoCampoEnum.CHECKBOX, true,
+                List.of("MUSICA", "DEPORTES", "LECTURA"), null);
+        padre.setOrden(1);
+
+        String reglaCondicional = """
+                {
+                    "condicion": {
+                        "campoPadreLlave": "intereses",
+                        "operador": "CONTAINS",
+                        "valorEsperado": "DEPORTES"
+                    }
+                }
+                """;
+        FormularioCampoEntity hijo = campo("deporte_favorito", TipoCampoEnum.TEXT, true,
+                null, reglaCondicional);
+        hijo.setOrden(2);
+
+        Map<String, Object> respuestas = new HashMap<>();
+        respuestas.put("intereses", List.of("MUSICA", "DEPORTES"));
+        respuestas.put("deporte_favorito", "Fútbol");
+
+        assertDoesNotThrow(() -> validar(respuestas, padre, hijo));
+    }
 }

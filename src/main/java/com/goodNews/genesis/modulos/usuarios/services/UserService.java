@@ -63,4 +63,16 @@ public class UserService {
         user.setEstado(estado.getCodigo());
         userRepository.save(user);
     }
+
+    public java.util.List<com.goodNews.genesis.modulos.usuarios.dtos.UserListResponse> listarUsuarios() {
+        return userRepository.findAll().stream()
+                .map(u -> new com.goodNews.genesis.modulos.usuarios.dtos.UserListResponse(
+                        u.getUserId(),
+                        u.getNombre(),
+                        u.getApellidos(),
+                        u.getEmail(),
+                        u.getRol(),
+                        u.getEstado()))
+                .toList();
+    }
 }

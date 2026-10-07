@@ -1,5 +1,6 @@
 package com.goodNews.genesis.modulos.formularios.services;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -321,5 +322,96 @@ class FormularioCampoServiceTest {
         // Debe ejecutarse de manera idempotente sin arrojar excepción
         org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
                 service.eliminarCampo("q_1791055203628_1"));
+    }
+
+    // ── Validaciones de reglas condicionales ──
+
+    @Test
+    void campoNoPuedeDependerDeSiMismo() throws Exception {
+        JsonNode reglaCondicional = objectMapper.readTree("""
+                {
+                    "condicion": {
+                        "campoPadreLlave": "mi_campo",
+                        "operador": "EQUALS",
+                        "valorEsperado": "SI"
+                    }
+                }
+                """);
+        FormularioCampoRequestDTO dto = new FormularioCampoRequestDTO(
+                "mi_campo", "Mi Campo", TipoCampoEnum.TEXT, false, null, 1, reglaCondicional);
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.crearCampo(dto));
+        assertTrue(ex.getMessage().contains("no puede depender de sí mismo"));
+    }
+
+    @Test
+    void preguntaPadreDebeTenerOrdenMenor() throws Exception {
+        JsonNode reglaCondicional = objectMapper.readTree("""
+                {
+                    "condicion": {
+                        "campoPadreLlave": "campo_padre",
+                        "operador": "EQUALS",
+                        "valorEsperado": "SI"
+                    }
+                }
+                """);
+        FormularioCampoBulkItemDTO padre = new FormularioCampoBulkItemDTO(
+                null, "campo_padre", "Padre", TipoCampoEnum.RADIO, true, List.of("SI", "NO"), 5, null);
+        FormularioCampoBulkItemDTO hijo = new FormularioCampoBulkItemDTO(
+                null, "campo_hijo", "Hijo", TipoCampoEnum.TEXT, false, null, 3, reglaCondicional);
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.actualizarCamposEnLote(List.of(padre, hijo)));
+        assertTrue(ex.getMessage().contains("orden menor"));
+    }
+
+    @Test
+    void preguntaDependienteDebePertenecerAlMismoGrupo() throws Exception {
+        JsonNode reglaPadre = objectMapper.readTree("{\"grupo\": \"salud\"}");
+        JsonNode reglaHijo = objectMapper.readTree("""
+                {
+                    "grupo": "transporte",
+                    "condicion": {
+                        "campoPadreLlave": "campo_padre",
+                        "operador": "EQUALS",
+                        "valorEsperado": "SI"
+                    }
+                }
+                """);
+
+        FormularioCampoBulkItemDTO padre = new FormularioCampoBulkItemDTO(
+                null, "campo_padre", "Padre", TipoCampoEnum.RADIO, true, List.of("SI", "NO"), 1, reglaPadre);
+        FormularioCampoBulkItemDTO hijo = new FormularioCampoBulkItemDTO(
+                null, "campo_hijo", "Hijo", TipoCampoEnum.TEXT, false, null, 2, reglaHijo);
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.actualizarCamposEnLote(List.of(padre, hijo)));
+        assertTrue(ex.getMessage().contains("mismo grupo"));
+    }
+
+    @Test
+    void preguntaDependienteEnMismoGrupoYOrdenCorrectoPasa() throws Exception {
+        JsonNode reglaPadre = objectMapper.readTree("{\"grupo\": \"salud\"}");
+        JsonNode reglaHijo = objectMapper.readTree("""
+                {
+                    "grupo": "salud",
+                    "condicion": {
+                        "campoPadreLlave": "campo_padre",
+                        "operador": "EQUALS",
+                        "valorEsperado": "SI"
+                    }
+                }
+                """);
+
+        FormularioCampoBulkItemDTO padre = new FormularioCampoBulkItemDTO(
+                null, "campo_padre", "Padre", TipoCampoEnum.RADIO, true, List.of("SI", "NO"), 1, reglaPadre);
+        FormularioCampoBulkItemDTO hijo = new FormularioCampoBulkItemDTO(
+                null, "campo_hijo", "Hijo", TipoCampoEnum.TEXT, false, null, 2, reglaHijo);
+
+        when(repository.findByLlave(any())).thenReturn(Optional.empty());
+        when(repository.save(any(FormularioCampoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertDoesNotThrow(() -> service.actualizarCamposEnLote(List.of(padre, hijo)));
     }
 }

@@ -11,6 +11,7 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
@@ -33,6 +34,7 @@ import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.shared.enums.TipoDisparadorEnum;
 import com.goodNews.genesis.modulos.correos.services.PlantillaCorreoService;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PayService {
@@ -152,6 +154,8 @@ public class PayService {
             try {
                 plantillaCorreoService.resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_PAGO, participante, evento);
             } catch (Exception e) {
+                log.error("Error al enviar correo de confirmación de pago para participante {}: {}",
+                        participante.getId(), e.getMessage(), e);
             }
         }
 
@@ -164,19 +168,9 @@ public class PayService {
 
     private AccountPayEntity resolverCuenta(AbonoRequestDTO dto) {
         return accountPayRepository.findById(dto.cuentaId())
-                .orElseGet(() -> {
-                    ParticipantsEntity participante = participantRepository.findById(dto.cuentaId()).orElse(null);
-                    if (participante != null) {
-                        return accountPayRepository.findByParticipanteId(participante.getId())
-                                .orElseGet(() -> {
-                                    AccountPayEntity nueva = new AccountPayEntity();
-                                    nueva.setParticipante(participante);
-                                    return accountPayRepository.save(nueva);
-                                });
-                    }
-                    throw new ResourceNotFoundException(
-                            "Cuenta o Participante no encontrado con el ID: " + dto.cuentaId());
-                });
+                .or(() -> accountPayRepository.findByParticipanteId(dto.cuentaId()))
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Cuenta de pago no encontrada para el ID: " + dto.cuentaId()));
     }
 
     private MonedasEnum parsearMoneda(String tipoMoneda) {

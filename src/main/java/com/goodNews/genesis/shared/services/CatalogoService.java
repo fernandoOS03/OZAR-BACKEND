@@ -74,11 +74,14 @@ public class CatalogoService {
         return paises.stream().map(Pais::codigo).collect(Collectors.toSet());
     }
 
-    public boolean esPaisValido(String codigoIso) {
-        if (codigoIso == null || codigoIso.length() != 2) {
+    public boolean esPaisValido(String valor) {
+        if (valor == null || valor.trim().isEmpty()) {
             return false;
         }
-        return obtenerCodigosPaises().contains(codigoIso.toUpperCase());
+        String v = valor.trim();
+        return paises.stream().anyMatch(p ->
+            p.codigo().equalsIgnoreCase(v) || p.nombreEs().equalsIgnoreCase(v)
+        );
     }
 
     public Optional<TipoDocumento> tipoDocumentoPorCodigo(String codigo) {

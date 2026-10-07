@@ -3,16 +3,25 @@ package com.goodNews.genesis.modulos.pagos.listeners;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.modulos.pagos.entities.AccountPayEntity;
+import com.goodNews.genesis.modulos.pagos.entities.TarifaConfigEntity;
 import com.goodNews.genesis.modulos.pagos.repositories.AccountPayRepository;
+import com.goodNews.genesis.modulos.pagos.repositories.TarifaConfigRepository;
+import com.goodNews.genesis.modulos.pagos.services.TarifaEvaluatorService;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.shared.enums.EstadoPagoEnum;
+import com.goodNews.genesis.shared.enums.MonedasEnum;
 import com.goodNews.genesis.shared.events.ParticipanteRegistradoEvent;
 import com.goodNews.genesis.shared.services.EstadoGeneralService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 
 import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
 import com.goodNews.genesis.shared.enums.ModuloEnum;
@@ -24,17 +33,23 @@ public class PagosEventListener {
     private final AccountPayRepository accountPayRepository;
     private final EventoRepository eventoRepository;
     private final ParticipantRepository participantRepository;
+    private final TarifaConfigRepository tarifaConfigRepository;
+    private final TarifaEvaluatorService tarifaEvaluatorService;
     private final EstadoGeneralService estadoGeneralService;
     private final EventModuleCapabilityService moduleCapabilityService;
 
     public PagosEventListener(AccountPayRepository accountPayRepository,
                                EventoRepository eventoRepository,
                                ParticipantRepository participantRepository,
+                               TarifaConfigRepository tarifaConfigRepository,
+                               TarifaEvaluatorService tarifaEvaluatorService,
                                EstadoGeneralService estadoGeneralService,
                                EventModuleCapabilityService moduleCapabilityService) {
         this.accountPayRepository = accountPayRepository;
         this.eventoRepository = eventoRepository;
         this.participantRepository = participantRepository;
+        this.tarifaConfigRepository = tarifaConfigRepository;
+        this.tarifaEvaluatorService = tarifaEvaluatorService;
         this.estadoGeneralService = estadoGeneralService;
         this.moduleCapabilityService = moduleCapabilityService;
     }
@@ -42,8 +57,9 @@ public class PagosEventListener {
     @EventListener
     @Transactional
     public void onParticipanteRegistrado(ParticipanteRegistradoEvent event) {
-        // Verificar si el evento requiere pagos
-        EventoEntity evento = eventoRepository.findById(event.getEventoId()).orElse(null);
+        EventoEntity evento = event.getEventoId() != null 
+                ? eventoRepository.findById(event.getEventoId()).orElse(null) 
+                : null;
 
         if (evento != null && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.PAGOS)) {
             // El evento NO requiere pagos → marcar estado como NO_APLICA
@@ -58,13 +74,58 @@ public class PagosEventListener {
             return;
         }
 
-        // El evento SÍ requiere pagos → crear la cuenta de pago
-        ParticipantsEntity participanteRef = new ParticipantsEntity();
-        participanteRef.setId(event.getParticipanteId());
+        // El evento SÍ requiere pagos → evaluar tarifa y crear la cuenta de pago
+        ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
+        if (participante == null) {
+            log.warn("No se encontró el participante {} para inicializar cuenta de pago", event.getParticipanteId());
+            return;
+        }
 
-        AccountPayEntity accountPay = new AccountPayEntity();
-        accountPay.setParticipante(participanteRef);
+        AccountPayEntity accountPay = accountPayRepository.findByParticipanteId(participante.getId())
+                .orElseGet(() -> {
+                    AccountPayEntity nueva = new AccountPayEntity();
+                    nueva.setParticipante(participante);
+                    return nueva;
+                });
+
+        accountPay.setTotalAbonado(BigDecimal.ZERO);
+        accountPay.setEstado(EstadoPagoEnum.PENDIENTE);
+
+        // Evaluar tarifa aplicable para el participante según respuestas y vigencia
+        List<TarifaConfigEntity> tarifasVigentes = tarifaConfigRepository.buscarTarifasVigentes(LocalDate.now());
+
+        TarifaConfigEntity tarifa = null;
+        if (tarifasVigentes != null && !tarifasVigentes.isEmpty()) {
+            tarifa = tarifaEvaluatorService.evaluarTarifa(participante, tarifasVigentes);
+        }
+
+        MonedasEnum monedaSeleccionada = MonedasEnum.USD;
+        if (tarifa != null && tarifa.getPrecios() != null && !tarifa.getPrecios().isEmpty()) {
+            BigDecimal precioUsd = tarifa.getPrecios().get(MonedasEnum.USD);
+            if (precioUsd != null) {
+                accountPay.setTarifaEstimada(precioUsd);
+                accountPay.setCodigoMoneda(MonedasEnum.USD);
+            } else {
+                Map.Entry<MonedasEnum, BigDecimal> firstEntry = tarifa.getPrecios().entrySet().iterator().next();
+                accountPay.setTarifaEstimada(firstEntry.getValue());
+                accountPay.setCodigoMoneda(firstEntry.getKey());
+                monedaSeleccionada = firstEntry.getKey();
+            }
+        } else {
+            accountPay.setCodigoMoneda(monedaSeleccionada);
+            accountPay.setTarifaEstimada(BigDecimal.ZERO);
+        }
+
         accountPayRepository.save(accountPay);
-        log.info("Cuenta de pago creada para participante {}", event.getParticipanteId());
+
+        participante.setAccountPay(accountPay);
+        participante.setEstadoPago(EstadoPagoEnum.PENDIENTE);
+        if (evento != null) {
+            estadoGeneralService.recalcular(participante, evento);
+        }
+        participantRepository.save(participante);
+
+        log.info("Cuenta de pago creada para participante {} con tarifa estimada: {} {}", 
+                participante.getId(), accountPay.getTarifaEstimada(), accountPay.getCodigoMoneda());
     }
 }

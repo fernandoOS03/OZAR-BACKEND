@@ -48,7 +48,16 @@ public class TarifaEvaluatorService {
     }
 
     private boolean evaluarRegla(Map<String, Object> respuestas, CondicionTarifa regla) {
-        Object valorRespuesta = respuestas != null ? respuestas.get(regla.getCampo()) : null;
+        if (respuestas == null || regla == null || regla.getCampo() == null) return false;
+        Object valorRespuesta = respuestas.get(regla.getCampo());
+        if (valorRespuesta == null) {
+            for (Map.Entry<String, Object> entry : respuestas.entrySet()) {
+                if (entry.getKey().equalsIgnoreCase(regla.getCampo())) {
+                    valorRespuesta = entry.getValue();
+                    break;
+                }
+            }
+        }
         if (valorRespuesta == null) return false;
 
         String valorEsperado = regla.getValor();
@@ -76,7 +85,9 @@ public class TarifaEvaluatorService {
                     return false;
             }
         } catch (NumberFormatException e) {
-            return false; // If comparison fails due to format, it's false
+            throw new com.goodNews.genesis.core.exceptions.BadRequestException(
+                    "No se pudo evaluar la regla de tarifa para el campo '" + regla.getCampo() +
+                    "': los valores ('" + valorReal + "', '" + valorEsperado + "') no son numéricos.");
         }
     }
 }

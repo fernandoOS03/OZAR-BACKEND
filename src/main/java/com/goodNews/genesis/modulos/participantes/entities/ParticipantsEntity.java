@@ -35,9 +35,12 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+
+import com.goodNews.genesis.core.exceptions.BadRequestException;
 
 @Entity
 @Table(name = "participantes")
@@ -147,6 +150,15 @@ public class ParticipantsEntity {
 		return val != null ? String.valueOf(val) : null;
 	}
 
+	public String getNombreCompleto() {
+		String nom = getNombres();
+		String ape = getApellidos();
+		if (nom != null && !nom.isBlank() && ape != null && !ape.isBlank()) return (nom.trim() + " " + ape.trim()).trim();
+		if (nom != null && !nom.isBlank()) return nom.trim();
+		if (ape != null && !ape.isBlank()) return ape.trim();
+		return null;
+	}
+
 	public String getPais() {
 		Object val = buscarValor("pais");
 		return val != null ? String.valueOf(val) : null;
@@ -165,14 +177,17 @@ public class ParticipantsEntity {
 	public LocalDate getFechaNacimiento() {
 		Object fechaRaw = buscarValor("fechaNacimiento");
 		if (fechaRaw != null) {
-			try {
-				String raw = String.valueOf(fechaRaw).trim();
-				if (raw.contains("T")) {
-					raw = raw.split("T")[0];
-				}
-				return LocalDate.parse(raw);
-			} catch (Exception e) {
+			String raw = String.valueOf(fechaRaw).trim();
+			if (raw.isEmpty()) {
 				return null;
+			}
+			if (raw.contains("T")) {
+				raw = raw.split("T")[0];
+			}
+			try {
+				return LocalDate.parse(raw);
+			} catch (DateTimeParseException e) {
+				throw new BadRequestException("Formato inválido para la fecha de nacimiento: " + raw);
 			}
 		}
 		return null;
@@ -181,7 +196,35 @@ public class ParticipantsEntity {
 	private Object buscarValor(String llave) {
 		if (respuestasDinamicas == null || respuestasDinamicas.isEmpty())
 			return null;
-		return respuestasDinamicas.get(llave);
+		if (respuestasDinamicas.containsKey(llave)) {
+			return respuestasDinamicas.get(llave);
+		}
+		if ("pais".equalsIgnoreCase(llave)) {
+			for (String k : java.util.List.of("pais_de_residencia", "paisResidencia", "país", "country")) {
+				if (respuestasDinamicas.containsKey(k)) return respuestasDinamicas.get(k);
+			}
+		}
+		if ("nombres".equalsIgnoreCase(llave)) {
+			for (String k : java.util.List.of("nombre_s", "nombre", "nombres")) {
+				if (respuestasDinamicas.containsKey(k)) return respuestasDinamicas.get(k);
+			}
+		}
+		if ("email".equalsIgnoreCase(llave)) {
+			for (String k : java.util.List.of("correo_electronico", "correo", "email")) {
+				if (respuestasDinamicas.containsKey(k)) return respuestasDinamicas.get(k);
+			}
+		}
+		if ("telefono".equalsIgnoreCase(llave)) {
+			for (String k : java.util.List.of("numero_de_telefono", "telefono", "celular")) {
+				if (respuestasDinamicas.containsKey(k)) return respuestasDinamicas.get(k);
+			}
+		}
+		if ("fechaNacimiento".equalsIgnoreCase(llave)) {
+			for (String k : java.util.List.of("fecha_de_nacimiento", "fechaNacimiento", "fecha_nacimiento")) {
+				if (respuestasDinamicas.containsKey(k)) return respuestasDinamicas.get(k);
+			}
+		}
+		return null;
 	}
 
 }

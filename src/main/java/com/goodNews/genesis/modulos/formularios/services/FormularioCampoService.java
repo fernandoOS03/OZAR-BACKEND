@@ -1,6 +1,7 @@
 package com.goodNews.genesis.modulos.formularios.services;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -137,6 +138,7 @@ public class FormularioCampoService {
         }
 
         validarOpcionesSegunTipo(dto.tipo(), dto.opciones(), dto.reglasValidacion());
+        validarReglasCondicionales(dto.llave(), dto.etiqueta(), dto.orden(), dto.reglasValidacion(), null);
 
         FormularioCampoEntity entity = new FormularioCampoEntity();
         entity.setLlave(dto.llave());
@@ -176,6 +178,16 @@ public class FormularioCampoService {
             siguienteOrden = ultimo.getOrden() + 1;
         }
 
+        Map<String, CampoInfo> contexto = new HashMap<>();
+        int tempOrden = siguienteOrden;
+        for (FormularioCampoRequestDTO dto : dtos) {
+            Integer ord = dto.orden() != null ? dto.orden() : tempOrden++;
+            contexto.put(dto.llave(), new CampoInfo(dto.llave(), dto.etiqueta(), ord, extraerGrupo(dto.reglasValidacion())));
+        }
+        for (FormularioCampoRequestDTO dto : dtos) {
+            validarReglasCondicionales(dto.llave(), dto.etiqueta(), contexto.get(dto.llave()).orden(), dto.reglasValidacion(), contexto);
+        }
+
         List<FormularioCampoResponseDTO> creados = new ArrayList<>();
         for (FormularioCampoRequestDTO dto : dtos) {
             FormularioCampoEntity entity = new FormularioCampoEntity();
@@ -203,6 +215,7 @@ public class FormularioCampoService {
     public FormularioCampoResponseDTO actualizarCampo(String idStr, FormularioCampoRequestDTO dto) {
         requireTenantContext();
         validarOpcionesSegunTipo(dto.tipo(), dto.opciones(), dto.reglasValidacion());
+        validarReglasCondicionales(dto.llave(), dto.etiqueta(), dto.orden(), dto.reglasValidacion(), null);
 
         Optional<FormularioCampoEntity> optEntity = Optional.empty();
         UUID uuid = parseUuidSeguro(idStr);
@@ -267,6 +280,16 @@ public class FormularioCampoService {
         FormularioCampoEntity ultimo = repository.findTopByOrderByOrdenDesc();
         if (ultimo != null && ultimo.getOrden() != null) {
             siguienteOrden = ultimo.getOrden() + 1;
+        }
+
+        Map<String, CampoInfo> contexto = new HashMap<>();
+        int tempOrden = siguienteOrden;
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            Integer ord = dto.orden() != null ? dto.orden() : tempOrden++;
+            contexto.put(dto.llave(), new CampoInfo(dto.llave(), dto.etiqueta(), ord, extraerGrupo(dto.reglasValidacion())));
+        }
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            validarReglasCondicionales(dto.llave(), dto.etiqueta(), contexto.get(dto.llave()).orden(), dto.reglasValidacion(), contexto);
         }
 
         List<FormularioCampoResponseDTO> resultado = new ArrayList<>();
@@ -400,6 +423,82 @@ public class FormularioCampoService {
             }
             if (opciones.isArray() && opciones.isEmpty()) {
                 throw new BadRequestException("Los campos de tipo SELECT o RADIO deben tener al menos una opción.");
+            }
+        }
+    }
+
+    private record CampoInfo(String llave, String etiqueta, Integer orden, String grupo) {}
+
+    private String extraerGrupo(JsonNode reglas) {
+        if (reglas == null || reglas.isNull()) return null;
+        if (reglas.hasNonNull("grupo")) return reglas.get("grupo").asText().trim();
+        if (reglas.hasNonNull("group")) return reglas.get("group").asText().trim();
+        if (reglas.hasNonNull("grupoPregunta")) return reglas.get("grupoPregunta").asText().trim();
+        if (reglas.hasNonNull("seccion")) return reglas.get("seccion").asText().trim();
+        if (reglas.hasNonNull("section")) return reglas.get("section").asText().trim();
+        if (reglas.hasNonNull("categoria")) return reglas.get("categoria").asText().trim();
+        return null;
+    }
+
+    private void validarReglasCondicionales(String llaveActual, String etiquetaActual, Integer ordenActual,
+                                            JsonNode reglasValidacion, Map<String, CampoInfo> contextoCampos) {
+        if (reglasValidacion == null || reglasValidacion.isNull()) {
+            return;
+        }
+
+        JsonNode condicion = reglasValidacion.get("condicion");
+        if (condicion == null || condicion.isNull()) {
+            condicion = reglasValidacion.get("condition");
+        }
+        if (condicion == null || condicion.isNull()) {
+            return;
+        }
+
+        String campoPadre = null;
+        if (condicion.hasNonNull("campoPadreLlave")) {
+            campoPadre = condicion.get("campoPadreLlave").asText();
+        } else if (condicion.hasNonNull("parentFieldKey")) {
+            campoPadre = condicion.get("parentFieldKey").asText();
+        }
+
+        if (campoPadre == null || campoPadre.isBlank()) {
+            return;
+        }
+
+        String campoPadreTrim = campoPadre.trim();
+
+        // 1. Evitar autoreferencia
+        if (campoPadreTrim.equalsIgnoreCase(llaveActual != null ? llaveActual.trim() : "")) {
+            throw new BadRequestException("El campo '" + etiquetaActual + "' no puede depender de sí mismo.");
+        }
+
+        // 2. Buscar campo padre (en el contexto del lote o en BD)
+        CampoInfo padreInfo = null;
+        if (contextoCampos != null && contextoCampos.containsKey(campoPadreTrim)) {
+            padreInfo = contextoCampos.get(campoPadreTrim);
+        } else {
+            Optional<FormularioCampoEntity> opt = repository.findByLlave(campoPadreTrim);
+            if (opt.isPresent()) {
+                FormularioCampoEntity p = opt.get();
+                padreInfo = new CampoInfo(p.getLlave(), p.getEtiqueta(), p.getOrden(), extraerGrupo(p.getReglasValidacion()));
+            }
+        }
+
+        if (padreInfo == null) {
+            throw new BadRequestException("La pregunta padre '" + campoPadreTrim + "' referenciada por '" + etiquetaActual + "' no existe.");
+        }
+
+        // 3. Precedencia de orden
+        if (padreInfo.orden() != null && ordenActual != null && padreInfo.orden() >= ordenActual) {
+            throw new BadRequestException("La pregunta padre '" + padreInfo.etiqueta() + "' debe tener un orden menor que la pregunta dependiente '" + etiquetaActual + "'.");
+        }
+
+        // 4. Mismo grupo de preguntas (si ambos tienen grupo definido)
+        String grupoHijo = extraerGrupo(reglasValidacion);
+        String grupoPadre = padreInfo.grupo();
+        if (grupoHijo != null && !grupoHijo.isBlank() && grupoPadre != null && !grupoPadre.isBlank()) {
+            if (!grupoHijo.equalsIgnoreCase(grupoPadre)) {
+                throw new BadRequestException("La pregunta dependiente '" + etiquetaActual + "' debe pertenecer al mismo grupo (" + grupoPadre + ") que la pregunta padre ('" + padreInfo.etiqueta() + "').");
             }
         }
     }

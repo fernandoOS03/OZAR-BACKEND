@@ -36,8 +36,9 @@ public class ViajesEventListener {
     @EventListener
     @Transactional
     public void onParticipanteRegistrado(ParticipanteRegistradoEvent event) {
-        // Verificar si el evento requiere viajes
-        EventoEntity evento = eventoRepository.findById(event.getEventoId()).orElse(null);
+        EventoEntity evento = event.getEventoId() != null 
+                ? eventoRepository.findById(event.getEventoId()).orElse(null) 
+                : null;
 
         if (evento != null && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES)) {
             // El evento NO requiere viajes → marcar estado como NO_APLICA
@@ -52,28 +53,34 @@ public class ViajesEventListener {
             return;
         }
 
-        // El evento SÍ requiere viajes → asignar código de viaje y procesar datos
+        // El evento SÍ requiere viajes → garantizar código de viaje e inicializar entidad de transporte
         ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
-        if (participante != null && participante.getCodigoViaje() == null) {
-            participante.setCodigoViaje(CodigoViajeGenerator.generar());
-            participantRepository.save(participante);
-            log.info("Código de viaje generado para participante {}", event.getParticipanteId());
+        if (participante == null) {
+            log.warn("No se encontró el participante {} para procesar viaje", event.getParticipanteId());
+            return;
         }
+
+        if (participante.getCodigoViaje() == null) {
+            participante.setCodigoViaje(CodigoViajeGenerator.generar());
+            log.info("Código de viaje generado para participante {}: {}", participante.getId(), participante.getCodigoViaje());
+        }
+
+        TravelInformationEntity infoViaje = travelInformationRepository.findByParticipanteId(participante.getId())
+                .orElseGet(() -> {
+                    TravelInformationEntity nuevo = new TravelInformationEntity();
+                    nuevo.setParticipante(participante);
+                    return nuevo;
+                });
 
         ParticipanteRegistroDTO dto = event.getDto();
 
-        if (dto.viaje() != null && dto.viaje().tipoTransporte() != null) {
+        if (dto != null && dto.viaje() != null && dto.viaje().tipoTransporte() != null) {
             com.goodNews.genesis.modulos.participantes.dtos.ViajeRegistroDTO viajeDto = dto.viaje();
-            
+
             if (tieneDatosViaje(viajeDto)) {
                 viajeService.validarTransporte(viajeDto);
             }
 
-            ParticipantsEntity participanteRef = new ParticipantsEntity();
-            participanteRef.setId(event.getParticipanteId());
-
-            TravelInformationEntity infoViaje = new TravelInformationEntity();
-            infoViaje.setParticipante(participanteRef);
             infoViaje.setTipoTransporte(viajeDto.tipoTransporte());
             infoViaje.setEmpresaTransporte(viajeDto.empresaTransporte());
             infoViaje.setNroVuelo(viajeDto.nroVuelo());
@@ -83,8 +90,20 @@ public class ViajesEventListener {
             infoViaje.setLugarLlegada(viajeDto.lugarLlegada());
 
             travelInformationRepository.save(infoViaje);
-            log.info("Información de viaje creada para participante {}", event.getParticipanteId());
+            participante.setTravelInformation(infoViaje);
+            participante.setEstadoTransporte(EstadoTransporteEnum.ASIGNADO);
+            log.info("Información de viaje registrada como ASIGNADO para participante {}", participante.getId());
+        } else {
+            travelInformationRepository.save(infoViaje);
+            participante.setTravelInformation(infoViaje);
+            participante.setEstadoTransporte(EstadoTransporteEnum.PENDIENTE);
+            log.info("Entidad de viaje inicializada como PENDIENTE para participante {}", participante.getId());
         }
+
+        if (evento != null) {
+            estadoGeneralService.recalcular(participante, evento);
+        }
+        participantRepository.save(participante);
     }
 
     private boolean tieneDatosViaje(com.goodNews.genesis.modulos.viajes.dtos.ViajeData dto) {
