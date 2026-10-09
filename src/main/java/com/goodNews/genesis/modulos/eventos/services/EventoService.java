@@ -109,6 +109,7 @@ public class EventoService {
         entidad.setRequiereViajes(requestDTO.isRequiereViajes());
         entidad.setRequiereBoletos(requestDTO.isRequiereBoletos());
         entidad.setRequiereCorreos(requestDTO.isRequiereCorreos());
+        entidad.setRequiereFotochecks(requestDTO.isRequiereFotochecks());
         entidad.setTenantId(tenantId);
 
         EventoEntity eventoGuardado = eventoRepository.saveAndFlush(entidad);
@@ -149,6 +150,7 @@ public class EventoService {
         entidad.setRequiereViajes(requestDTO.isRequiereViajes());
         entidad.setRequiereBoletos(requestDTO.isRequiereBoletos());
         entidad.setRequiereCorreos(requestDTO.isRequiereCorreos());
+        entidad.setRequiereFotochecks(requestDTO.isRequiereFotochecks());
 
         EventoEntity actualizado = eventoRepository.save(entidad);
         log.info("Evento '{}' actualizado", actualizado.getNombre());
@@ -299,6 +301,7 @@ public class EventoService {
         dto.setRequiereViajes(entidad.isRequiereViajes());
         dto.setRequiereBoletos(entidad.isRequiereBoletos());
         dto.setRequiereCorreos(entidad.isRequiereCorreos());
+        dto.setRequiereFotochecks(entidad.isRequiereFotochecks());
         dto.setTenantId(entidad.getTenantId());
 
         LocalDate now = LocalDate.now();
@@ -337,6 +340,9 @@ public class EventoService {
         }
         if (entidad.isRequiereCorreos()) {
             modulos.put("correos", ModuloEstadoRegistry.estadosDe(ModuloEnum.CORREOS));
+        }
+        if (entidad.isRequiereFotochecks()) {
+            modulos.put("fotochecks", ModuloEstadoRegistry.estadosDe(ModuloEnum.FOTOCHECKS));
         }
         dto.setModulosHabilitados(modulos);
 

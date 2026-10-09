@@ -1,0 +1,1 @@
+ALTER TABLE public.eventos ADD COLUMN IF NOT EXISTS requiere_fotochecks BOOLEAN NOT NULL DEFAULT TRUE;

@@ -56,6 +56,9 @@ public class EventoEntity {
     @Column(name = "requiere_correos", nullable = false)
     private boolean requiereCorreos = true;
 
+    @Column(name = "requiere_fotochecks", nullable = false)
+    private boolean requiereFotochecks = true;
+
     @Column(name = "tenant_id", nullable = false, unique = true, length = 100)
     private String tenantId;
 

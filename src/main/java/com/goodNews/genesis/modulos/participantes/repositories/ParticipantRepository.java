@@ -2,6 +2,7 @@ package com.goodNews.genesis.modulos.participantes.repositories;
 
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -70,6 +71,9 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     List<ParticipantsEntity> findByPaisIgnoreCase(@Param("pais") String pais);
 
     List<ParticipantsEntity> findByEstadoGeneral(EstadoGeneralEnum estadoGeneral);
+
+    @EntityGraph(attributePaths = "grupo")
+    List<ParticipantsEntity> findByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum estadoGeneral);
 
     List<ParticipantsEntity> findByGrupoIsNull();
 

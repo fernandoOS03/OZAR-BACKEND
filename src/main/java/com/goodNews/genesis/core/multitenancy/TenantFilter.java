@@ -139,7 +139,7 @@ public class TenantFilter extends OncePerRequestFilter {
      * Esto evita tener que modificar este filtro cada vez que se cree un nuevo módulo de tenant.
      */
     private boolean isTenantScopedPath(String uri) {
-        if (uri == null || !uri.startsWith("/api/v1/")) {
+        if (uri == null || (!uri.startsWith("/api/v1/") && !uri.startsWith("/api/tickets/"))) {
             return false;
         }
 

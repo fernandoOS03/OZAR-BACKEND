@@ -1,5 +1,7 @@
 package com.goodNews.genesis.modulos.eventos.dtos;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDate;
@@ -22,6 +24,16 @@ public class EventoResponseDTO {
     private boolean requiereGrupos;
     private boolean requiereBoletos;
     private boolean requiereCorreos;
+
+    @JsonProperty("requiereFotochecks")
+    @JsonAlias({"requiere_fotochecks", "requiereFotocheck", "requiere_fotocheck"})
+    private boolean requiereFotochecks;
+
+    @JsonProperty("requiere_fotochecks")
+    public boolean isRequiere_fotochecks() {
+        return requiereFotochecks;
+    }
+
     private String tenantId;
     
     // Virtual fields for dashboard representation (mocking some metrics for now)
