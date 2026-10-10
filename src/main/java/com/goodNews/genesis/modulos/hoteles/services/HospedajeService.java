@@ -87,6 +87,42 @@ public class HospedajeService {
                 habitacion.getHotel() != null ? habitacion.getHotel().getNombre() : "N/A");
     }
 
+
+    public void asignarGrupoAHabitacion(java.util.UUID grupoId, java.util.UUID habitacionId) {
+        HabitacionEntity habitacion = habitacionRepository.findById(habitacionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Habitacion no encontrada"));
+
+        java.util.List<ParticipantsEntity> miembros = participantRepository.findByGrupoId(grupoId);
+        if (miembros.isEmpty()) {
+            throw new BadRequestException("El grupo no existe o no tiene participantes.");
+        }
+
+        java.util.List<ParticipantsEntity> paraAsignar = miembros.stream()
+                .filter(p -> p.getHabitacion() == null)
+                .filter(p -> p.getEstadoGeneral() == EstadoGeneralEnum.CONFIRMADO || p.getEstadoGeneral() == EstadoGeneralEnum.COMPLETADO)
+                .toList();
+
+        if (paraAsignar.isEmpty()) {
+            throw new BadRequestException("No hay miembros elegibles (sin habitacion y CONFIRMADOS) en el grupo.");
+        }
+
+        long ocupacionActual = participantRepository.countByHabitacionId(habitacionId);
+        if (ocupacionActual + paraAsignar.size() > habitacion.getCapacidadMax()) {
+            throw new BadRequestException("La habitacion no tiene capacidad suficiente. Disponibles: " + (habitacion.getCapacidadMax() - ocupacionActual) + ", Elegibles: " + paraAsignar.size());
+        }
+
+        for (ParticipantsEntity p : paraAsignar) {
+            validarCriteriosDinamicos(p, habitacion);
+            p.setHabitacion(habitacion);
+            p.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
+        }
+
+        participantRepository.saveAll(paraAsignar);
+        paraAsignar.forEach(this::recalcularEstadoGeneral);
+
+        log.info("Asignado grupo {} ({} miembros) a habitacion {}", grupoId, paraAsignar.size(), habitacion.getNumero());
+    }
+
     public void desasignar(UUID participanteId) {
         ParticipantsEntity participante = participantRepository.findById(participanteId)
                 .orElseThrow(() -> new ResourceNotFoundException("Participante no encontrado"));
