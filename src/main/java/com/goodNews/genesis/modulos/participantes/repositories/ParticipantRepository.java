@@ -2,6 +2,7 @@ package com.goodNews.genesis.modulos.participantes.repositories;
 
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -15,23 +16,39 @@ import java.util.UUID;
 public interface ParticipantRepository extends JpaRepository<ParticipantsEntity, UUID> {
 
     // ── OPTIMIZADO: Un solo JOIN FETCH elimina el N+1 en travelInformation,
-    //    accountPay, grupo y habitacion. Sin esto, cada participante genera 4 SELECTs lazy. ──
+    //    accountPay, grupo (con maestro) y habitacion (con hotel). ──
     @Query("""
             SELECT p FROM ParticipantsEntity p
             LEFT JOIN FETCH p.travelInformation
             LEFT JOIN FETCH p.accountPay
-            LEFT JOIN FETCH p.grupo
-            LEFT JOIN FETCH p.habitacion
+            LEFT JOIN FETCH p.grupo g
+            LEFT JOIN FETCH g.maestro
+            LEFT JOIN FETCH p.habitacion h
+            LEFT JOIN FETCH h.hotel
             """)
     List<ParticipantsEntity> findAllWithRelations();
 
     // ── Para sin-grupo: trae solo las relaciones necesarias (pago + grupo es null) ──
     @Query("""
             SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.travelInformation
             LEFT JOIN FETCH p.accountPay
+            LEFT JOIN FETCH p.habitacion h
+            LEFT JOIN FETCH h.hotel
             WHERE p.grupo IS NULL
             """)
     List<ParticipantsEntity> findByGrupoIsNullWithRelations();
+
+    // ── Para sin-habitación: trae relaciones necesarias (pago + habitacion es null) ──
+    @Query("""
+            SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.travelInformation
+            LEFT JOIN FETCH p.accountPay
+            LEFT JOIN FETCH p.grupo g
+            LEFT JOIN FETCH g.maestro
+            WHERE p.habitacion IS NULL
+            """)
+    List<ParticipantsEntity> findByHabitacionIsNullWithRelations();
 
     @Query(value = "SELECT EXISTS(SELECT 1 FROM participantes WHERE respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento)", nativeQuery = true)
     boolean existsByNroDocumento(@Param("nroDocumento") String nroDocumento);
@@ -54,6 +71,9 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     List<ParticipantsEntity> findByPaisIgnoreCase(@Param("pais") String pais);
 
     List<ParticipantsEntity> findByEstadoGeneral(EstadoGeneralEnum estadoGeneral);
+
+    @EntityGraph(attributePaths = "grupo")
+    List<ParticipantsEntity> findByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum estadoGeneral);
 
     List<ParticipantsEntity> findByGrupoIsNull();
 

@@ -17,6 +17,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.multitenancy.TenantMigrationService;
@@ -193,5 +194,156 @@ class ParticipantServiceValidacionDinamicaTest {
         Map<String, Object> respuestas = new HashMap<>();
         respuestas.put("fechaNacimiento", "2999-01-01");
         assertThrows(BadRequestException.class, () -> validar(respuestas, fecha));
+    }
+
+    // ── Validaciones regex (tanto 'pattern' como 'regex') ──
+
+    @Test
+    void regexValidoPasa() throws Exception {
+        FormularioCampoEntity campoCodigo = campo("codigo_postal", TipoCampoEnum.TEXT, true, null,
+                "{\"regex\": \"^[0-9]{5}$\", \"errorMessage\": \"Debe tener 5 dígitos\"}");
+
+        assertDoesNotThrow(() -> validar(Map.of("codigo_postal", "15001"), campoCodigo));
+    }
+
+    @Test
+    void regexInvalidoEsRechazadoConMensajePersonalizado() throws Exception {
+        FormularioCampoEntity campoCodigo = campo("codigo_postal", TipoCampoEnum.TEXT, true, null,
+                "{\"regex\": \"^[0-9]{5}$\", \"errorMessage\": \"Debe tener 5 dígitos\"}");
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> validar(Map.of("codigo_postal", "ABC"), campoCodigo));
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getMessage().contains("Debe tener 5 dígitos"));
+    }
+
+    // ── Opciones compuestas como objetos (value / label) ──
+
+    @Test
+    void opcionesComoObjetosLabelValueSonAceptadas() throws Exception {
+        JsonNode opcionesJson = objectMapper.readTree("""
+                [
+                    {"label": "Opción A", "value": "A"},
+                    {"label": "Opción B", "value": "B"}
+                ]
+                """);
+        FormularioCampoEntity campoSelect = new FormularioCampoEntity();
+        campoSelect.setLlave("preferencia");
+        campoSelect.setEtiqueta("Preferencia");
+        campoSelect.setTipo(TipoCampoEnum.SELECT);
+        campoSelect.setRequerido(true);
+        campoSelect.setOpciones(opcionesJson);
+
+        assertDoesNotThrow(() -> validar(Map.of("preferencia", "A"), campoSelect));
+        assertDoesNotThrow(() -> validar(Map.of("preferencia", "Opción B"), campoSelect));
+    }
+
+    // ── Preguntas concatenadas / condicionales ──
+
+    @Test
+    void preguntaCondicionalOcultaNoExigeRequeridoYPurgaRespuestaHuerfana() throws Exception {
+        FormularioCampoEntity padre = campo("tiene_discapacidad", TipoCampoEnum.RADIO, true,
+                List.of("Sí", "No"), null);
+        padre.setOrden(1);
+
+        String reglaCondicional = """
+                {
+                    "condicion": {
+                        "campoPadreLlave": "tiene_discapacidad",
+                        "operador": "EQUALS",
+                        "valorEsperado": "Sí"
+                    }
+                }
+                """;
+        FormularioCampoEntity hijo = campo("detalle_discapacidad", TipoCampoEnum.TEXT, true,
+                null, reglaCondicional);
+        hijo.setOrden(2);
+
+        Map<String, Object> respuestas = new HashMap<>();
+        respuestas.put("tiene_discapacidad", "No");
+        respuestas.put("detalle_discapacidad", "Texto huérfano residual");
+
+        assertDoesNotThrow(() -> validar(respuestas, padre, hijo));
+        // Se debe haber purgado la respuesta huérfana
+        org.junit.jupiter.api.Assertions.assertFalse(respuestas.containsKey("detalle_discapacidad"));
+    }
+
+    @Test
+    void preguntaCondicionalVisibleExigeRequeridoSiEstaVacio() throws Exception {
+        FormularioCampoEntity padre = campo("tiene_discapacidad", TipoCampoEnum.RADIO, true,
+                List.of("Sí", "No"), null);
+        padre.setOrden(1);
+
+        String reglaCondicional = """
+                {
+                    "condicion": {
+                        "campoPadreLlave": "tiene_discapacidad",
+                        "operador": "EQUALS",
+                        "valorEsperado": "Sí"
+                    }
+                }
+                """;
+        FormularioCampoEntity hijo = campo("detalle_discapacidad", TipoCampoEnum.TEXT, true,
+                null, reglaCondicional);
+        hijo.setOrden(2);
+
+        Map<String, Object> respuestas = new HashMap<>();
+        respuestas.put("tiene_discapacidad", "Sí");
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> validar(respuestas, padre, hijo));
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getMessage().contains("es obligatorio"));
+    }
+
+    @Test
+    void preguntaCondicionalVisibleAceptaValorValidoConTildesOMinusculas() throws Exception {
+        FormularioCampoEntity padre = campo("tiene_discapacidad", TipoCampoEnum.RADIO, true,
+                List.of("Sí", "No"), null);
+        padre.setOrden(1);
+
+        String reglaCondicional = """
+                {
+                    "condicion": {
+                        "campoPadreLlave": "tiene_discapacidad",
+                        "operador": "EQUALS",
+                        "valorEsperado": "Sí"
+                    }
+                }
+                """;
+        FormularioCampoEntity hijo = campo("detalle_discapacidad", TipoCampoEnum.TEXT, true,
+                null, reglaCondicional);
+        hijo.setOrden(2);
+
+        Map<String, Object> respuestas = new HashMap<>();
+        respuestas.put("tiene_discapacidad", "si"); // sin tilde y en minúscula
+        respuestas.put("detalle_discapacidad", "Discapacidad motriz leve");
+
+        assertDoesNotThrow(() -> validar(respuestas, padre, hijo));
+        org.junit.jupiter.api.Assertions.assertEquals("Discapacidad motriz leve", respuestas.get("detalle_discapacidad"));
+    }
+
+    @Test
+    void preguntaCondicionalConOperadorContainsParaCheckbox() throws Exception {
+        FormularioCampoEntity padre = campo("intereses", TipoCampoEnum.CHECKBOX, true,
+                List.of("MUSICA", "DEPORTES", "LECTURA"), null);
+        padre.setOrden(1);
+
+        String reglaCondicional = """
+                {
+                    "condicion": {
+                        "campoPadreLlave": "intereses",
+                        "operador": "CONTAINS",
+                        "valorEsperado": "DEPORTES"
+                    }
+                }
+                """;
+        FormularioCampoEntity hijo = campo("deporte_favorito", TipoCampoEnum.TEXT, true,
+                null, reglaCondicional);
+        hijo.setOrden(2);
+
+        Map<String, Object> respuestas = new HashMap<>();
+        respuestas.put("intereses", List.of("MUSICA", "DEPORTES"));
+        respuestas.put("deporte_favorito", "Fútbol");
+
+        assertDoesNotThrow(() -> validar(respuestas, padre, hijo));
     }
 }

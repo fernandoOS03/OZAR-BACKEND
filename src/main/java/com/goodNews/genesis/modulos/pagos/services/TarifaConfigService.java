@@ -24,11 +24,13 @@ public class TarifaConfigService {
         }
 
         TarifaConfigEntity entity = new TarifaConfigEntity();
-        entity.setMonto(dto.monto());
+        entity.setNombre(dto.nombre());
+        entity.setPrecios(dto.precios());
         entity.setFechaInicio(dto.fechaInicio());
         entity.setFechaFin(dto.fechaFin());
-        entity.setCodigoMoneda(dto.moneda());
-        entity.setCategoria(dto.categoria() != null ? dto.categoria() : "GENERAL");
+        entity.setEsTarifaBase(dto.esTarifaBase());
+        entity.setPrioridad(dto.prioridad() != null ? dto.prioridad() : 0);
+        entity.setReglasCondicionales(dto.reglasCondicionales());
         entity.setDescripcion(dto.descripcion());
         TarifaConfigEntity saved = repository.save(entity);
         return new TarifaResponseDTO(saved);

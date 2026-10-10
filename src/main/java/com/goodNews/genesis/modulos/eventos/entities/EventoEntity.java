@@ -4,6 +4,10 @@ import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
+import com.fasterxml.jackson.databind.JsonNode;
 
 import java.time.LocalDate;
 import java.util.UUID;
@@ -52,6 +56,9 @@ public class EventoEntity {
     @Column(name = "requiere_correos", nullable = false)
     private boolean requiereCorreos = true;
 
+    @Column(name = "requiere_fotochecks", nullable = false)
+    private boolean requiereFotochecks = true;
+
     @Column(name = "tenant_id", nullable = false, unique = true, length = 100)
     private String tenantId;
 
@@ -60,5 +67,19 @@ public class EventoEntity {
 
     @Column(name = "organizador_id")
     private UUID organizadorId;
+
+    /**
+     * Configuración visual del formulario: `settings` (navigationMode, theme,
+     * behavior) y las etapas `welcome_*` / `success_*` del storyboard.
+     *
+     * <p>NO contiene preguntas. Esas viven en `campos_formulario`, dentro del
+     * schema del tenant, y son la fuente de verdad. Aquí solo se guarda lo que no
+     * tiene tabla propia.
+     *
+     * <p>{@code null} significa que el evento nunca se configuró.
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "form_config", columnDefinition = "jsonb")
+    private JsonNode formConfig;
 
 }

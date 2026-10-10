@@ -29,15 +29,18 @@ public class AccountPayEntity {
     @Column(name = "version", nullable = false)
     private Long version = 0L;
 
-    @Column(name = "tarifa_congelada", precision = 12, scale = 2, nullable = false)
+    @Column(name = "tarifa_estimada", precision = 12, scale = 2)
+    private BigDecimal tarifaEstimada;
+
+    @Column(name = "tarifa_congelada", precision = 12, scale = 2)
     private BigDecimal tarifaCongelada;
 
     @Column(name = "total_abonado", precision = 12, scale = 2, nullable = false)
     private BigDecimal totalAbonado = BigDecimal.ZERO;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "codigo_moneda", length = 3, nullable = false)
-    private MonedasEnum codigoMoneda;
+    @Column(name = "codigo_moneda", length = 3)
+    private MonedasEnum codigoMoneda = MonedasEnum.USD;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "estado_pago", length = 30)
@@ -62,13 +65,28 @@ public class AccountPayEntity {
         if (this.totalAbonado == null) {
             this.totalAbonado = BigDecimal.ZERO;
         }
+        if (this.codigoMoneda == null) {
+            this.codigoMoneda = MonedasEnum.USD;
+        }
         if (this.version == null) {
             this.version = 0L;
         }
     }
 
+    public BigDecimal getTarifaAplicable() {
+        if (tarifaCongelada != null && tarifaCongelada.compareTo(BigDecimal.ZERO) > 0) {
+            return tarifaCongelada;
+        }
+        if (tarifaEstimada != null && tarifaEstimada.compareTo(BigDecimal.ZERO) > 0) {
+            return tarifaEstimada;
+        }
+        return BigDecimal.ZERO;
+    }
+
     public BigDecimal getSaldoPendiente() {
-        if (tarifaCongelada == null) return BigDecimal.ZERO;
-        return tarifaCongelada.subtract(totalAbonado != null ? totalAbonado : BigDecimal.ZERO);
+        BigDecimal base = getTarifaAplicable();
+        BigDecimal abonado = totalAbonado != null ? totalAbonado : BigDecimal.ZERO;
+        BigDecimal saldo = base.subtract(abonado);
+        return saldo.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : saldo;
     }
 }

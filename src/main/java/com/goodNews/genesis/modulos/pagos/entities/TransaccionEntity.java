@@ -33,6 +33,16 @@ public class TransaccionEntity {
     @Column(name = "tipo", length = 20, nullable = false)
     private TipoTransaccionEnum tipo = TipoTransaccionEnum.ABONO;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "metodo_pago", length = 30)
+    private com.goodNews.genesis.shared.enums.MetodoPagoEnum metodoPago;
+
+    @Column(name = "entidad_financiera", length = 100)
+    private String entidadFinanciera;
+
+    @Column(name = "numero_operacion", length = 100)
+    private String numeroOperacion;
+
     @Column(name = "notas", columnDefinition = "TEXT")
     private String notas;
 

@@ -52,6 +52,16 @@ public class ParticipantController {
 	}
 
 	// ==========================================================
+	// 3. ENDPOINT : Listar participantes SIN habitación (Admin)
+	// Usado por el módulo de hoteles para mostrar solo los que aún
+	// no tienen habitación asignada.
+	// ==========================================================
+	@GetMapping("/sin-habitacion")
+	public ResponseEntity<List<ParticipanteAdminDTO>> listarSinHabitacion() {
+		return ResponseEntity.ok(service.listarSinHabitacion());
+	}
+
+	// ==========================================================
 	// 2. ENDPOINT DE REGISTRO: El participante se registra a sí mismo.
 	// Si el body trae origenAdmin=true exige token (alto desde el panel).
 	// ==========================================================

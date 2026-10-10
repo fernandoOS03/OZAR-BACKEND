@@ -5,9 +5,11 @@ import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import com.goodNews.genesis.core.exceptions.dto.ErrorResponse;
 
@@ -24,6 +26,18 @@ public class GlobalExceptionHandler {
 				LocalDateTime.now());
 
 		return new ResponseEntity<ErrorResponse>(error, HttpStatus.BAD_REQUEST);
+	}
+
+	// ========== ERROR 422 (UNPROCESSABLE ENTITY) ==========
+	@ExceptionHandler(UnprocessableEntityException.class)
+	public ResponseEntity<ErrorResponse> handleUnprocessableEntity(UnprocessableEntityException ex) {
+		ErrorResponse error = new ErrorResponse(
+				HttpStatus.UNPROCESSABLE_ENTITY.value(),
+				"Unprocessable Entity",
+				ex.getMessage(),
+				LocalDateTime.now());
+
+		return new ResponseEntity<ErrorResponse>(error, HttpStatus.UNPROCESSABLE_ENTITY);
 	}
 
 	// ========== ERROR DE VALIDACIÓN (400) ==========
@@ -64,6 +78,17 @@ public class GlobalExceptionHandler {
 				LocalDateTime.now());
 
 		return new ResponseEntity<ErrorResponse>(error, HttpStatus.FORBIDDEN);
+	}
+
+	// ========== ERROR DE FORMATO / TIPO DE PARÁMETROS (400) ==========
+	@ExceptionHandler({MethodArgumentTypeMismatchException.class, HttpMessageNotReadableException.class})
+	public ResponseEntity<ErrorResponse> handleTypeMismatchException(Exception ex) {
+		ErrorResponse error = new ErrorResponse(
+				HttpStatus.BAD_REQUEST.value(),
+				"Bad Request",
+				"Error en el formato o tipo de los parámetros enviados: " + ex.getMessage(),
+				LocalDateTime.now());
+		return new ResponseEntity<ErrorResponse>(error, HttpStatus.BAD_REQUEST);
 	}
 
 	// ========== ERRORES INESPERADOS BUGS, 500 ==========

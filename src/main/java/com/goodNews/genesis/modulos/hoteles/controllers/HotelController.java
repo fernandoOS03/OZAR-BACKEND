@@ -101,6 +101,15 @@ public class HotelController {
         return ResponseEntity.ok().build();
     }
 
+
+    @PostMapping("/asignar/grupo/{grupoId}/habitacion/{habitacionId}")
+    public ResponseEntity<Void> asignarGrupoAHabitacion(
+            @PathVariable UUID grupoId,
+            @PathVariable UUID habitacionId) {
+        hospedajeService.asignarGrupoAHabitacion(grupoId, habitacionId);
+        return ResponseEntity.ok().build();
+    }
+
     @PostMapping("/asignar-masivo")
     public ResponseEntity<AsignacionResultadoDTO> asignarMasivo() {
         AsignacionResultadoDTO resultado = hotelService.asignarHabitacionesMasivo();

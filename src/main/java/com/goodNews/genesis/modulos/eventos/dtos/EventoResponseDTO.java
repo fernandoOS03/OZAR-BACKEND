@@ -1,6 +1,9 @@
 package com.goodNews.genesis.modulos.eventos.dtos;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +24,16 @@ public class EventoResponseDTO {
     private boolean requiereGrupos;
     private boolean requiereBoletos;
     private boolean requiereCorreos;
+
+    @JsonProperty("requiereFotochecks")
+    @JsonAlias({"requiere_fotochecks", "requiereFotocheck", "requiere_fotocheck"})
+    private boolean requiereFotochecks;
+
+    @JsonProperty("requiere_fotochecks")
+    public boolean isRequiere_fotochecks() {
+        return requiereFotochecks;
+    }
+
     private String tenantId;
     
     // Virtual fields for dashboard representation (mocking some metrics for now)
@@ -30,5 +43,12 @@ public class EventoResponseDTO {
 
     // Mapa de módulos habilitados con sus estados posibles
     private Map<String, List<String>> modulosHabilitados;
+
+    /**
+     * Configuración visual del formulario de registro. Solo lo visual: las
+     * preguntas no van aquí, se leen de `campos_formulario`.
+     * `null` cuando el evento nunca se configuró.
+     */
+    private JsonNode formConfig;
 
 }

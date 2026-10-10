@@ -11,6 +11,7 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import com.goodNews.genesis.core.exceptions.BadRequestException;
 import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
@@ -33,6 +34,7 @@ import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.shared.enums.TipoDisparadorEnum;
 import com.goodNews.genesis.modulos.correos.services.PlantillaCorreoService;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PayService {
@@ -43,6 +45,7 @@ public class PayService {
     private final EstadoGeneralService estadoGeneralService;
     private final EventoRepository eventoRepository;
     private final PlantillaCorreoService plantillaCorreoService;
+    private final TarifaEvaluatorService tarifaEvaluatorService;
 
     @Transactional
     public AbonoResponseDTO registrarNuevoAbono(AbonoRequestDTO dto) {
@@ -50,14 +53,34 @@ public class PayService {
 
         if (cuenta.getTarifaCongelada() == null) {
             MonedasEnum monedaPago = parsearMoneda(dto.tipoMoneda());
+            
+            String tenantId = TenantContext.getCurrentTenant();
+            if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
+                throw new BadRequestException("No se ha definido el evento actual para calcular la tarifa");
+            }
 
-            TarifaConfigEntity tarifaActual = tarifaConfigRepository
-                    .buscarTarifaVigente(LocalDate.now(), monedaPago)
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "No hay tarifa configurada para la fecha actual en la moneda: " + monedaPago.getNombre()));
+            java.util.List<TarifaConfigEntity> tarifasActivas = tarifaConfigRepository
+                    .buscarTarifasVigentes(LocalDate.now());
+                    
+            if (tarifasActivas.isEmpty()) {
+                throw new ResourceNotFoundException(
+                        "No hay tarifas configuradas para la fecha actual");
+            }
+            
+            TarifaConfigEntity tarifaAplicable = tarifaEvaluatorService.evaluarTarifa(cuenta.getParticipante(), tarifasActivas);
+            
+            if (tarifaAplicable == null) {
+                throw new BadRequestException("El participante no cumple con las reglas de ninguna tarifa y no existe tarifa base configurada.");
+            }
 
-            cuenta.setTarifaCongelada(tarifaActual.getMonto());
+            BigDecimal montoTarifa = tarifaAplicable.getPrecios().get(monedaPago);
+            if (montoTarifa == null) {
+                throw new BadRequestException("La tarifa aplicable no tiene un precio configurado para la moneda: " + monedaPago.getNombre());
+            }
+
+            cuenta.setTarifaCongelada(montoTarifa);
             cuenta.setCodigoMoneda(monedaPago);
+
 
         } else {
             if (cuenta.getCodigoMoneda() == null) {
@@ -79,6 +102,9 @@ public class PayService {
         transaccion.setMonto(dto.montoIngresado());
         transaccion.setCodigoMoneda(dto.tipoMoneda());
         transaccion.setTipo(TipoTransaccionEnum.ABONO);
+        transaccion.setMetodoPago(dto.metodoPago());
+        transaccion.setEntidadFinanciera(dto.entidadFinanciera());
+        transaccion.setNumeroOperacion(dto.numeroOperacion());
         transaccion.setAccountPay(cuenta);
 
         if (cuenta.getTransacciones() == null) {
@@ -128,6 +154,8 @@ public class PayService {
             try {
                 plantillaCorreoService.resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_PAGO, participante, evento);
             } catch (Exception e) {
+                log.error("Error al enviar correo de confirmación de pago para participante {}: {}",
+                        participante.getId(), e.getMessage(), e);
             }
         }
 
@@ -140,19 +168,9 @@ public class PayService {
 
     private AccountPayEntity resolverCuenta(AbonoRequestDTO dto) {
         return accountPayRepository.findById(dto.cuentaId())
-                .orElseGet(() -> {
-                    ParticipantsEntity participante = participantRepository.findById(dto.cuentaId()).orElse(null);
-                    if (participante != null) {
-                        return accountPayRepository.findByParticipanteId(participante.getId())
-                                .orElseGet(() -> {
-                                    AccountPayEntity nueva = new AccountPayEntity();
-                                    nueva.setParticipante(participante);
-                                    return accountPayRepository.save(nueva);
-                                });
-                    }
-                    throw new ResourceNotFoundException(
-                            "Cuenta o Participante no encontrado con el ID: " + dto.cuentaId());
-                });
+                .or(() -> accountPayRepository.findByParticipanteId(dto.cuentaId()))
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Cuenta de pago no encontrada para el ID: " + dto.cuentaId()));
     }
 
     private MonedasEnum parsearMoneda(String tipoMoneda) {

@@ -1,5 +1,7 @@
 package com.goodNews.genesis.modulos.eventos.dtos;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
@@ -28,5 +30,9 @@ public class EventoRequestDTO {
     private boolean requiereGrupos = true;
     private boolean requiereBoletos = true;
     private boolean requiereCorreos = true;
+
+    @JsonProperty("requiereFotochecks")
+    @JsonAlias({"requiere_fotochecks", "requiereFotocheck", "requiere_fotocheck"})
+    private boolean requiereFotochecks = true;
 
 }

@@ -15,6 +15,7 @@ public class ModuloEstadoRegistry {
         MODULOS.put(ModuloEnum.VIAJES, List.of("PENDIENTE", "COMPLETADO"));
         MODULOS.put(ModuloEnum.BOLETOS, List.of("PENDIENTE", "EMITIDO"));
         MODULOS.put(ModuloEnum.CORREOS, List.of("ACTIVO"));
+        MODULOS.put(ModuloEnum.FOTOCHECKS, List.of("ACTIVO"));
     }
 
     private static final Map<String, ModuloEnum> CLAVE_A_MODULO = Map.of(
@@ -23,7 +24,9 @@ public class ModuloEstadoRegistry {
         "hospedaje", ModuloEnum.HOSPEDAJE,
         "viajes", ModuloEnum.VIAJES,
         "boletos", ModuloEnum.BOLETOS,
-        "correos", ModuloEnum.CORREOS
+        "correos", ModuloEnum.CORREOS,
+        "fotochecks", ModuloEnum.FOTOCHECKS,
+        "fotocheck", ModuloEnum.FOTOCHECKS
     );
 
     public static List<String> estadosDe(ModuloEnum modulo) {

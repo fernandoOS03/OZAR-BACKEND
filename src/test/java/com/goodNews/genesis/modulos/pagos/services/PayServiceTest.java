@@ -75,7 +75,14 @@ class PayServiceTest {
     }
 
     private AbonoRequestDTO abono(UUID cuentaId, Double monto) {
-        return new AbonoRequestDTO(cuentaId, BigDecimal.valueOf(monto), "PEN");
+        return new AbonoRequestDTO(
+                cuentaId,
+                BigDecimal.valueOf(monto),
+                MonedasEnum.PEN.name(),
+                null,
+                null,
+                null
+        );
     }
 
     @Test

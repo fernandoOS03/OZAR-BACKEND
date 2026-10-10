@@ -6,5 +6,6 @@ public enum ModuloEnum {
     HOSPEDAJE,
     VIAJES,
     BOLETOS,
-    CORREOS
+    CORREOS,
+    FOTOCHECKS
 }
