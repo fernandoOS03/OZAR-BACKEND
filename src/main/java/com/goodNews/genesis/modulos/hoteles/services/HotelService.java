@@ -30,7 +30,7 @@ import com.goodNews.genesis.core.multitenancy.TenantContext;
 import com.goodNews.genesis.modulos.grupos.dtos.AsignacionResultadoDTO;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 import com.goodNews.genesis.shared.utils.CriteriosDinamicosEvaluator;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
 import com.goodNews.genesis.shared.enums.EstadoHospedajeEnum;
@@ -48,7 +48,7 @@ public class HotelService {
     private final HabitacionRepository habitacionRepository;
     private final ParticipantRepository participantRepository;
     private final EventoRepository eventoRepository;
-    private final EstadoGeneralService estadoGeneralService;
+    private final ParticipantStateContextService participantStateContextService;
 
     public List<HotelResponseDTO> listarTodos() {
         return hotelRepository.findAll().stream()
@@ -296,7 +296,7 @@ public class HotelService {
                 ? eventoRepository.findByTenantId(tenantId).orElse(null)
                 : null;
         if (evento != null) {
-            estadoGeneralService.recalcular(participante, evento);
+            participantStateContextService.recalcularEstado(participante, evento);
         }
     }
 

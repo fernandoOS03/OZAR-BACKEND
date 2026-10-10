@@ -24,7 +24,7 @@ import com.goodNews.genesis.modulos.viajes.strategies.ValidadorTransporteStrateg
 import com.goodNews.genesis.shared.enums.EstadoTransporteEnum;
 import com.goodNews.genesis.shared.enums.TipoDisparadorEnum;
 import com.goodNews.genesis.shared.events.CorreoDisparadorEvent;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,7 +39,7 @@ public class ViajeService {
     private final ParticipantRepository participantRepository;
     private final EventoRepository eventoRepository;
     private final List<ValidadorTransporteStrategy> validadores;
-    private final EstadoGeneralService estadoGeneralService;
+    private final ParticipantStateContextService participantStateContextService;
     private final ApplicationEventPublisher applicationEventPublisher;
 
     public void validarTransporte(ViajeData dto) {
@@ -94,7 +94,7 @@ public class ViajeService {
                 : null;
 
         if (evento != null) {
-            estadoGeneralService.recalcularYNotificar(participanteExistente, evento);
+            participantStateContextService.recalcularYNotificar(participanteExistente, evento);
         }
         participantRepository.save(participanteExistente);
 

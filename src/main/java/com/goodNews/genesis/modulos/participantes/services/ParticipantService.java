@@ -20,6 +20,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import com.goodNews.genesis.core.exceptions.BadRequestException;
+import com.goodNews.genesis.core.exceptions.ResourceNotFoundException;
 import com.goodNews.genesis.core.multitenancy.TenantContext;
 import com.goodNews.genesis.core.multitenancy.TenantMigrationService;
 import com.goodNews.genesis.core.security.CustomUserDetails;
@@ -33,6 +34,7 @@ import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteAdminDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteResponseDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteSinGrupoDTO;
+import com.goodNews.genesis.modulos.participantes.dtos.EvaluacionEstadoResponseDTO;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.modulos.viajes.dtos.ActualizarViajeDTO;
@@ -40,7 +42,7 @@ import com.goodNews.genesis.modulos.viajes.dtos.VerificacionResponseDTO;
 import com.goodNews.genesis.modulos.viajes.dtos.VerificarViajeDTO;
 import com.goodNews.genesis.modulos.viajes.services.ViajeService;
 import com.goodNews.genesis.shared.services.CatalogoService;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 
 import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
@@ -59,7 +61,7 @@ public class ParticipantService {
 	private final ApplicationEventPublisher applicationEventPublisher;
 	private final EventoRepository eventoRepository;
 	private final FormularioCampoRepository formularioCampoRepository;
-	private final EstadoGeneralService estadoGeneralService;
+	private final ParticipantStateContextService participantStateContextService;
 	private final CatalogoService catalogoService;
 	private final TenantMigrationService tenantMigrationService;
 
@@ -452,7 +454,7 @@ public class ParticipantService {
 			EventoEntity evento = eventoRepository.findByTenantId(tenantId).orElse(null);
 			if (evento != null) {
 				eventoId = evento.getId();
-				estadoGeneralService.recalcular(participante, evento);
+				participantStateContextService.recalcularEstado(participante, evento);
 				participante = participantRepository.save(participante);
 			}
 		}
@@ -470,6 +472,22 @@ public class ParticipantService {
 
 	public ActualizarViajeDTO actualizarViajeParticipante(ActualizarViajeDTO dto, UUID id) {
 		return viajeService.actualizarViajeParticipante(dto, id);
+	}
+
+	public EvaluacionEstadoResponseDTO evaluarEstado(UUID participanteId) {
+		ParticipantsEntity participante = participantRepository.findById(participanteId)
+				.orElseThrow(() -> new ResourceNotFoundException("Participante no encontrado: " + participanteId));
+
+		String tenantId = TenantContext.getCurrentTenant();
+		if (tenantId != null && !tenantId.equals(TenantContext.DEFAULT_TENANT)) {
+			EventoEntity evento = eventoRepository.findByTenantId(tenantId).orElse(null);
+			if (evento != null) {
+				participantStateContextService.recalcularYNotificar(participante, evento);
+				participante = participantRepository.save(participante);
+			}
+		}
+
+		return new EvaluacionEstadoResponseDTO(participante);
 	}
 
 }

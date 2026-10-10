@@ -13,7 +13,7 @@ import com.goodNews.genesis.modulos.formularios.repositories.FormularioCampoRepo
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.modulos.reportes.services.ReportesService;
 import com.goodNews.genesis.shared.enums.ModuloEnum;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -47,7 +47,7 @@ class EventoFotocheckPersistenceTest {
     private ParticipantRepository participantRepository;
 
     @Mock
-    private EstadoGeneralService estadoGeneralService;
+    private ParticipantStateContextService participantStateContextService;
 
     @Mock
     private ReportesService reportesService;

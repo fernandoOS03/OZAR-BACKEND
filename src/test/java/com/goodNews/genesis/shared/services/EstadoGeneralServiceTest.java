@@ -39,7 +39,12 @@ import com.goodNews.genesis.shared.events.ParticipanteConfirmadoEvent;
  */
 import org.junit.jupiter.api.BeforeEach;
 import org.mockito.Mockito;
-import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
+import com.goodNews.genesis.modulos.participantes.strategies.impl.FotocheckStateStrategy;
+import com.goodNews.genesis.modulos.participantes.strategies.impl.GroupStateStrategy;
+import com.goodNews.genesis.modulos.participantes.strategies.impl.HotelStateStrategy;
+import com.goodNews.genesis.modulos.participantes.strategies.impl.PaymentStateStrategy;
+import com.goodNews.genesis.modulos.participantes.strategies.impl.TravelStateStrategy;
 
 @ExtendWith(MockitoExtension.class)
 class EstadoGeneralServiceTest {
@@ -47,24 +52,17 @@ class EstadoGeneralServiceTest {
     @Mock
     private ApplicationEventPublisher applicationEventPublisher;
 
-    @Mock
-    private EventModuleCapabilityService moduleCapabilityService;
-
-    @InjectMocks
-    private EstadoGeneralService service;
+    private ParticipantStateContextService service;
 
     @BeforeEach
     void setUp() {
-        Mockito.lenient().when(moduleCapabilityService.isModuleEnabledForEntity(any(), any()))
-                .thenAnswer(invocation -> {
-                    EventoEntity e = invocation.getArgument(0);
-                    com.goodNews.genesis.shared.enums.ModuloEnum m = invocation.getArgument(1);
-                    if (m == com.goodNews.genesis.shared.enums.ModuloEnum.PAGOS) return e.isRequierePagos();
-                    if (m == com.goodNews.genesis.shared.enums.ModuloEnum.VIAJES) return e.isRequiereViajes();
-                    if (m == com.goodNews.genesis.shared.enums.ModuloEnum.GRUPOS) return e.isRequiereGrupos();
-                    if (m == com.goodNews.genesis.shared.enums.ModuloEnum.HOSPEDAJE) return e.isRequiereHoteles();
-                    return false;
-                });
+        service = new ParticipantStateContextService(List.of(
+                new PaymentStateStrategy(),
+                new TravelStateStrategy(),
+                new HotelStateStrategy(),
+                new GroupStateStrategy(),
+                new FotocheckStateStrategy()
+        ), applicationEventPublisher);
     }
 
     // ── Helpers ────────────────────────────────────────────────────────
@@ -75,6 +73,7 @@ class EstadoGeneralServiceTest {
         e.setRequiereViajes(viajes);
         e.setRequiereGrupos(grupos);
         e.setRequiereHoteles(hoteles);
+        e.setRequiereFotochecks(false);
         return e;
     }
 
@@ -141,7 +140,7 @@ class EstadoGeneralServiceTest {
         EventoEntity evento = evento(pagos, viajes, grupos, hoteles);
         ParticipantsEntity participante = participante(pago, transporte, grupo, hospedaje);
 
-        service.recalcular(participante, evento);
+        service.recalcularEstado(participante, evento);
 
         assertEquals(esperado, participante.getEstadoGeneral());
     }
@@ -155,23 +154,23 @@ class EstadoGeneralServiceTest {
         // Registro: nada cumplido
         ParticipantsEntity p = participante(EstadoPagoEnum.PENDIENTE, EstadoTransporteEnum.PENDIENTE,
                 EstadoGrupoEnum.PENDIENTE, EstadoHospedajeEnum.PENDIENTE);
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.INSCRITO, p.getEstadoGeneral());
 
         // Pago + transporte cumplidos
         p.setEstadoPago(EstadoPagoEnum.COMPLETADO);
         p.setEstadoTransporte(EstadoTransporteEnum.ASIGNADO);
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.CONFIRMADO, p.getEstadoGeneral());
 
         // Solo grupo asignado: aún falta hotel
         p.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.CONFIRMADO, p.getEstadoGeneral());
 
         // Grupo + hotel asignados
         p.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.COMPLETADO, p.getEstadoGeneral());
     }
 
@@ -181,7 +180,7 @@ class EstadoGeneralServiceTest {
         ParticipantsEntity p = participante(EstadoPagoEnum.PENDIENTE, EstadoTransporteEnum.PENDIENTE,
                 EstadoGrupoEnum.PENDIENTE, EstadoHospedajeEnum.PENDIENTE);
 
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
 
         assertEquals(EstadoGeneralEnum.COMPLETADO, p.getEstadoGeneral());
     }
@@ -192,11 +191,11 @@ class EstadoGeneralServiceTest {
         ParticipantsEntity p = participante(EstadoPagoEnum.PENDIENTE, EstadoTransporteEnum.NO_APLICA,
                 EstadoGrupoEnum.NO_APLICA, EstadoHospedajeEnum.NO_APLICA);
 
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.INSCRITO, p.getEstadoGeneral());
 
         p.setEstadoPago(EstadoPagoEnum.COMPLETADO);
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.COMPLETADO, p.getEstadoGeneral());
     }
 
@@ -206,11 +205,11 @@ class EstadoGeneralServiceTest {
         ParticipantsEntity p = participante(EstadoPagoEnum.NO_APLICA, EstadoTransporteEnum.NO_APLICA,
                 EstadoGrupoEnum.NO_APLICA, EstadoHospedajeEnum.PENDIENTE);
 
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.CONFIRMADO, p.getEstadoGeneral());
 
         p.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.COMPLETADO, p.getEstadoGeneral());
     }
 
@@ -220,15 +219,15 @@ class EstadoGeneralServiceTest {
         ParticipantsEntity p = participante(EstadoPagoEnum.PENDIENTE, EstadoTransporteEnum.NO_APLICA,
                 EstadoGrupoEnum.NO_APLICA, EstadoHospedajeEnum.PENDIENTE);
 
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.INSCRITO, p.getEstadoGeneral());
 
         p.setEstadoPago(EstadoPagoEnum.COMPLETADO);
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.CONFIRMADO, p.getEstadoGeneral());
 
         p.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
         assertEquals(EstadoGeneralEnum.COMPLETADO, p.getEstadoGeneral());
     }
 
@@ -239,7 +238,7 @@ class EstadoGeneralServiceTest {
         EventoEntity evento = evento(true, true, true, true);
         ParticipantsEntity p = participante(EstadoPagoEnum.PENDIENTE, EstadoTransporteEnum.PENDIENTE,
                 EstadoGrupoEnum.PENDIENTE, EstadoHospedajeEnum.PENDIENTE);
-        service.recalcular(p, evento);
+        service.recalcularEstado(p, evento);
 
         p.setEstadoPago(EstadoPagoEnum.COMPLETADO);
         p.setEstadoTransporte(EstadoTransporteEnum.ASIGNADO);

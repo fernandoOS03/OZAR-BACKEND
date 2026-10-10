@@ -35,7 +35,7 @@ import com.goodNews.genesis.shared.enums.EstadoPagoEnum;
 import com.goodNews.genesis.shared.enums.ModuloEnum;
 import com.goodNews.genesis.shared.enums.MonedasEnum;
 import com.goodNews.genesis.shared.events.ParticipanteRegistradoEvent;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 
 @ExtendWith(MockitoExtension.class)
 class PagosEventListenerTest {
@@ -51,7 +51,7 @@ class PagosEventListenerTest {
     @Mock
     private TarifaEvaluatorService tarifaEvaluatorService;
     @Mock
-    private EstadoGeneralService estadoGeneralService;
+    private ParticipantStateContextService participantStateContextService;
     @Mock
     private EventModuleCapabilityService moduleCapabilityService;
 

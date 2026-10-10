@@ -20,6 +20,7 @@ import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteAdminDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteResponseDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteSinGrupoDTO;
+import com.goodNews.genesis.modulos.participantes.dtos.EvaluacionEstadoResponseDTO;
 import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.participantes.services.ParticipantService;
 
@@ -88,6 +89,14 @@ public class ParticipantController {
 			@PathVariable UUID id,
 			@RequestBody @Valid ActualizarViajeDTO dto) {
 		return ResponseEntity.ok(service.actualizarViajeParticipante(dto, id));
+	}
+
+	// ==========================================================
+	// 6. ENDPOINT : Evaluar estado del participante tras asignación logística
+	// ==========================================================
+	@PostMapping("/{id}/evaluar-estado")
+	public ResponseEntity<EvaluacionEstadoResponseDTO> evaluarEstado(@PathVariable UUID id) {
+		return ResponseEntity.ok(service.evaluarEstado(id));
 	}
 
 }

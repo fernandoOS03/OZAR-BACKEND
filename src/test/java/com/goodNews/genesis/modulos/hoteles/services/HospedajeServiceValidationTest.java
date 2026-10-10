@@ -25,7 +25,7 @@ import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
 import com.goodNews.genesis.shared.enums.EstadoHospedajeEnum;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 
 @ExtendWith(MockitoExtension.class)
 class HospedajeServiceValidationTest {
@@ -37,7 +37,7 @@ class HospedajeServiceValidationTest {
     @Mock
     private EventoRepository eventoRepository;
     @Mock
-    private EstadoGeneralService estadoGeneralService;
+    private ParticipantStateContextService participantStateContextService;
 
     @InjectMocks
     private HospedajeService hospedajeService;

@@ -23,7 +23,7 @@ import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
 import com.goodNews.genesis.shared.enums.EstadoGrupoEnum;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 import com.goodNews.genesis.shared.utils.CriteriosDinamicosEvaluator;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
@@ -41,7 +41,7 @@ public class GrupoService {
 
     private final GrupoRepository grupoRepository;
     private final ParticipantRepository participantRepository;
-    private final EstadoGeneralService estadoGeneralService;
+    private final ParticipantStateContextService participantStateContextService;
     private final EventoRepository eventoRepository;
 
     public GrupoResponseDTO crearGrupo(GrupoRequestDTO dto) {
@@ -403,7 +403,7 @@ public class GrupoService {
                 ? eventoRepository.findByTenantId(tenantId).orElse(null)
                 : null;
         if (evento != null) {
-            estadoGeneralService.recalcular(participante, evento);
+            participantStateContextService.recalcularEstado(participante, evento);
         }
     }
 

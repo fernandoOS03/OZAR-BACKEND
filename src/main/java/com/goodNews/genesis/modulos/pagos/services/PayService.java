@@ -27,7 +27,7 @@ import com.goodNews.genesis.modulos.participantes.repositories.ParticipantReposi
 import com.goodNews.genesis.shared.enums.EstadoPagoEnum;
 import com.goodNews.genesis.shared.enums.MonedasEnum;
 import com.goodNews.genesis.modulos.pagos.entities.TipoTransaccionEnum;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 import com.goodNews.genesis.core.multitenancy.TenantContext;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
@@ -42,7 +42,7 @@ public class PayService {
     private final TarifaConfigRepository tarifaConfigRepository;
     private final AccountPayRepository accountPayRepository;
     private final ParticipantRepository participantRepository;
-    private final EstadoGeneralService estadoGeneralService;
+    private final ParticipantStateContextService participantStateContextService;
     private final EventoRepository eventoRepository;
     private final PlantillaCorreoService plantillaCorreoService;
     private final TarifaEvaluatorService tarifaEvaluatorService;
@@ -127,7 +127,7 @@ public class PayService {
             if (participante != null) {
                 participante.setEstadoPago(EstadoPagoEnum.COMPLETADO);
                 if (evento != null) {
-                    estadoGeneralService.recalcularYNotificar(participante, evento);
+                    participantStateContextService.recalcularYNotificar(participante, evento);
                 }
                 participantRepository.save(participante);
             }
@@ -136,7 +136,7 @@ public class PayService {
             if (participante != null) {
                 participante.setEstadoPago(EstadoPagoEnum.PARCIAL);
                 if (evento != null) {
-                    estadoGeneralService.recalcular(participante, evento);
+                    participantStateContextService.recalcularEstado(participante, evento);
                 }
                 participantRepository.save(participante);
             }

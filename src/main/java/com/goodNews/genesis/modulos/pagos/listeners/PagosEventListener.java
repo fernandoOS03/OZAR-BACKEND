@@ -12,7 +12,7 @@ import com.goodNews.genesis.modulos.participantes.repositories.ParticipantReposi
 import com.goodNews.genesis.shared.enums.EstadoPagoEnum;
 import com.goodNews.genesis.shared.enums.MonedasEnum;
 import com.goodNews.genesis.shared.events.ParticipanteRegistradoEvent;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -35,7 +35,7 @@ public class PagosEventListener {
     private final ParticipantRepository participantRepository;
     private final TarifaConfigRepository tarifaConfigRepository;
     private final TarifaEvaluatorService tarifaEvaluatorService;
-    private final EstadoGeneralService estadoGeneralService;
+    private final ParticipantStateContextService participantStateContextService;
     private final EventModuleCapabilityService moduleCapabilityService;
 
     public PagosEventListener(AccountPayRepository accountPayRepository,
@@ -43,14 +43,14 @@ public class PagosEventListener {
                                ParticipantRepository participantRepository,
                                TarifaConfigRepository tarifaConfigRepository,
                                TarifaEvaluatorService tarifaEvaluatorService,
-                               EstadoGeneralService estadoGeneralService,
+                               ParticipantStateContextService participantStateContextService,
                                EventModuleCapabilityService moduleCapabilityService) {
         this.accountPayRepository = accountPayRepository;
         this.eventoRepository = eventoRepository;
         this.participantRepository = participantRepository;
         this.tarifaConfigRepository = tarifaConfigRepository;
         this.tarifaEvaluatorService = tarifaEvaluatorService;
-        this.estadoGeneralService = estadoGeneralService;
+        this.participantStateContextService = participantStateContextService;
         this.moduleCapabilityService = moduleCapabilityService;
     }
 
@@ -66,7 +66,7 @@ public class PagosEventListener {
             ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {
                 participante.setEstadoPago(EstadoPagoEnum.NO_APLICA);
-                estadoGeneralService.recalcular(participante, evento);
+                participantStateContextService.recalcularEstado(participante, evento);
                 participantRepository.save(participante);
                 log.info("Evento no requiere pagos. Participante {} marcado como NO_APLICA en pago.", 
                         event.getParticipanteId());
@@ -121,7 +121,7 @@ public class PagosEventListener {
         participante.setAccountPay(accountPay);
         participante.setEstadoPago(EstadoPagoEnum.PENDIENTE);
         if (evento != null) {
-            estadoGeneralService.recalcular(participante, evento);
+            participantStateContextService.recalcularEstado(participante, evento);
         }
         participantRepository.save(participante);
 
