@@ -43,6 +43,17 @@ public class TenantFilter extends OncePerRequestFilter {
             return;
         }
 
+        String uri = request.getRequestURI();
+        if (isGlobalPublicPath(uri)) {
+            TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+            try {
+                filterChain.doFilter(request, response);
+            } finally {
+                TenantContext.clear();
+            }
+            return;
+        }
+
         String tenantHeader = request.getHeader(TENANT_HEADER);
         boolean hasValidTenantHeader = tenantHeader != null && !tenantHeader.trim().isEmpty() 
                 && !"undefined".equalsIgnoreCase(tenantHeader.trim()) 
@@ -52,7 +63,6 @@ public class TenantFilter extends OncePerRequestFilter {
             tenantHeader = tenantHeader.trim();
             String resolvedTenantId = resolveTenantWithoutJpa(tenantHeader);
 
-            String uri = request.getRequestURI();
             if (resolvedTenantId == null) {
                 if (!isTenantScopedPath(uri)) {
                     TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
@@ -71,7 +81,6 @@ public class TenantFilter extends OncePerRequestFilter {
                 TenantContext.setCurrentTenant(resolvedTenantId);
             }
         } else {
-            String uri = request.getRequestURI();
             if (isTenantScopedPath(uri)) {
                 log.warn("[TenantFilter] Petición a recurso del tenant sin encabezado X-Tenant-ID: {}", uri);
                 response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
@@ -150,6 +159,7 @@ public class TenantFilter extends OncePerRequestFilter {
         return uri.startsWith("/api/v1/eventos")
                 || uri.startsWith("/api/v1/admin/eventos")
                 || uri.startsWith("/api/v1/usuarios")
+                || uri.startsWith("/api/v1/almacenamiento")
                 || uri.startsWith("/api/v1/plantillas-campo")
                 || uri.startsWith("/api/v1/correos/plantillas")
                 || uri.startsWith("/api/v1/catalogos");

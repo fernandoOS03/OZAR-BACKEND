@@ -5,6 +5,7 @@ import java.time.Period;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -24,6 +25,7 @@ import com.goodNews.genesis.modulos.hoteles.entities.HabitacionEntity;
 import com.goodNews.genesis.modulos.hoteles.entities.HotelEntity;
 import com.goodNews.genesis.modulos.hoteles.repositories.HabitacionRepository;
 import com.goodNews.genesis.modulos.hoteles.repositories.HotelRepository;
+import com.goodNews.genesis.modulos.hoteles.repositories.HotelListadoProjection;
 import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.core.multitenancy.TenantContext;
@@ -51,9 +53,24 @@ public class HotelService {
     private final ParticipantStateContextService participantStateContextService;
 
     public List<HotelResponseDTO> listarTodos() {
-        return hotelRepository.findAll().stream()
-                .map(HotelResponseDTO::new)
-                .collect(Collectors.toList());
+        Map<UUID, HotelResponseDTO> hoteles = new LinkedHashMap<>();
+        for (HotelListadoProjection row : hotelRepository.findAllForListing()) {
+            HotelResponseDTO hotel = hoteles.computeIfAbsent(row.getHotelId(),
+                    id -> new HotelResponseDTO(id, row.getNombre(), row.getDireccion(), new ArrayList<>()));
+            if (row.getHabitacionId() != null) {
+                hotel.habitaciones().add(new HabitacionResponseDTO(
+                        row.getHabitacionId(),
+                        row.getHotelId(),
+                        row.getNumero(),
+                        row.getCapacidadMax(),
+                        row.getGenero(),
+                        row.getEdadMinima(),
+                        row.getEdadMaxima(),
+                        row.getCriteriosDinamicos(),
+                        row.getOcupacionActual()));
+            }
+        }
+        return new ArrayList<>(hoteles.values());
     }
 
     public HotelResponseDTO obtenerPorId(UUID id) {

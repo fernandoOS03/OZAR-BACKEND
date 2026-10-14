@@ -29,9 +29,6 @@ public class EventoEntity {
     @Column(nullable = false, length = 100)
     private String nombre;
 
-    @Column(columnDefinition = "TEXT")
-    private String descripcion;
-
     @Column(name = "fecha_inicio", nullable = false)
     private LocalDate fechaInicio;
 

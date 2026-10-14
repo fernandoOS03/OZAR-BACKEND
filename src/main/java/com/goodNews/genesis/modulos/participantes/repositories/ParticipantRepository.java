@@ -50,24 +50,24 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
             """)
     List<ParticipantsEntity> findByHabitacionIsNullWithRelations();
 
-    @Query(value = "SELECT EXISTS(SELECT 1 FROM participantes WHERE respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento)", nativeQuery = true)
+    @Query(value = "SELECT EXISTS(SELECT 1 FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento)", nativeQuery = true)
     boolean existsByNroDocumento(@Param("nroDocumento") String nroDocumento);
 
     Optional<ParticipantsEntity> findById(UUID id);
 
-    @Query(value = "SELECT * FROM participantes WHERE respuestas_dinamicas ->> 'nombres' = :nombres LIMIT 1", nativeQuery = true)
+    @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nombres' = :nombres LIMIT 1", nativeQuery = true)
     Optional<ParticipantsEntity> findByNombres(@Param("nombres") String nombres);
 
-    @Query(value = "SELECT * FROM participantes WHERE respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento AND codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
+    @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento AND codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
     Optional<ParticipantsEntity> findByNroDocumentoAndCodigoViaje(@Param("nroDocumento") String nroDocumento, @Param("codigoViaje") String codigoViaje);
 
-    @Query(value = "SELECT * FROM participantes WHERE respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento LIMIT 1", nativeQuery = true)
+    @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento LIMIT 1", nativeQuery = true)
     Optional<ParticipantsEntity> findByNroDocumento(@Param("nroDocumento") String nroDocumento);
 
-    @Query(value = "SELECT * FROM participantes WHERE codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
+    @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
     Optional<ParticipantsEntity> findByCodigoViaje(@Param("codigoViaje") String codigoViaje);
 
-    @Query(value = "SELECT * FROM participantes WHERE LOWER(respuestas_dinamicas ->> 'pais') = LOWER(:pais)", nativeQuery = true)
+    @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND LOWER(respuestas_dinamicas ->> 'pais') = LOWER(:pais)", nativeQuery = true)
     List<ParticipantsEntity> findByPaisIgnoreCase(@Param("pais") String pais);
 
     List<ParticipantsEntity> findByEstadoGeneral(EstadoGeneralEnum estadoGeneral);
@@ -82,6 +82,19 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     List<ParticipantsEntity> findByGrupoId(UUID grupoId);
 
     long countByHabitacionId(UUID habitacionId);
+
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM grupos WHERE maestro_id = :participanteId)", nativeQuery = true)
+    boolean existsAsGroupMaster(@Param("participanteId") UUID participanteId);
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM cuenta_pago cp
+                JOIN transacciones t ON t.cuenta_pago_id = cp.id
+                WHERE cp.participante_id = :participanteId
+            )
+            """, nativeQuery = true)
+    boolean existsWithPaidTransactions(@Param("participanteId") UUID participanteId);
 
     @Query("SELECT p.habitacion.id, COUNT(p) FROM ParticipantsEntity p WHERE p.habitacion IS NOT NULL GROUP BY p.habitacion.id")
     List<Object[]> countParticipantesPorHabitacion();

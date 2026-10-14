@@ -55,7 +55,8 @@ public class AuthService {
                 usuario.getNombre(),
                 usuario.getEmail(),
                 usuario.getRol(),
-                usuario.getEstado()
+                usuario.getEstado(),
+                usuario.getLogoUrl()
         );
     }
 }

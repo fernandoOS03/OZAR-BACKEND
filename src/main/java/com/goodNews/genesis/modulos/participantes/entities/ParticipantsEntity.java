@@ -31,6 +31,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDate;
@@ -44,6 +45,7 @@ import com.goodNews.genesis.core.exceptions.BadRequestException;
 
 @Entity
 @Table(name = "participantes")
+@SQLRestriction("deleted_at IS NULL")
 @Data
 @Builder
 @NoArgsConstructor
@@ -96,10 +98,13 @@ public class ParticipantsEntity {
 	@Column(name = "updated_at", nullable = false)
 	private LocalDateTime updatedAt;
 
-	@OneToOne(mappedBy = "participante", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+	@Column(name = "deleted_at")
+	private LocalDateTime deletedAt;
+
+	@OneToOne(mappedBy = "participante", fetch = FetchType.LAZY)
 	private TravelInformationEntity travelInformation;
 
-	@OneToOne(mappedBy = "participante", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+	@OneToOne(mappedBy = "participante", fetch = FetchType.LAZY)
 	private AccountPayEntity accountPay;
 
 	@ManyToOne(fetch = FetchType.LAZY)

@@ -490,4 +490,30 @@ public class ParticipantService {
 		return new EvaluacionEstadoResponseDTO(participante);
 	}
 
+	/**
+	 * Retira al participante del conjunto operativo sin borrar sus datos históricos.
+	 * La operación sólo es válida dentro de un tenant de evento y no permite dejar
+	 * referencias estructurales que hagan inconsistente el modelo.
+	 */
+	public void eliminarParticipante(UUID participanteId) {
+		String tenantId = TenantContext.getCurrentTenant();
+		if (tenantId == null || tenantId.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
+			throw new BadRequestException("El tenant del evento es obligatorio para eliminar un participante");
+		}
+		if (eventoRepository.findByTenantId(tenantId).isEmpty()) {
+			throw new BadRequestException("El tenant no corresponde a un evento válido");
+		}
+
+		ParticipantsEntity participante = participantRepository.findById(participanteId)
+				.orElseThrow(() -> new ResourceNotFoundException("Participante no encontrado: " + participanteId));
+		if (participantRepository.existsAsGroupMaster(participanteId)) {
+			throw new BadRequestException("No se puede eliminar un participante que es maestro de un grupo");
+		}
+		if (participantRepository.existsWithPaidTransactions(participanteId)) {
+			throw new BadRequestException("No se puede eliminar un participante con pagos registrados");
+		}
+		participante.setDeletedAt(java.time.LocalDateTime.now());
+		participantRepository.save(participante);
+	}
+
 }

@@ -88,38 +88,48 @@ public class PagosEventListener {
                     return nueva;
                 });
 
-        accountPay.setTotalAbonado(BigDecimal.ZERO);
-        accountPay.setEstado(EstadoPagoEnum.PENDIENTE);
-
-        // Evaluar tarifa aplicable para el participante según respuestas y vigencia
-        List<TarifaConfigEntity> tarifasVigentes = tarifaConfigRepository.buscarTarifasVigentes(LocalDate.now());
-
-        TarifaConfigEntity tarifa = null;
-        if (tarifasVigentes != null && !tarifasVigentes.isEmpty()) {
-            tarifa = tarifaEvaluatorService.evaluarTarifa(participante, tarifasVigentes);
+        boolean cuentaNueva = accountPay.getId() == null;
+        if (cuentaNueva) {
+            accountPay.setTotalAbonado(BigDecimal.ZERO);
+            accountPay.setEstado(EstadoPagoEnum.PENDIENTE);
         }
 
-        MonedasEnum monedaSeleccionada = MonedasEnum.USD;
-        if (tarifa != null && tarifa.getPrecios() != null && !tarifa.getPrecios().isEmpty()) {
-            BigDecimal precioUsd = tarifa.getPrecios().get(MonedasEnum.USD);
-            if (precioUsd != null) {
-                accountPay.setTarifaEstimada(precioUsd);
-                accountPay.setCodigoMoneda(MonedasEnum.USD);
-            } else {
-                Map.Entry<MonedasEnum, BigDecimal> firstEntry = tarifa.getPrecios().entrySet().iterator().next();
-                accountPay.setTarifaEstimada(firstEntry.getValue());
-                accountPay.setCodigoMoneda(firstEntry.getKey());
-                monedaSeleccionada = firstEntry.getKey();
+        if (cuentaNueva) {
+            TarifaConfigEntity tarifa = null;
+            try {
+                List<TarifaConfigEntity> tarifasVigentes = tarifaConfigRepository.buscarTarifasVigentes(LocalDate.now());
+                if (tarifasVigentes != null && !tarifasVigentes.isEmpty()) {
+                    tarifa = tarifaEvaluatorService.evaluarTarifa(participante, tarifasVigentes);
+                }
+            } catch (Exception ex) {
+                log.warn("No se pudo evaluar la tarifa para el participante {}: {}. Se continuará con tarifa 0.",
+                        participante.getId(), ex.getMessage());
             }
-        } else {
-            accountPay.setCodigoMoneda(monedaSeleccionada);
-            accountPay.setTarifaEstimada(BigDecimal.ZERO);
+
+            MonedasEnum monedaSeleccionada = MonedasEnum.USD;
+            if (tarifa != null && tarifa.getPrecios() != null && !tarifa.getPrecios().isEmpty()) {
+                BigDecimal precioUsd = tarifa.getPrecios().get(MonedasEnum.USD);
+                if (precioUsd != null) {
+                    accountPay.setTarifaEstimada(precioUsd);
+                    accountPay.setCodigoMoneda(MonedasEnum.USD);
+                } else {
+                    Map.Entry<MonedasEnum, BigDecimal> firstEntry = tarifa.getPrecios().entrySet().iterator().next();
+                    accountPay.setTarifaEstimada(firstEntry.getValue());
+                    accountPay.setCodigoMoneda(firstEntry.getKey());
+                    monedaSeleccionada = firstEntry.getKey();
+                }
+            } else {
+                accountPay.setCodigoMoneda(monedaSeleccionada);
+                accountPay.setTarifaEstimada(BigDecimal.ZERO);
+            }
         }
 
         accountPayRepository.save(accountPay);
 
         participante.setAccountPay(accountPay);
-        participante.setEstadoPago(EstadoPagoEnum.PENDIENTE);
+        if (cuentaNueva) {
+            participante.setEstadoPago(EstadoPagoEnum.PENDIENTE);
+        }
         if (evento != null) {
             participantStateContextService.recalcularEstado(participante, evento);
         }
