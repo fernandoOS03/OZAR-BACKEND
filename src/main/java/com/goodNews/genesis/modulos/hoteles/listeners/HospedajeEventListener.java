@@ -4,9 +4,9 @@ import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 import com.goodNews.genesis.shared.enums.EstadoHospedajeEnum;
 import com.goodNews.genesis.shared.events.ParticipanteRegistradoEvent;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -21,16 +21,16 @@ public class HospedajeEventListener {
 
     private final EventoRepository eventoRepository;
     private final ParticipantRepository participantRepository;
-    private final EstadoGeneralService estadoGeneralService;
+    private final ParticipantStateContextService participantStateContextService;
     private final EventModuleCapabilityService moduleCapabilityService;
 
     public HospedajeEventListener(EventoRepository eventoRepository,
                                    ParticipantRepository participantRepository,
-                                   EstadoGeneralService estadoGeneralService,
+                                   ParticipantStateContextService participantStateContextService,
                                    EventModuleCapabilityService moduleCapabilityService) {
         this.eventoRepository = eventoRepository;
         this.participantRepository = participantRepository;
-        this.estadoGeneralService = estadoGeneralService;
+        this.participantStateContextService = participantStateContextService;
         this.moduleCapabilityService = moduleCapabilityService;
     }
 
@@ -43,7 +43,7 @@ public class HospedajeEventListener {
             ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {
                 participante.setEstadoHospedaje(EstadoHospedajeEnum.NO_APLICA);
-                estadoGeneralService.recalcular(participante, evento);
+                participantStateContextService.recalcularEstado(participante, evento);
                 participantRepository.save(participante);
                 log.info("Evento no requiere hoteles. Participante {} marcado como NO_APLICA en hospedaje.",
                         event.getParticipanteId());

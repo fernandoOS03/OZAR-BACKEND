@@ -36,7 +36,15 @@ public class TenantMigrationService {
     @Value("${multitenancy.tenant.migration-locations:classpath:db/migration/tenants}")
     private String tenantMigrationLocations;
 
-    private String cachedScriptInicialContent;
+    private static record MigrationInfo(int rank, String version, String description, String scriptName, String content) {}
+    private static final Pattern PATTERN_VERSION_DESC = Pattern.compile("^V(\\d+(?:[_.]\\d+)*)__(.*)\\.sql$");
+
+    private final java.util.concurrent.ConcurrentHashMap<String, Object> tenantLocks = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Set<String> initializedTenants = Collections.synchronizedSet(new HashSet<>());
+
+    private List<MigrationInfo> cachedMigrations = new java.util.ArrayList<>();
+    private String cachedConsolidatedSql;
+    private String cachedMaxVersion = "0";
     private Boolean cachedTieneIncrementales;
 
     public TenantMigrationService(DataSource dataSource, JdbcTemplate jdbcTemplate) {
@@ -44,17 +52,15 @@ public class TenantMigrationService {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    private final Set<String> initializedTenants = Collections.synchronizedSet(new HashSet<>());
-
     @PostConstruct
     public void init() {
         try {
-            this.cachedScriptInicialContent = cargarScriptInicial();
-            this.cachedTieneIncrementales = verificarMigracionesIncrementales("1");
-            log.info("[TenantMigration] Script inicial pre-cargado en memoria ({} bytes)",
-                    cachedScriptInicialContent.length());
+            cargarTodasLasMigraciones();
+            this.cachedTieneIncrementales = verificarMigracionesIncrementales(this.cachedMaxVersion);
+            log.info("[TenantMigration] {} migraciones consolidadas pre-cargadas (versión máx: {}, script total: {} bytes)",
+                    cachedMigrations.size(), cachedMaxVersion, cachedConsolidatedSql != null ? cachedConsolidatedSql.length() : 0);
         } catch (Exception e) {
-            log.warn("[TenantMigration] No se pudo pre-cargar el script inicial: {}", e.getMessage());
+            log.warn("[TenantMigration] No se pudieron pre-cargar las migraciones: {}", e.getMessage(), e);
         }
     }
 
@@ -108,7 +114,11 @@ public class TenantMigrationService {
         if (tenantId == null || tenantId.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
             return;
         }
-        synchronized (initializedTenants) {
+        if (initializedTenants.contains(tenantId)) {
+            return;
+        }
+        Object lock = tenantLocks.computeIfAbsent(tenantId, k -> new Object());
+        synchronized (lock) {
             if (initializedTenants.contains(tenantId)) {
                 return;
             }
@@ -118,7 +128,7 @@ public class TenantMigrationService {
                 
                 boolean tieneIncrementales = (cachedTieneIncrementales != null) 
                         ? cachedTieneIncrementales 
-                        : verificarMigracionesIncrementales("1");
+                        : verificarMigracionesIncrementales(cachedMaxVersion);
 
                 if (tieneIncrementales) {
                     crearFlyway(tenantId).migrate();
@@ -133,33 +143,17 @@ public class TenantMigrationService {
     }
 
     /**
-     * Crea el esquema, ejecuta todas las DDLs e inserta la fila inicial en flyway_schema_history
-     * en una sola llamada JDBC a la base de datos.
+     * Crea el esquema, ejecuta todas las DDLs e inserta la totalidad de migraciones
+     * en flyway_schema_history en una sola transacción JDBC a la base de datos.
      */
     private void provisionarEsquemaNuevo(String tenantId) {
-        String scriptContent = (cachedScriptInicialContent != null)
-                ? cachedScriptInicialContent
-                : cargarScriptInicial();
+        if (cachedConsolidatedSql == null) {
+            cargarTodasLasMigraciones();
+        }
 
-        String flywayHistorySql = "\nCREATE TABLE IF NOT EXISTS \"" + tenantId + "\".flyway_schema_history (\n"
-                + "    installed_rank INT NOT NULL PRIMARY KEY,\n"
-                + "    version VARCHAR(50),\n"
-                + "    description VARCHAR(200) NOT NULL,\n"
-                + "    type VARCHAR(20) NOT NULL,\n"
-                + "    script VARCHAR(1000) NOT NULL,\n"
-                + "    checksum INT,\n"
-                + "    installed_by VARCHAR(100) NOT NULL,\n"
-                + "    installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n"
-                + "    execution_time INT NOT NULL,\n"
-                + "    success BOOLEAN NOT NULL\n"
-                + ");\n"
-                + "INSERT INTO \"" + tenantId + "\".flyway_schema_history\n"
-                + "(installed_rank, version, description, type, script, checksum, installed_by, execution_time, success)\n"
-                + "VALUES (1, '1', 'init tenant', 'SQL', '" + SCRIPT_INICIAL + "', NULL, CURRENT_USER, 0, TRUE)\n"
-                + "ON CONFLICT (installed_rank) DO NOTHING;\n";
+        String flywayHistorySql = generarFlywayHistorySql(tenantId);
 
         // Primero crear el schema en una conexión separada (DDL sin transacción)
-        // CREATE SCHEMA no puede ejecutarse dentro de una transacción en algunos contextos.
         try (Connection conn = dataSource.getConnection();
                 Statement stmt = conn.createStatement()) {
             stmt.execute("CREATE SCHEMA IF NOT EXISTS \"" + tenantId + "\"");
@@ -169,12 +163,9 @@ public class TenantMigrationService {
                     "No se pudo crear el schema del tenant '" + tenantId + "': " + e.getMessage(), e);
         }
 
-        // Ejecutar el script de tablas + flyway_schema_history dentro de una transacción
-        // explícita con SET LOCAL search_path, compatible con PgBouncer transaction pooling.
-        // SET LOCAL es válido solo dentro de una transacción y afecta únicamente a esa
-        // transacción, por lo que PgBouncer lo respeta correctamente.
+        // Ejecutar todo el DDL consolidado + flyway_schema_history en una sola transacción
         String sql = "SET LOCAL search_path TO \"" + tenantId + "\";\n"
-                + scriptContent + "\n"
+                + cachedConsolidatedSql + "\n"
                 + flywayHistorySql;
 
         try (Connection connection = dataSource.getConnection()) {
@@ -183,13 +174,13 @@ public class TenantMigrationService {
             try (Statement statement = connection.createStatement()) {
                 statement.execute(sql);
                 connection.commit();
-                log.debug("[TenantMigration] Script inicial ejecutado exitosamente en schema '{}'", tenantId);
+                log.debug("[TenantMigration] Script consolidado ejecutado exitosamente en schema '{}'", tenantId);
             } catch (Exception e) {
                 connection.rollback();
-                log.error("[TenantMigration] Error al ejecutar el script inicial para el tenant '{}': {}",
+                log.error("[TenantMigration] Error al ejecutar el script consolidado para el tenant '{}': {}",
                         tenantId, e.getMessage(), e);
                 throw new IllegalStateException(
-                        "No se pudo ejecutar el script inicial del tenant '" + tenantId + "': " + e.getMessage(), e);
+                        "No se pudo ejecutar el script consolidado del tenant '" + tenantId + "': " + e.getMessage(), e);
             } finally {
                 connection.setAutoCommit(originalAutoCommit);
             }
@@ -198,7 +189,7 @@ public class TenantMigrationService {
         } catch (Exception e) {
             log.error("[TenantMigration] Error de conexión al provisionar tenant '{}': {}", tenantId, e.getMessage(), e);
             throw new IllegalStateException(
-                    "No se pudo ejecutar el script inicial del tenant '" + tenantId + "': " + e.getMessage(), e);
+                    "No se pudo ejecutar el script consolidado del tenant '" + tenantId + "': " + e.getMessage(), e);
         }
     }
 
@@ -249,19 +240,90 @@ public class TenantMigrationService {
         }
     }
 
-    private String cargarScriptInicial() {
-        String ruta = rutaBase() + "/" + SCRIPT_INICIAL;
+    private synchronized void cargarTodasLasMigraciones() {
         try {
-            Resource resource = resourceResolver.getResource(ruta);
-            if (!resource.exists()) {
-                throw new IllegalStateException("No se encontró el script consolidado: " + ruta);
+            Resource[] recursos = resourceResolver.getResources(rutaBase() + "/V*.sql");
+            List<Resource> listaRecursos = new java.util.ArrayList<>();
+            for (Resource r : recursos) {
+                if (r.getFilename() != null && PATTERN_VERSION.matcher(r.getFilename()).matches()) {
+                    listaRecursos.add(r);
+                }
             }
-            try (InputStream input = resource.getInputStream()) {
-                return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            listaRecursos.sort((r1, r2) -> compararVersiones(versionArchivo(r1.getFilename()), versionArchivo(r2.getFilename())));
+
+            List<MigrationInfo> migraciones = new java.util.ArrayList<>();
+            StringBuilder sbSql = new StringBuilder();
+            String maxVer = "0";
+            int rank = 1;
+
+            for (Resource recurso : listaRecursos) {
+                String filename = recurso.getFilename();
+                String version = versionArchivo(filename);
+                String desc = descripcionArchivo(filename);
+                String sqlContent;
+                try (InputStream in = recurso.getInputStream()) {
+                    sqlContent = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                }
+                migraciones.add(new MigrationInfo(rank++, version, desc, filename, sqlContent));
+                sbSql.append("\n-- >>> INICIO ").append(filename).append(" <<<\n")
+                     .append(sqlContent)
+                     .append("\n-- >>> FIN ").append(filename).append(" <<<\n");
+                if (compararVersiones(version, maxVer) > 0) {
+                    maxVer = version;
+                }
             }
+
+            this.cachedMigrations = migraciones;
+            this.cachedConsolidatedSql = sbSql.toString();
+            this.cachedMaxVersion = maxVer;
         } catch (IOException e) {
-            throw new IllegalStateException("No se pudo leer el script consolidado " + ruta, e);
+            log.error("[TenantMigration] Error al cargar migraciones de tenant: {}", e.getMessage(), e);
+            throw new IllegalStateException("Error al cargar migraciones de tenant", e);
         }
+    }
+
+    private String generarFlywayHistorySql(String tenantId) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("\nCREATE TABLE IF NOT EXISTS \"").append(tenantId).append("\".flyway_schema_history (\n")
+          .append("    installed_rank INT NOT NULL PRIMARY KEY,\n")
+          .append("    version VARCHAR(50),\n")
+          .append("    description VARCHAR(200) NOT NULL,\n")
+          .append("    type VARCHAR(20) NOT NULL,\n")
+          .append("    script VARCHAR(1000) NOT NULL,\n")
+          .append("    checksum INT,\n")
+          .append("    installed_by VARCHAR(100) NOT NULL,\n")
+          .append("    installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n")
+          .append("    execution_time INT NOT NULL,\n")
+          .append("    success BOOLEAN NOT NULL\n")
+          .append(");\n");
+
+        if (!cachedMigrations.isEmpty()) {
+            sb.append("INSERT INTO \"").append(tenantId).append("\".flyway_schema_history\n")
+              .append("(installed_rank, version, description, type, script, checksum, installed_by, execution_time, success)\n")
+              .append("VALUES\n");
+            for (int i = 0; i < cachedMigrations.size(); i++) {
+                MigrationInfo m = cachedMigrations.get(i);
+                if (i > 0) sb.append(",\n");
+                sb.append("(")
+                  .append(m.rank()).append(", ")
+                  .append("'").append(m.version()).append("', ")
+                  .append("'").append(m.description().replace("'", "''")).append("', ")
+                  .append("'SQL', ")
+                  .append("'").append(m.scriptName().replace("'", "''")).append("', ")
+                  .append("NULL, CURRENT_USER, 1, TRUE)");
+            }
+            sb.append("\nON CONFLICT (installed_rank) DO NOTHING;\n");
+        }
+        return sb.toString();
+    }
+
+    private static String descripcionArchivo(String nombre) {
+        if (nombre == null) return "migration";
+        Matcher m = PATTERN_VERSION_DESC.matcher(nombre);
+        if (m.matches()) {
+            return m.group(2).replace('_', ' ');
+        }
+        return "migration";
     }
 
     /**

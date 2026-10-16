@@ -64,9 +64,7 @@ public record BoletoParticipanteDTO(
                 evento != null
                     ? evento.getFechaInicio() + " - " + evento.getFechaFin()
                     : "Por confirmar",
-                evento != null && evento.getDescripcion() != null
-                    ? evento.getDescripcion()
-                    : "Por confirmar"
+                "Por confirmar"
         );
     }
 

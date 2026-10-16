@@ -34,12 +34,6 @@ public class EventModuleCapabilityService {
             return true;
         }
 
-        // Si el usuario autenticado es SUPER_ADMIN, se permite el acceso a la configuración
-        if (isSuperAdmin()) {
-            log.debug("[ModuleCapability] Acceso concedido al SUPER_ADMIN para el módulo '{}' en tenant '{}'", modulo, tenantId);
-            return true;
-        }
-
         return isModuleEnabledForTenant(tenantId, modulo);
     }
 
@@ -85,6 +79,7 @@ public class EventModuleCapabilityService {
 
     /**
      * Determina si la petición actual pertenece a un usuario con rol SUPER_ADMIN.
+     * Este permiso no debe omitir la capacidad del módulo del evento.
      */
     public boolean isSuperAdmin() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
@@ -93,7 +88,6 @@ public class EventModuleCapabilityService {
         }
         return auth.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("ROLE_SUPER_ADMIN")
-                        || a.getAuthority().equals("SUPER_ADMIN")
-                        || a.getAuthority().equals("ROLE_ADMIN"));
+                        || a.getAuthority().equals("SUPER_ADMIN"));
     }
 }

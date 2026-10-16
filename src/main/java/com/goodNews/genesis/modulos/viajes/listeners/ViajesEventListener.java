@@ -11,7 +11,7 @@ import com.goodNews.genesis.modulos.viajes.repositories.TravelInformationReposit
 import com.goodNews.genesis.modulos.viajes.services.ViajeService;
 import com.goodNews.genesis.shared.enums.EstadoTransporteEnum;
 import com.goodNews.genesis.shared.events.ParticipanteRegistradoEvent;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
@@ -30,7 +30,7 @@ public class ViajesEventListener {
     private final ViajeService viajeService;
     private final EventoRepository eventoRepository;
     private final ParticipantRepository participantRepository;
-    private final EstadoGeneralService estadoGeneralService;
+    private final ParticipantStateContextService participantStateContextService;
     private final EventModuleCapabilityService moduleCapabilityService;
 
     @EventListener
@@ -45,7 +45,7 @@ public class ViajesEventListener {
             ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {
                 participante.setEstadoTransporte(EstadoTransporteEnum.NO_APLICA);
-                estadoGeneralService.recalcular(participante, evento);
+                participantStateContextService.recalcularEstado(participante, evento);
                 participantRepository.save(participante);
                 log.info("Evento no requiere viajes. Participante {} marcado como NO_APLICA en transporte.", 
                         event.getParticipanteId());
@@ -101,7 +101,7 @@ public class ViajesEventListener {
         }
 
         if (evento != null) {
-            estadoGeneralService.recalcular(participante, evento);
+            participantStateContextService.recalcularEstado(participante, evento);
         }
         participantRepository.save(participante);
     }

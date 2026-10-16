@@ -4,9 +4,9 @@ import com.goodNews.genesis.modulos.eventos.entities.EventoEntity;
 import com.goodNews.genesis.modulos.eventos.repositories.EventoRepository;
 import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 import com.goodNews.genesis.shared.enums.EstadoGrupoEnum;
 import com.goodNews.genesis.shared.events.ParticipanteRegistradoEvent;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
@@ -23,7 +23,7 @@ public class GruposEventListener {
 
     private final EventoRepository eventoRepository;
     private final ParticipantRepository participantRepository;
-    private final EstadoGeneralService estadoGeneralService;
+    private final ParticipantStateContextService participantStateContextService;
     private final EventModuleCapabilityService moduleCapabilityService;
 
     @EventListener
@@ -35,7 +35,7 @@ public class GruposEventListener {
             ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {
                 participante.setEstadoGrupo(EstadoGrupoEnum.NO_APLICA);
-                estadoGeneralService.recalcular(participante, evento);
+                participantStateContextService.recalcularEstado(participante, evento);
                 participantRepository.save(participante);
                 log.info("Evento no requiere grupos. Participante {} marcado como NO_APLICA en grupo.",
                         event.getParticipanteId());
@@ -43,4 +43,3 @@ public class GruposEventListener {
         }
     }
 }
-

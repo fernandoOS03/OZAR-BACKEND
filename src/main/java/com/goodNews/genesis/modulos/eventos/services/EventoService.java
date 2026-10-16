@@ -23,7 +23,7 @@ import com.goodNews.genesis.shared.enums.EstadoPagoEnum;
 import com.goodNews.genesis.shared.enums.EstadoTransporteEnum;
 import com.goodNews.genesis.shared.enums.ModuloEnum;
 import com.goodNews.genesis.shared.enums.ModuloEstadoRegistry;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -54,7 +54,7 @@ public class EventoService {
     private final TenantMigrationService tenantMigrationService;
     private final FormularioCampoRepository formularioCampoRepository;
     private final ParticipantRepository participantRepository;
-    private final EstadoGeneralService estadoGeneralService;
+    private final ParticipantStateContextService participantStateContextService;
     private final ReportesService reportesService;
     private final DataSource dataSource;
     private final TenantRunner tenantRunner;
@@ -99,7 +99,6 @@ public class EventoService {
 
         EventoEntity entidad = new EventoEntity();
         entidad.setNombre(requestDTO.getNombre());
-        entidad.setDescripcion(requestDTO.getDescripcion());
         entidad.setSlug(requestDTO.getSlug());
         entidad.setFechaInicio(requestDTO.getFechaInicio());
         entidad.setFechaFin(requestDTO.getFechaFin());
@@ -141,7 +140,6 @@ public class EventoService {
         boolean viajesAnterior = entidad.isRequiereViajes();
 
         entidad.setNombre(requestDTO.getNombre());
-        entidad.setDescripcion(requestDTO.getDescripcion());
         entidad.setFechaInicio(requestDTO.getFechaInicio());
         entidad.setFechaFin(requestDTO.getFechaFin());
         entidad.setRequierePagos(requestDTO.isRequierePagos());
@@ -218,7 +216,7 @@ public class EventoService {
                 }
 
                 if (modificado) {
-                    estadoGeneralService.recalcular(p, evento);
+                    participantStateContextService.recalcularEstado(p, evento);
                     afectados++;
                 }
             }
@@ -291,7 +289,6 @@ public class EventoService {
         EventoResponseDTO dto = new EventoResponseDTO();
         dto.setId(entidad.getId());
         dto.setNombre(entidad.getNombre());
-        dto.setDescripcion(entidad.getDescripcion());
         dto.setSlug(entidad.getSlug());
         dto.setFechaInicio(entidad.getFechaInicio());
         dto.setFechaFin(entidad.getFechaFin());

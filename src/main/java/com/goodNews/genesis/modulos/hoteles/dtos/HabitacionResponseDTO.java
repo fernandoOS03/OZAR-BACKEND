@@ -15,6 +15,21 @@ public record HabitacionResponseDTO(
     Map<String, Object> criteriosDinamicos,
     int ocupacionActual
 ) {
+    public HabitacionResponseDTO(
+        UUID id,
+        UUID hotelId,
+        String numero,
+        Integer capacidadMax,
+        String genero,
+        Integer edadMinima,
+        Integer edadMaxima,
+        Map<String, Object> criteriosDinamicos,
+        Long ocupacionActual
+    ) {
+        this(id, hotelId, numero, capacidadMax, genero, edadMinima, edadMaxima,
+            criteriosDinamicos, Math.toIntExact(ocupacionActual));
+    }
+
     public HabitacionResponseDTO(HabitacionEntity entity) {
         this(
             entity.getId(),

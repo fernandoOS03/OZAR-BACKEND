@@ -6,6 +6,7 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,6 +21,7 @@ import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteAdminDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteResponseDTO;
 import com.goodNews.genesis.modulos.participantes.dtos.ParticipanteSinGrupoDTO;
+import com.goodNews.genesis.modulos.participantes.dtos.EvaluacionEstadoResponseDTO;
 import com.goodNews.genesis.core.config.ApiRoutes;
 import com.goodNews.genesis.modulos.participantes.services.ParticipantService;
 
@@ -40,6 +42,12 @@ public class ParticipantController {
 	public ResponseEntity<List<ParticipanteAdminDTO>> listarTodos() {
 		List<ParticipanteAdminDTO> participantes = service.listarTodos();
 		return ResponseEntity.ok(participantes);
+	}
+
+	@DeleteMapping("/{id}")
+	public ResponseEntity<Void> eliminar(@PathVariable UUID id) {
+		service.eliminarParticipante(id);
+		return ResponseEntity.noContent().build();
 	}
 
 	// ==========================================================
@@ -88,6 +96,14 @@ public class ParticipantController {
 			@PathVariable UUID id,
 			@RequestBody @Valid ActualizarViajeDTO dto) {
 		return ResponseEntity.ok(service.actualizarViajeParticipante(dto, id));
+	}
+
+	// ==========================================================
+	// 6. ENDPOINT : Evaluar estado del participante tras asignación logística
+	// ==========================================================
+	@PostMapping("/{id}/evaluar-estado")
+	public ResponseEntity<EvaluacionEstadoResponseDTO> evaluarEstado(@PathVariable UUID id) {
+		return ResponseEntity.ok(service.evaluarEstado(id));
 	}
 
 }

@@ -14,7 +14,6 @@ public class EventoResponseDTO {
 
     private UUID id;
     private String nombre;
-    private String descripcion;
     private String slug;
     private LocalDate fechaInicio;
     private LocalDate fechaFin;

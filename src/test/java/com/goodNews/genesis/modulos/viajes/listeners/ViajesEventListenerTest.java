@@ -29,7 +29,7 @@ import com.goodNews.genesis.shared.enums.EstadoTransporteEnum;
 import com.goodNews.genesis.shared.enums.MedTransporteEnum;
 import com.goodNews.genesis.shared.enums.ModuloEnum;
 import com.goodNews.genesis.shared.events.ParticipanteRegistradoEvent;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 
 @ExtendWith(MockitoExtension.class)
 class ViajesEventListenerTest {
@@ -43,7 +43,7 @@ class ViajesEventListenerTest {
     @Mock
     private ParticipantRepository participantRepository;
     @Mock
-    private EstadoGeneralService estadoGeneralService;
+    private ParticipantStateContextService participantStateContextService;
     @Mock
     private EventModuleCapabilityService moduleCapabilityService;
 

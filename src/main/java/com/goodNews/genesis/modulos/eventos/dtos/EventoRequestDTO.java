@@ -13,8 +13,6 @@ public class EventoRequestDTO {
     @NotBlank(message = "El nombre del evento es obligatorio")
     private String nombre;
 
-    private String descripcion;
-
     @NotBlank(message = "El slug es obligatorio")
     private String slug;
 

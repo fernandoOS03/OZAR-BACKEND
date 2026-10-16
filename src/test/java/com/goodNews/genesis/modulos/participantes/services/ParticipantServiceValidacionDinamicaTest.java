@@ -30,7 +30,7 @@ import com.goodNews.genesis.modulos.participantes.repositories.ParticipantReposi
 import com.goodNews.genesis.modulos.viajes.services.ViajeService;
 import com.goodNews.genesis.shared.services.CatalogoService;
 import com.goodNews.genesis.shared.services.CatalogoService.TipoDocumento;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 
 /**
  * Prueba el corazón del mapeo de preguntas: validación de respuestas dinámicas
@@ -52,7 +52,7 @@ class ParticipantServiceValidacionDinamicaTest {
     @Mock
     private FormularioCampoRepository formularioCampoRepository;
     @Mock
-    private EstadoGeneralService estadoGeneralService;
+    private ParticipantStateContextService participantStateContextService;
     @Mock
     private CatalogoService catalogoService;
     @Mock
@@ -70,7 +70,7 @@ class ParticipantServiceValidacionDinamicaTest {
                 applicationEventPublisher,
                 eventoRepository,
                 formularioCampoRepository,
-                estadoGeneralService,
+                participantStateContextService,
                 catalogoService,
                 tenantMigrationService);
     }

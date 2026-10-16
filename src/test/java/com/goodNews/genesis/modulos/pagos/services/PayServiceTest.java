@@ -30,7 +30,7 @@ import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.shared.enums.EstadoPagoEnum;
 import com.goodNews.genesis.shared.enums.MonedasEnum;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 
 @ExtendWith(MockitoExtension.class)
 class PayServiceTest {
@@ -47,7 +47,7 @@ class PayServiceTest {
     private ParticipantRepository participantRepository;
 
     @Mock
-    private EstadoGeneralService estadoGeneralService;
+    private ParticipantStateContextService participantStateContextService;
 
     @Mock
     private EventoRepository eventoRepository;
@@ -98,7 +98,7 @@ class PayServiceTest {
 
         payService.registrarNuevoAbono(abono(cuenta.getId(), 100.0));
 
-        verify(estadoGeneralService).recalcularYNotificar(participante, evento);
+        verify(participantStateContextService).recalcularYNotificar(participante, evento);
         verify(plantillaCorreoService).resolverYEnviar(
                 eq(TipoDisparadorEnum.CONFIRMACION_PAGO), eq(participante), eq(evento));
     }
@@ -116,7 +116,7 @@ class PayServiceTest {
 
         payService.registrarNuevoAbono(abono(cuenta.getId(), 40.0));
 
-        verify(estadoGeneralService).recalcular(participante, evento);
+        verify(participantStateContextService).recalcularEstado(participante, evento);
         verify(plantillaCorreoService).resolverYEnviar(
                 eq(TipoDisparadorEnum.CONFIRMACION_PAGO), eq(participante), eq(evento));
     }

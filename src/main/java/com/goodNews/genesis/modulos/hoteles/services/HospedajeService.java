@@ -18,7 +18,7 @@ import com.goodNews.genesis.modulos.participantes.entities.ParticipantsEntity;
 import com.goodNews.genesis.modulos.participantes.repositories.ParticipantRepository;
 import com.goodNews.genesis.shared.enums.EstadoGeneralEnum;
 import com.goodNews.genesis.shared.enums.EstadoHospedajeEnum;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 import com.goodNews.genesis.shared.utils.CriteriosDinamicosEvaluator;
 
 import lombok.RequiredArgsConstructor;
@@ -33,7 +33,7 @@ public class HospedajeService {
     private final HabitacionRepository habitacionRepository;
     private final ParticipantRepository participantRepository;
     private final EventoRepository eventoRepository;
-    private final EstadoGeneralService estadoGeneralService;
+    private final ParticipantStateContextService participantStateContextService;
 
     public void asignarManual(UUID participanteId, UUID habitacionId) {
         ParticipantsEntity participante = participantRepository.findById(participanteId)
@@ -150,7 +150,7 @@ public class HospedajeService {
         String tenantId = TenantContext.getCurrentTenant();
         if (tenantId != null && !tenantId.equals(TenantContext.DEFAULT_TENANT)) {
             eventoRepository.findByTenantId(tenantId).ifPresent(evento ->
-                    estadoGeneralService.recalcularYNotificar(participante, evento));
+                    participantStateContextService.recalcularYNotificar(participante, evento));
         }
     }
 }

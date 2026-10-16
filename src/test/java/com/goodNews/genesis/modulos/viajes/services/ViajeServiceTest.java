@@ -35,7 +35,7 @@ import com.goodNews.genesis.modulos.viajes.strategies.ValidadorTransporteStrateg
 import com.goodNews.genesis.shared.enums.EstadoTransporteEnum;
 import com.goodNews.genesis.shared.enums.MedTransporteEnum;
 import com.goodNews.genesis.shared.events.CorreoDisparadorEvent;
-import com.goodNews.genesis.shared.services.EstadoGeneralService;
+import com.goodNews.genesis.modulos.participantes.services.ParticipantStateContextService;
 
 @ExtendWith(MockitoExtension.class)
 class ViajeServiceTest {
@@ -49,7 +49,7 @@ class ViajeServiceTest {
     @Mock
     private ValidadorTransporteStrategy validadorTransporteStrategy;
     @Mock
-    private EstadoGeneralService estadoGeneralService;
+    private ParticipantStateContextService participantStateContextService;
     @Mock
     private ApplicationEventPublisher applicationEventPublisher;
 
@@ -62,7 +62,7 @@ class ViajeServiceTest {
                 participantRepository,
                 eventoRepository,
                 List.of(validadorTransporteStrategy),
-                estadoGeneralService,
+                participantStateContextService,
                 applicationEventPublisher
         );
     }

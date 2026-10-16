@@ -10,9 +10,14 @@ public record UserResponse(
         String name,
         String email,
         String rol,
-        Integer estado
+        Integer estado,
+        String logoUrl
 ) {
     public UserResponse(UUID userId, String name, String email, String rol, Integer estado) {
-        this(userId, userId, name, email, rol, estado);
+        this(userId, userId, name, email, rol, estado, null);
+    }
+
+    public UserResponse(UUID userId, String name, String email, String rol, Integer estado, String logoUrl) {
+        this(userId, userId, name, email, rol, estado, logoUrl);
     }
 }
