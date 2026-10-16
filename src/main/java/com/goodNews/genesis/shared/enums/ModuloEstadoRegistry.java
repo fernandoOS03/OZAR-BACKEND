@@ -15,6 +15,7 @@ public class ModuloEstadoRegistry {
         MODULOS.put(ModuloEnum.VIAJES, List.of("PENDIENTE", "COMPLETADO"));
         MODULOS.put(ModuloEnum.BOLETOS, List.of("PENDIENTE", "EMITIDO"));
         MODULOS.put(ModuloEnum.CORREOS, List.of("ACTIVO"));
+        MODULOS.put(ModuloEnum.NOTIFICACIONES, List.of("ACTIVO"));
         MODULOS.put(ModuloEnum.FOTOCHECKS, List.of("ACTIVO"));
     }
 
@@ -25,6 +26,7 @@ public class ModuloEstadoRegistry {
         "viajes", ModuloEnum.VIAJES,
         "boletos", ModuloEnum.BOLETOS,
         "correos", ModuloEnum.CORREOS,
+        "notificaciones", ModuloEnum.NOTIFICACIONES,
         "fotochecks", ModuloEnum.FOTOCHECKS,
         "fotocheck", ModuloEnum.FOTOCHECKS
     );

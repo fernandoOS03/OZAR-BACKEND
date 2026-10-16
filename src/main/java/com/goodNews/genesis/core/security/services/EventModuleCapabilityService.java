@@ -72,7 +72,7 @@ public class EventModuleCapabilityService {
             case HOSPEDAJE -> evento.isRequiereHoteles();
             case VIAJES -> evento.isRequiereViajes();
             case BOLETOS -> evento.isRequiereBoletos();
-            case CORREOS -> evento.isRequiereCorreos();
+            case CORREOS, NOTIFICACIONES -> evento.isRequiereNotificaciones();
             case FOTOCHECKS -> evento.isRequiereFotochecks();
         };
     }

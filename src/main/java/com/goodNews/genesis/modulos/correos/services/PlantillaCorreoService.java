@@ -37,6 +37,9 @@ public class PlantillaCorreoService {
     private final PlantillaCorreoRepository plantillaCorreoRepository;
     private final EmailService emailService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.goodNews.genesis.modulos.notificaciones.services.PlantillaNotificacionService plantillaNotificacionService;
+
     @Value("${frontend.url.registro.viaje}")
     private String urlActualizacion;
 
@@ -98,6 +101,11 @@ public class PlantillaCorreoService {
     public void resolverYEnviar(TipoDisparadorEnum tipoDisparador,
                                 ParticipantsEntity participante,
                                 EventoEntity evento) {
+
+        if (plantillaNotificacionService != null) {
+            plantillaNotificacionService.resolverYEnviar(tipoDisparador, participante, evento);
+            return;
+        }
 
         String email = participante.getEmail();
         if (email == null || email.isBlank()) {

@@ -50,8 +50,8 @@ public class EventoEntity {
     @Column(name = "requiere_boletos", nullable = false)
     private boolean requiereBoletos = true;
 
-    @Column(name = "requiere_correos", nullable = false)
-    private boolean requiereCorreos = true;
+    @Column(name = "requiere_notificaciones", nullable = false)
+    private boolean requiereNotificaciones = true;
 
     @Column(name = "requiere_fotochecks", nullable = false)
     private boolean requiereFotochecks = true;
@@ -78,5 +78,13 @@ public class EventoEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "form_config", columnDefinition = "jsonb")
     private JsonNode formConfig;
+
+    public boolean isRequiereCorreos() {
+        return this.requiereNotificaciones;
+    }
+
+    public void setRequiereCorreos(boolean requiereCorreos) {
+        this.requiereNotificaciones = requiereCorreos;
+    }
 
 }

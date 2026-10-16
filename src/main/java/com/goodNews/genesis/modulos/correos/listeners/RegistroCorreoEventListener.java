@@ -37,8 +37,9 @@ import com.goodNews.genesis.core.multitenancy.TenantRunner;
 import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
 import com.goodNews.genesis.shared.enums.ModuloEnum;
 
+// Retirado en favor de NotificacionEventListener para evitar duplicación de escuchas.
 @Slf4j
-@Component
+@Deprecated
 @RequiredArgsConstructor
 public class RegistroCorreoEventListener {
 
@@ -51,8 +52,6 @@ public class RegistroCorreoEventListener {
     // ===========================================================
     // Correo de REGISTRO_INICIAL (post registro de participante)
     // ===========================================================
-    @Async
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleRegistroInicial(ParticipanteRegistradoEvent event) {
         enviarCorreo(
                 TipoDisparadorEnum.REGISTRO_INICIAL,
@@ -68,8 +67,6 @@ public class RegistroCorreoEventListener {
      * Envía cualquier correo configurado mediante {@link CorreoDisparadorEvent}.
      * Ejemplo: CONFIRMACION_TRANSPORTE, CONFIRMACION_PAGO, etc.
      */
-    @Async
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleCorreoDisparador(CorreoDisparadorEvent event) {
         enviarCorreo(
                 event.getTipoDisparador(),
