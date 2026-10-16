@@ -162,7 +162,8 @@ public class TenantFilter extends OncePerRequestFilter {
                 || uri.startsWith("/api/v1/almacenamiento")
                 || uri.startsWith("/api/v1/plantillas-campo")
                 || uri.startsWith("/api/v1/correos/plantillas")
-                || uri.startsWith("/api/v1/catalogos");
+                || uri.startsWith("/api/v1/catalogos")
+                || uri.startsWith("/api/v1/scanner");
     }
 }
 
