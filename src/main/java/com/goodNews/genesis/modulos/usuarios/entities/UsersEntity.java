@@ -60,10 +60,6 @@ public class UsersEntity {
     @Column(name = "estado", length = 10)
     private Integer estado;
 
-    /**
-     * URL del logo de la empresa u organización del usuario (configurado desde la sección Perfil).
-     * Se aplica por defecto como marca de agua en todos los reportes generados.
-     */
     @Column(name = "logo_url", length = 500)
     private String logoUrl;
 
