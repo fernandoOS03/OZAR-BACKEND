@@ -40,53 +40,83 @@ public record BoletoParticipanteDTO(
             String maestro, String grupo,
             EventoEntity evento) {
         this(
-                entity.getId(),
-                entity.getNombres(),
-                entity.getApellidos(),
-                entity.getRespuestasDinamicas() != null && entity.getRespuestasDinamicas().containsKey("tipoDocumento")
+                entity != null ? entity.getId() : null,
+                entity != null ? entity.getNombres() : null,
+                entity != null ? entity.getApellidos() : null,
+                entity != null && entity.getRespuestasDinamicas() != null && entity.getRespuestasDinamicas().containsKey("tipoDocumento")
                     ? String.valueOf(entity.getRespuestasDinamicas().get("tipoDocumento"))
                     : "DNI",
-                entity.getIdentificador(),
-                entity.getRespuestasDinamicas() != null && entity.getRespuestasDinamicas().containsKey("sede")
+                entity != null && entity.getIdentificador() != null ? entity.getIdentificador() : "N/A",
+                entity != null && entity.getRespuestasDinamicas() != null && entity.getRespuestasDinamicas().containsKey("sede")
                     ? String.valueOf(entity.getRespuestasDinamicas().get("sede")).replace("_", " ")
                     : "N/A",
-                entity.getPais(),
-                entity.getRespuestasDinamicas() != null && entity.getRespuestasDinamicas().containsKey("rol")
+                entity != null && entity.getPais() != null ? entity.getPais() : "",
+                entity != null && entity.getRespuestasDinamicas() != null && entity.getRespuestasDinamicas().containsKey("rol")
                     ? String.valueOf(entity.getRespuestasDinamicas().get("rol"))
                     : "PARTICIPANTE",
-                nroBus,
-                hotel,
-                nroHabitacion,
-                maestro,
-                grupo,
+                nroBus != null ? nroBus : "Por confirmar",
+                hotel != null ? hotel : "Por confirmar",
+                nroHabitacion != null ? nroHabitacion : "Por confirmar",
+                maestro != null ? maestro : "Por confirmar",
+                grupo != null ? grupo : "Por confirmar",
                 // Datos del evento dinámicos
-                evento != null ? evento.getNombre() : "Evento",
-                evento != null
+                evento != null && evento.getNombre() != null && !evento.getNombre().isBlank() ? evento.getNombre() : "Evento",
+                evento != null && evento.getFechaInicio() != null && evento.getFechaFin() != null
                     ? evento.getFechaInicio() + " - " + evento.getFechaFin()
-                    : "Por confirmar",
+                    : (evento != null && evento.getFechaInicio() != null ? evento.getFechaInicio().toString() : "Por confirmar"),
                 "Por confirmar"
         );
     }
 
     /**
-     * Nombre completo para mostrar en el boleto: "APELLIDOS, Nombres"
+     * Nombre completo para mostrar en el boleto: "APELLIDOS, Nombres".
+     * Si apellidos o nombres es null o vacío, devuelve el disponible sin lanzar NPE.
      */
     public String nombreCompleto() {
-        return apellidos().toUpperCase() + ", " + nombres();
+        boolean hasApellidos = apellidos != null && !apellidos.isBlank();
+        boolean hasNombres = nombres != null && !nombres.isBlank();
+
+        if (hasApellidos && hasNombres) {
+            return apellidos.trim().toUpperCase() + ", " + nombres.trim();
+        } else if (hasApellidos) {
+            return apellidos.trim().toUpperCase();
+        } else if (hasNombres) {
+            return nombres.trim();
+        }
+        return "PARTICIPANTE";
     }
 
     /**
      * Nombre sugerido para el archivo PDF adjunto.
-     * Usa el nombre del evento en el nombre del archivo en lugar de un hardcoded "worldcamp2027".
+     * Si apellidos o nombreEvento son null o vacíos, genera un nombre por defecto seguro (ej. boleto-evento-${id}.pdf).
      */
     public String nombreArchivoPdf() {
-        String apellidoSlug = apellidos().toUpperCase()
-                .replace(" ", "-")
-                .replaceAll("[^A-Z0-9\\-]", "");
-        String eventoSlug = nombreEvento()
-                .toLowerCase()
-                .replace(" ", "-")
-                .replaceAll("[^a-z0-9\\-]", "");
+        String idStr = (id != null) ? id.toString() : "ticket";
+
+        String eventoSlug = (nombreEvento != null)
+                ? nombreEvento.toLowerCase().trim()
+                    .replace(" ", "-")
+                    .replaceAll("[^a-z0-9\\-]", "")
+                    .replaceAll("-+", "-")
+                    .replaceAll("^-|-$", "")
+                : "";
+        if (eventoSlug.isBlank()) {
+            eventoSlug = "evento";
+        }
+
+        String apellidoSlug = (apellidos != null)
+                ? apellidos.toLowerCase().trim()
+                    .replace(" ", "-")
+                    .replaceAll("[^a-z0-9\\-]", "")
+                    .replaceAll("-+", "-")
+                    .replaceAll("^-|-$", "")
+                : "";
+
+        if (apellidoSlug.isBlank()) {
+            return "boleto-" + eventoSlug + "-" + idStr + ".pdf";
+        }
+
         return "boleto-" + eventoSlug + "-" + apellidoSlug + ".pdf";
     }
 }
+

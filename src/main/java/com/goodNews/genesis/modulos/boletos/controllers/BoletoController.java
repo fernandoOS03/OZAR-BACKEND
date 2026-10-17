@@ -15,13 +15,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.goodNews.genesis.core.config.ApiRoutes;
+import com.goodNews.genesis.core.security.annotations.RequiresModule;
 import com.goodNews.genesis.modulos.boletos.services.BoletoService;
+import com.goodNews.genesis.shared.enums.ModuloEnum;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-
-import com.goodNews.genesis.core.security.annotations.RequiresModule;
-import com.goodNews.genesis.shared.enums.ModuloEnum;
 
 @Slf4j
 @RestController
@@ -33,21 +32,21 @@ public class BoletoController {
     private final BoletoService boletoService;
 
     // ===========================================================
-    // 1. Enviar boleto individual al correo del participante
+    // 1. Validar y generar boleto individual
     // ===========================================================
 
     @PostMapping("/enviar/{id}")
     public ResponseEntity<Map<String, String>> enviarBoleto(@PathVariable UUID id) {
-        log.info("Solicitud de envío de boleto para participante: {}", id);
+        log.info("Solicitud de validación y emisión de boleto para participante: {}", id);
 
         try {
             boletoService.enviarBoletoIndividual(id);
             return ResponseEntity.ok(Map.of(
-                    "mensaje", "Boleto generado y enviado exitosamente al correo del participante.",
+                    "mensaje", "Boleto generado exitosamente. La entrega por correo se gestiona a través del servicio de notificaciones.",
                     "participanteId", id.toString()
             ));
         } catch (IllegalStateException ex) {
-            log.warn("Intento de envío de boleto para participante no confirmado {}: {}", id, ex.getMessage());
+            log.warn("Intento de emisión de boleto para participante no confirmado {}: {}", id, ex.getMessage());
             return ResponseEntity
                     .status(HttpStatus.BAD_REQUEST)
                     .body(Map.of(
@@ -58,7 +57,7 @@ public class BoletoController {
     }
 
     // ===========================================================
-    // 2. Preview / descarga directa del PDF (sin enviar correo)
+    // 2. Preview / descarga directa del PDF
     // ===========================================================
 
     @GetMapping("/preview/{id}")
@@ -71,7 +70,7 @@ public class BoletoController {
         headers.setContentType(MediaType.APPLICATION_PDF);
         headers.setContentDisposition(
                 ContentDisposition.inline()
-                        .filename("boleto-worldcamp2027-preview-" + id + ".pdf")
+                        .filename("boleto-preview-" + id + ".pdf")
                         .build()
         );
         headers.setContentLength(pdfBytes.length);

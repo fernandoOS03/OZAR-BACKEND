@@ -16,5 +16,8 @@ public enum TipoDisparadorEnum {
     CONFIRMACION_FINAL,
 
     /** Se dispara cuando se registra un pago exitoso. */
-    CONFIRMACION_PAGO
+    CONFIRMACION_PAGO,
+
+    /** Se dispara cuando se emite o entrega un boleto. */
+    ENTREGA_BOLETO
 }

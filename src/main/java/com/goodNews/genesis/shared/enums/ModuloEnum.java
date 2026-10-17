@@ -7,5 +7,6 @@ public enum ModuloEnum {
     VIAJES,
     BOLETOS,
     CORREOS,
+    NOTIFICACIONES,
     FOTOCHECKS
 }

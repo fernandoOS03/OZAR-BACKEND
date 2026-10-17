@@ -1,4 +1,4 @@
-﻿package com.goodNews.genesis.modulos.scanner.dtos;
+package com.goodNews.genesis.modulos.scanner.dtos;
 
 import java.util.List;
 

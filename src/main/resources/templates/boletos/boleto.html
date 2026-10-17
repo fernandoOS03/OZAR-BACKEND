@@ -3,167 +3,340 @@
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:th="http://www.thymeleaf.org" lang="es">
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
-    <title>Boleto World Camp 2027</title>
+    <title th:text="|Boleto - ${dto.nombreEvento}|">Boleto Digital</title>
     <style type="text/css">
-        * { margin: 0; padding: 0; -fs-box-sizing: border-box; }
-        body { font-family: Arial, sans-serif; background: #ffffff; padding: 20pt; font-size: 10pt; }
+        @page {
+            size: A4 portrait;
+            margin: 12mm 15mm;
+        }
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: Arial, Helvetica, sans-serif;
+            background-color: #ffffff;
+            color: #1e293b;
+            font-size: 9pt;
+        }
 
-        /* ── ANVERSO ── */
+        /* ── ANVERSO: TARJETA DEL BOLETO ── */
         .ticket-wrapper {
             width: 100%;
-            height: 180pt; /* Ajustado para proporción 18:6 (~ 3:1) */
-            border-radius: 12pt;
-            background-size: cover;
-            background-position: center;
-            background-repeat: no-repeat;
-            margin-bottom: 20pt;
-            border: 1pt solid #e2e8f0;
+            border-radius: 10pt;
+            background-color: #0b1120;
+            border: 1pt solid #1e293b;
+            margin-bottom: 22pt;
             overflow: hidden;
         }
-        table.layout {
+
+        .ticket-accent-bar {
             width: 100%;
-            height: 100%;
+            height: 4pt;
+            background-color: #00C853;
+        }
+
+        table.ticket-layout {
+            width: 100%;
             border-collapse: collapse;
         }
-        td.col-izquierda {
-            width: 65%;
+
+        /* Columna principal izquierda */
+        td.col-main {
+            width: 68%;
             vertical-align: top;
-            padding: 16pt;
+            padding: 16pt 18pt 16pt 18pt;
         }
 
-        td.col-derecha {
-            width: 35%;
-            vertical-align: middle;
-            text-align: center;
-            padding: 16pt;
+        table.header-meta {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 10pt;
         }
-        .qr-box {
-            background: #ffffff;
-            padding: 6pt;
-            display: inline-block;
-            -fs-border-radius: 6pt; /* Pequeño border radius */
-            border-radius: 6pt;
-            margin-bottom: 8pt;
-            border: 1pt solid transparent;
-        }
-        .qr-box img {
-            width: 125pt; /* QR un poco más grande */
-            height: 125pt;
-            display: block;
-        }
-        .p-nombre {
-            font-size: 10pt;
-            font-weight: bold;
-            color: #ffffff;
-            text-transform: uppercase;
-            line-height: 1.2;
-            margin-bottom: 8pt;
-            letter-spacing: 0.5pt;
-        }
-        .hr-line {
-            height: 1pt;
-            background-color: rgba(255, 255, 255, 0.6);
-            margin: 0 auto 8pt auto;
-            width: 80%;
-        }
-        .p-id {
-            background-color: #ffffff;
-            color: #1a237e;
+
+        .brand-logo {
             font-size: 9pt;
             font-weight: bold;
-            display: inline-block;
-            padding: 4pt 12pt;
-            -fs-border-radius: 12pt;
+            color: #00C853;
+            letter-spacing: 1.5pt;
+            text-transform: uppercase;
         }
 
-        /* ── REVERSO (TÉRMINOS Y CONDICIONES) ── */
-        .tc-container {
-            width: 100%;
-            margin-top: 10pt;
-        }
-        .tc-titulo {
-            font-size: 10pt;
-            font-weight: bold;
-            color: #6c757d;
-            text-transform: uppercase;
+        .brand-sub {
+            color: #94a3b8;
+            font-size: 7pt;
             letter-spacing: 0.5pt;
+        }
+
+        .role-badge {
+            background-color: #00C853;
+            color: #052e16;
+            font-size: 7.5pt;
+            font-weight: bold;
+            text-transform: uppercase;
+            padding: 3pt 8pt;
+            border-radius: 4pt;
+            display: inline-block;
+        }
+
+        .event-title {
+            font-size: 15pt;
+            font-weight: bold;
+            color: #ffffff;
+            line-height: 1.25;
+            margin-bottom: 12pt;
+            letter-spacing: 0.3pt;
+        }
+
+        table.info-grid {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 10pt;
+        }
+
+        td.info-cell {
+            vertical-align: top;
+            padding-bottom: 8pt;
+        }
+
+        .meta-label {
+            font-size: 6.5pt;
+            font-weight: bold;
+            color: #94a3b8;
+            text-transform: uppercase;
+            letter-spacing: 0.8pt;
+            margin-bottom: 2pt;
+        }
+
+        .meta-value {
+            font-size: 9pt;
+            color: #f1f5f9;
+            font-weight: 600;
+        }
+
+        .divider-line {
+            height: 1pt;
+            background-color: #1e293b;
+            margin-bottom: 10pt;
+        }
+
+        .participant-name {
+            font-size: 11pt;
+            font-weight: bold;
+            color: #38bdf8;
+            letter-spacing: 0.3pt;
+            line-height: 1.2;
+        }
+
+        .participant-doc {
+            font-size: 9.5pt;
+            font-weight: bold;
+            color: #e2e8f0;
+        }
+
+        .logistica-tags {
+            margin-top: 6pt;
+        }
+
+        .tag-pill {
+            background-color: #1e293b;
+            color: #94a3b8;
+            font-size: 6.5pt;
+            font-weight: bold;
+            padding: 2pt 6pt;
+            border-radius: 3pt;
+            display: inline-block;
+            margin-right: 4pt;
+            text-transform: uppercase;
+        }
+
+        /* Columna derecha: Stub / QR */
+        td.col-stub {
+            width: 32%;
+            vertical-align: middle;
+            text-align: center;
+            background-color: #0f172a;
+            border-left: 1.5pt dashed #334155;
+            padding: 14pt 10pt;
+        }
+
+        .qr-box {
+            background: #ffffff;
+            padding: 5pt;
+            display: inline-block;
+            border-radius: 6pt;
             margin-bottom: 8pt;
         }
-        .tc-box {
-            border: 1pt solid #dee2e6;
-            background-color: #f8f9fa;
-            padding: 14pt 18pt;
+
+        .qr-box img {
+            width: 110pt;
+            height: 110pt;
+            display: block;
         }
+
+        .p-id {
+            background-color: #ffffff;
+            color: #0f172a;
+            font-size: 8pt;
+            font-weight: bold;
+            display: inline-block;
+            padding: 3pt 10pt;
+            border-radius: 10pt;
+            margin-bottom: 5pt;
+        }
+
+        .stub-hint {
+            font-size: 6.5pt;
+            color: #64748b;
+            text-transform: uppercase;
+            letter-spacing: 0.5pt;
+        }
+
+        /* ── REVERSO: TÉRMINOS Y CONDICIONES ── */
+        .tc-container {
+            width: 100%;
+        }
+
+        .tc-titulo {
+            font-size: 9pt;
+            font-weight: bold;
+            color: #475569;
+            text-transform: uppercase;
+            letter-spacing: 0.8pt;
+            margin-bottom: 6pt;
+        }
+
+        .tc-box {
+            border: 1pt solid #e2e8f0;
+            background-color: #f8fafc;
+            border-radius: 6pt;
+            padding: 12pt 14pt;
+        }
+
         table.tc-item {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 6pt;
+            margin-bottom: 5pt;
         }
+
         td.tc-dot {
             width: 10pt;
             vertical-align: top;
             font-size: 8pt;
-            color: #6c757d;
+            color: #00C853;
             padding-top: 1pt;
-        }
-        td.tc-text {
-            font-size: 7.5pt;
-            color: #6c757d;
-            line-height: 1.5;
-            vertical-align: top;
+            font-weight: bold;
         }
 
+        td.tc-text {
+            font-size: 7.5pt;
+            color: #64748b;
+            line-height: 1.45;
+            vertical-align: top;
+        }
     </style>
 </head>
 <body>
 
     <!-- ═════════════════════════════════════
-         ANVERSO
+         ANVERSO: TICKET DIGITAL MODERNO
          ═════════════════════════════════════ -->
-    <div class="ticket-wrapper" th:style="|background-image: url('data:image/png;base64,${fondoWcBase64}');|">
-        <table class="layout">
+    <div class="ticket-wrapper">
+        <div class="ticket-accent-bar"></div>
+
+        <table class="ticket-layout">
             <tr>
-                <!-- Columna izquierda: Vacía (El fondo ya cubre toda la tarjeta) -->
-                <td class="col-izquierda">
-                    <!-- Espacio reservado para el fondo de la imagen -->
+                <!-- Columna Principal: Información Dinámica del Evento y Participante -->
+                <td class="col-main">
+
+                    <!-- Header de Marca y Rol -->
+                    <table class="header-meta">
+                        <tr>
+                            <td style="text-align: left; vertical-align: middle;">
+                                <div class="brand-logo">OZAR EVENTS</div>
+                                <div class="brand-sub">TICKET OFICIAL DE ACCESO</div>
+                            </td>
+                            <td style="text-align: right; vertical-align: middle;">
+                                <div class="role-badge" th:text="${dto.rol}">PARTICIPANTE</div>
+                            </td>
+                        </tr>
+                    </table>
+
+                    <!-- Título Dinámico del Evento -->
+                    <div class="event-title" th:text="${dto.nombreEvento}">NOMBRE DEL EVENTO</div>
+
+                    <!-- Datos del Evento (Fecha y Lugar) -->
+                    <table class="info-grid">
+                        <tr>
+                            <td class="info-cell" style="width: 50%;">
+                                <div class="meta-label">FECHA / CRONOGRAMA</div>
+                                <div class="meta-value" th:text="${dto.fechasEvento}">Por confirmar</div>
+                            </td>
+                            <td class="info-cell" style="width: 50%;">
+                                <div class="meta-label">LUGAR / RECINTO</div>
+                                <div class="meta-value" th:text="${dto.lugarEvento}">Por confirmar</div>
+                            </td>
+                        </tr>
+                    </table>
+
+                    <!-- Línea Divisoria -->
+                    <div class="divider-line"></div>
+
+                    <!-- Datos del Participante -->
+                    <table class="info-grid" style="margin-bottom: 4pt;">
+                        <tr>
+                            <td class="info-cell" style="width: 60%;">
+                                <div class="meta-label">TITULAR DEL BOLETO</div>
+                                <div class="participant-name" th:text="${dto.nombreCompleto()}">APELLIDOS, Nombres</div>
+                            </td>
+                            <td class="info-cell" style="width: 40%;">
+                                <div class="meta-label" th:text="${dto.tipoDocumento}">DOCUMENTO</div>
+                                <div class="participant-doc" th:text="${dto.nroDocumento}">00000000</div>
+                            </td>
+                        </tr>
+                    </table>
+
+                    <!-- Etiquetas Logísticas Adicionales (Sede, País, Grupo) -->
+                    <div class="logistica-tags">
+                        <span class="tag-pill" th:if="${dto.sede != null and dto.sede != 'N/A'}" th:text="|SEDE: ${dto.sede}|">SEDE</span>
+                        <span class="tag-pill" th:if="${dto.pais != null and !dto.pais.isEmpty()}" th:text="|PAÍS: ${dto.pais}|">PAÍS</span>
+                        <span class="tag-pill" th:if="${dto.grupo != null and dto.grupo != 'Por confirmar'}" th:text="|GRUPO: ${dto.grupo}|">GRUPO</span>
+                    </div>
+
                 </td>
 
-                <!-- Columna derecha: QR + datos participante (Fondo transparente para ver gradiente) -->
-                <td class="col-derecha">
+                <!-- Columna Stub: Código QR con Isotipo Ozar e Identificador -->
+                <td class="col-stub">
                     <div class="qr-box">
-                        <img th:src="|data:image/png;base64,${qrBase64}|" alt="QR" width="125" height="125"/>
+                        <img th:src="|data:image/png;base64,${qrBase64}|" alt="Código QR" width="110" height="110"/>
                     </div>
-
-                    <div class="p-nombre"
-                         th:text="${dto.apellidos.toUpperCase() + ', ' + dto.nombres.toUpperCase()}">
-                        APELLIDOS, NOMBRES
-                    </div>
-
-                    <div class="hr-line"></div>
 
                     <div class="p-id" th:text="|ID: ${dto.nroDocumento}|">
                         ID: 00000000
                     </div>
+
+                    <div class="stub-hint">ESCANEAR AL INGRESO</div>
                 </td>
             </tr>
         </table>
     </div>
 
     <!-- ═════════════════════════════════════
-         REVERSO — Terminos y Condiciones
+         REVERSO: TÉRMINOS Y CONDICIONES
          ═════════════════════════════════════ -->
     <div class="tc-container">
-        <div class="tc-titulo">Términos y Condiciones</div>
+        <div class="tc-titulo">Términos y Condiciones — Ozar Events</div>
         
         <div class="tc-box">
-            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">El titular del boleto deberá presentarlo al ingresar al evento, ya sea en formato digital o impreso.</td></tr></table>
-            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">El código QR es de uso personal e intransferible. Está prohibido compartir, vender o ceder este boleto a terceros.</td></tr></table>
-            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">La organización se reserva el derecho de verificar la identidad del portador mediante documento oficial.</td></tr></table>
-            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">En caso de cancelación del evento por causas de fuerza mayor, la organización comunicará oportunamente las medidas a tomar.</td></tr></table>
-            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">Queda prohibido el ingreso de alimentos, bebidas, objetos peligrosos o cualquier elemento no autorizado por la organización.</td></tr></table>
-            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">Los organizadores se reservan el derecho de admisión y permanencia dentro del recinto.</td></tr></table>
-            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">Este documento no tiene valor monetario y no puede canjearse por dinero.</td></tr></table>
-            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">Al ingresar al evento, el participante acepta las condiciones de seguridad y convivencia establecidas por la organización.</td></tr></table>
+            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">El titular del boleto deberá presentarlo al ingresar al recinto del evento, ya sea en formato digital o impreso.</td></tr></table>
+            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">El código QR es de uso personal e intransferible. La organización se reserva el derecho de invalidar accesos en caso de duplicidad o adulteración.</td></tr></table>
+            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">Ozar Events y la Organización del Evento se reservan el derecho de verificar la identidad del portador mediante su documento oficial.</td></tr></table>
+            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">En caso de reprogramación o cancelación por fuerza mayor, la organización notificará oportunamente las medidas oficiales pertinentes.</td></tr></table>
+            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">Queda prohibido el ingreso de bebidas alcohólicas, objetos punzocortantes, sustancias ilícitas o cualquier elemento no autorizado.</td></tr></table>
+            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">La Organización del Evento se reserva el derecho de admisión y permanencia conforme a las normas de seguridad y convivencia.</td></tr></table>
+            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">Este documento acredita el registro en la plataforma oficial de Ozar Events y no posee valor de canje comercial directo ni monetario.</td></tr></table>
+            <table class="tc-item"><tr><td class="tc-dot">&#8226;</td><td class="tc-text">Al portar este boleto, el participante declara conocer y aceptar las políticas y protocolos de seguridad dispuestos para el evento.</td></tr></table>
         </div>
     </div>
 

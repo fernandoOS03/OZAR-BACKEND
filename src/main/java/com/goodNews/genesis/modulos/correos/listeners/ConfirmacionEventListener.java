@@ -19,8 +19,9 @@ import com.goodNews.genesis.core.multitenancy.TenantRunner;
 import com.goodNews.genesis.core.security.services.EventModuleCapabilityService;
 import com.goodNews.genesis.shared.enums.ModuloEnum;
 
+// Retirado en favor de NotificacionEventListener para evitar duplicación de escuchas.
 @Slf4j
-@Component
+@Deprecated
 @RequiredArgsConstructor
 public class ConfirmacionEventListener {
 
@@ -33,8 +34,8 @@ public class ConfirmacionEventListener {
     /**
      * Envía el correo de CONFIRMACION_FINAL cuando un participante transiciona
      * a CONFIRMADO o COMPLETADO.
+     * Retirado como listener activo: reemplazado por NotificacionEventListener.
      */
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleParticipanteConfirmado(ParticipanteConfirmadoEvent event) {
         String tenantId = event.getTenantId();
         if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
