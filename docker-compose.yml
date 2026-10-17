@@ -8,8 +8,6 @@ services:
     image: ${DOCKER_IMAGE:-backend:latest}
     container_name: zendov-eventos-api
     restart: unless-stopped
-    ports:
-      - "${SERVER_PORT:-8080}:8080"
     networks:
       - ms-net
     env_file:
@@ -23,23 +21,23 @@ services:
       - JWT_SECRET=${JWT_SECRET}
       - JWT_EXPIRATION_MS=${JWT_EXPIRATION_MS:-86400000}
       - COOKIE_NAME=${COOKIE_NAME:-jwt_token}
-      - COOKIE_SECURE=${COOKIE_SECURE:-false}
+      - COOKIE_SECURE=${COOKIE_SECURE:-true}
       - COOKIE_SAME_SITE=${COOKIE_SAME_SITE:-Lax}
       - COOKIE_PATH=${COOKIE_PATH:-/}
-      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:5173,https://sepisac.vercel.app}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
       - SWAGGER_ENABLED=${SWAGGER_ENABLED:-true}
       - MAIL_HOST=${MAIL_HOST:-smtp.gmail.com}
       - MAIL_PORT=${MAIL_PORT:-587}
       - MAIL_USERNAME=${MAIL_USERNAME:-}
       - MAIL_PASSWORD=${MAIL_PASSWORD:-}
       - MAIL_FROM=${MAIL_FROM:-}
-      - JAVA_OPTS=${JAVA_OPTS:--Xms256m -Xmx768m -XX:+UseContainerSupport -XX:+UseG1GC}
+      - JAVA_OPTS=${JAVA_OPTS:--Xms128m -Xmx512m -XX:+UseContainerSupport -XX:+UseG1GC}
     deploy:
       resources:
         limits:
-          memory: 1024M
+          memory: 768M
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${SERVER_PORT:-8080}/actuator/health || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
