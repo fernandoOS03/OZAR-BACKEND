@@ -89,12 +89,12 @@ public class ViajesEventListener {
             infoViaje.setBoletoUrl(viajeDto.boletoUrl());
             infoViaje.setLugarLlegada(viajeDto.lugarLlegada());
 
-            travelInformationRepository.save(infoViaje);
+            infoViaje = travelInformationRepository.save(infoViaje);
             participante.setTravelInformation(infoViaje);
             participante.setEstadoTransporte(EstadoTransporteEnum.ASIGNADO);
             log.info("Información de viaje registrada como ASIGNADO para participante {}", participante.getId());
         } else {
-            travelInformationRepository.save(infoViaje);
+            infoViaje = travelInformationRepository.save(infoViaje);
             participante.setTravelInformation(infoViaje);
             participante.setEstadoTransporte(EstadoTransporteEnum.PENDIENTE);
             log.info("Entidad de viaje inicializada como PENDIENTE para participante {}", participante.getId());

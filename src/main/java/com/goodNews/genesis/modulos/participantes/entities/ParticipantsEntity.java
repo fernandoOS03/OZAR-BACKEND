@@ -101,10 +101,10 @@ public class ParticipantsEntity {
 	@Column(name = "deleted_at")
 	private LocalDateTime deletedAt;
 
-	@OneToOne(mappedBy = "participante", fetch = FetchType.LAZY)
+	@OneToOne(mappedBy = "participante", cascade = {CascadeType.PERSIST, CascadeType.MERGE}, fetch = FetchType.LAZY)
 	private TravelInformationEntity travelInformation;
 
-	@OneToOne(mappedBy = "participante", fetch = FetchType.LAZY)
+	@OneToOne(mappedBy = "participante", cascade = {CascadeType.PERSIST, CascadeType.MERGE}, fetch = FetchType.LAZY)
 	private AccountPayEntity accountPay;
 
 	@ManyToOne(fetch = FetchType.LAZY)

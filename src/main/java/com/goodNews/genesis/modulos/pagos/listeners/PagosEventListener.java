@@ -124,7 +124,7 @@ public class PagosEventListener {
             }
         }
 
-        accountPayRepository.save(accountPay);
+        accountPay = accountPayRepository.save(accountPay);
 
         participante.setAccountPay(accountPay);
         if (cuentaNueva) {

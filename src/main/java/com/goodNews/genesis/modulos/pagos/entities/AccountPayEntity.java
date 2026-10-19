@@ -26,8 +26,8 @@ public class AccountPayEntity {
     private UUID id;
 
     @Version
-    @Column(name = "version", nullable = false)
-    private Long version = 0L;
+    @Column(name = "version")
+    private Long version;
 
     @Column(name = "tarifa_estimada", precision = 12, scale = 2)
     private BigDecimal tarifaEstimada;
@@ -67,9 +67,6 @@ public class AccountPayEntity {
         }
         if (this.codigoMoneda == null) {
             this.codigoMoneda = MonedasEnum.USD;
-        }
-        if (this.version == null) {
-            this.version = 0L;
         }
     }
 

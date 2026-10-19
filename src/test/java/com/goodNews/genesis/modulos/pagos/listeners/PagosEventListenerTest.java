@@ -96,6 +96,7 @@ class PagosEventListenerTest {
         when(moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.PAGOS)).thenReturn(true);
         when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
         when(accountPayRepository.findByParticipanteId(participanteId)).thenReturn(Optional.empty());
+        when(accountPayRepository.save(any(AccountPayEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         TarifaConfigEntity tarifa = new TarifaConfigEntity();
         tarifa.setNombre("Tarifa General");

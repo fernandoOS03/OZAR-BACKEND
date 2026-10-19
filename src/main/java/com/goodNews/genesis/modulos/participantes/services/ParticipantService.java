@@ -72,7 +72,7 @@ public class ParticipantService {
 			String llave = campo.getLlave();
 
 			// 1. Evaluar si el campo está activo/visible según sus reglas condicionales
-			if (!esCampoVisible(campo, respuestas)) {
+			if (!esCampoVisible(campo, respuestas, campos)) {
 				// Si no es visible, eliminamos cualquier dato residual y no validamos obligatoriedad
 				try {
 					respuestas.remove(llave);
@@ -263,6 +263,10 @@ public class ParticipantService {
 	}
 
 	private boolean esCampoVisible(FormularioCampoEntity campo, Map<String, Object> respuestas) {
+		return esCampoVisible(campo, respuestas, null);
+	}
+
+	private boolean esCampoVisible(FormularioCampoEntity campo, Map<String, Object> respuestas, List<FormularioCampoEntity> campos) {
 		JsonNode reglas = campo.getReglasValidacion();
 		if (reglas == null || reglas.isNull()) {
 			return true;
@@ -272,15 +276,34 @@ public class ParticipantService {
 		if (condicion == null || condicion.isNull()) {
 			condicion = reglas.get("condition");
 		}
-		if (condicion == null || condicion.isNull()) {
-			return true;
-		}
 
 		String campoPadre = null;
-		if (condicion.hasNonNull("campoPadreLlave")) {
-			campoPadre = condicion.get("campoPadreLlave").asText();
-		} else if (condicion.hasNonNull("parentFieldKey")) {
-			campoPadre = condicion.get("parentFieldKey").asText();
+		String operador = "EQUALS";
+		String valorEsperado = "";
+
+		if (condicion != null && !condicion.isNull()) {
+			if (condicion.hasNonNull("campoPadreLlave")) {
+				campoPadre = condicion.get("campoPadreLlave").asText();
+			} else if (condicion.hasNonNull("parentFieldKey")) {
+				campoPadre = condicion.get("parentFieldKey").asText();
+			}
+
+			if (condicion.hasNonNull("operador")) {
+				operador = condicion.get("operador").asText();
+			} else if (condicion.hasNonNull("operator")) {
+				operador = condicion.get("operator").asText();
+			}
+
+			if (condicion.hasNonNull("valorEsperado")) {
+				valorEsperado = condicion.get("valorEsperado").asText();
+			} else if (condicion.hasNonNull("expectedValue")) {
+				valorEsperado = condicion.get("expectedValue").asText();
+			}
+		} else if (reglas.hasNonNull("dependsOn")) {
+			campoPadre = reglas.get("dependsOn").asText();
+			if (reglas.hasNonNull("triggerValue")) {
+				valorEsperado = reglas.get("triggerValue").asText();
+			}
 		}
 
 		if (campoPadre == null || campoPadre.isBlank()) {
@@ -288,22 +311,21 @@ public class ParticipantService {
 		}
 
 		Object valorPadre = respuestas.get(campoPadre);
+		if (valorPadre == null && campos != null) {
+			for (FormularioCampoEntity c : campos) {
+				if (c.getId() != null && c.getId().toString().equalsIgnoreCase(campoPadre)) {
+					valorPadre = respuestas.get(c.getLlave());
+					break;
+				}
+				if (c.getLlave() != null && c.getLlave().equalsIgnoreCase(campoPadre)) {
+					valorPadre = respuestas.get(c.getLlave());
+					break;
+				}
+			}
+		}
+
 		if (valorPadre == null || valorPadre.toString().trim().isEmpty()) {
 			return false;
-		}
-
-		String operador = "EQUALS";
-		if (condicion.hasNonNull("operador")) {
-			operador = condicion.get("operador").asText();
-		} else if (condicion.hasNonNull("operator")) {
-			operador = condicion.get("operator").asText();
-		}
-
-		String valorEsperado = "";
-		if (condicion.hasNonNull("valorEsperado")) {
-			valorEsperado = condicion.get("valorEsperado").asText();
-		} else if (condicion.hasNonNull("expectedValue")) {
-			valorEsperado = condicion.get("expectedValue").asText();
 		}
 
 		return evaluarCondicion(operador, valorPadre, valorEsperado, condicion);
@@ -346,7 +368,8 @@ public class ParticipantService {
 		if (valorPadre instanceof Collection<?> col) {
 			return col.stream().anyMatch(item -> item != null && normalizarTexto(item.toString()).equals(esperadoNorm));
 		}
-		return normalizarTexto(valorPadre.toString()).equals(esperadoNorm);
+		String padreNorm = normalizarTexto(valorPadre.toString());
+		return padreNorm.equals(esperadoNorm) || padreNorm.startsWith(esperadoNorm) || esperadoNorm.startsWith(padreNorm);
 	}
 
 	private boolean matchContains(Object valorPadre, String esperadoNorm) {
