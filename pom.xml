@@ -8,11 +8,11 @@
 		<version>3.5.10</version>
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
-	<groupId>com.goodNews</groupId>
-	<artifactId>ozarEventos</artifactId>
+	<groupId>com.zendov</groupId>
+	<artifactId>zendov-backend</artifactId>
 	<version>0.0.1</version>
-	<name>ozarEventos</name>
-	<description>Ozar Eventos Backend</description>
+	<name>zendov-backend</name>
+	<description>ZENDOV Eventos Backend</description>
 	<url/>
 	<licenses>
 		<license/>
@@ -212,6 +212,14 @@
 							<artifactId>lombok</artifactId>
 						</exclude>
 					</excludes>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<useManifestOnlyJar>false</useManifestOnlyJar>
+					<argLine>-javaagent:${settings.localRepository}/net/bytebuddy/byte-buddy-agent/1.17.8/byte-buddy-agent-1.17.8.jar -XX:+EnableDynamicAgentLoading</argLine>
 				</configuration>
 			</plugin>
 		</plugins>

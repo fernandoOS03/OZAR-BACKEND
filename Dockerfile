@@ -19,6 +19,6 @@ COPY --from=build /app/target/*.jar app.jar
 # Expone el puerto 8080
 EXPOSE 8080
 
-# Comando para ejecutar la aplicación
-ENTRYPOINT ["java", "-jar", "app.jar"]
+# Comando para ejecutar la aplicación optimizado para contenedores de 768MB
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=72.0", "-XX:+UseG1GC", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
 

@@ -1,0 +1,153 @@
+package com.zendov.eventos.modulos.eventos.entities;
+
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.OneToOne;
+import jakarta.persistence.Table;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.ToString;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
+import com.fasterxml.jackson.databind.JsonNode;
+
+import java.time.LocalDate;
+import java.util.UUID;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+@Entity
+@Table(name = "eventos", schema = "public")
+public class EventoEntity {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    private UUID id;
+
+    @Column(nullable = false, unique = true, length = 100)
+    private String slug;
+
+    @Column(nullable = false, length = 100)
+    private String nombre;
+
+    @Column(name = "fecha_inicio", nullable = false)
+    private LocalDate fechaInicio;
+
+    @Column(name = "fecha_fin", nullable = false)
+    private LocalDate fechaFin;
+
+    @Column(name = "tenant_id", nullable = false, unique = true, length = 100)
+    private String tenantId;
+
+    @Column(name = "activo", nullable = false)
+    @Builder.Default
+    private boolean activo = true;
+
+    @Column(name = "organizador_id")
+    private UUID organizadorId;
+
+    @ToString.Exclude
+    @OneToOne(mappedBy = "evento", cascade = CascadeType.ALL, fetch = FetchType.LAZY, orphanRemoval = true)
+    private EventConfiguration configuration;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "form_config", columnDefinition = "jsonb")
+    private JsonNode formConfig;
+
+    public void setConfiguration(EventConfiguration configuration) {
+        this.configuration = configuration;
+        if (configuration != null && configuration.getEvento() != this) {
+            configuration.setEvento(this);
+        }
+    }
+
+    public EventConfiguration getOrCreateConfiguration() {
+        if (this.configuration == null) {
+            this.configuration = EventConfiguration.builder()
+                    .evento(this)
+                    .pagosActivo(true)
+                    .viajesActivo(true)
+                    .hotelesActivo(true)
+                    .gruposActivo(true)
+                    .fotochecksActivo(true)
+                    .boletosActivo(true)
+                    .notificacionesActivo(true)
+                    .build();
+        }
+        return this.configuration;
+    }
+
+    public boolean isRequierePagos() {
+        return getOrCreateConfiguration().isPagosActivo();
+    }
+
+    public void setRequierePagos(boolean requierePagos) {
+        getOrCreateConfiguration().setPagosActivo(requierePagos);
+    }
+
+    public boolean isRequiereViajes() {
+        return getOrCreateConfiguration().isViajesActivo();
+    }
+
+    public void setRequiereViajes(boolean requiereViajes) {
+        getOrCreateConfiguration().setViajesActivo(requiereViajes);
+    }
+
+    public boolean isRequiereHoteles() {
+        return getOrCreateConfiguration().isHotelesActivo();
+    }
+
+    public void setRequiereHoteles(boolean requiereHoteles) {
+        getOrCreateConfiguration().setHotelesActivo(requiereHoteles);
+    }
+
+    public boolean isRequiereGrupos() {
+        return getOrCreateConfiguration().isGruposActivo();
+    }
+
+    public void setRequiereGrupos(boolean requiereGrupos) {
+        getOrCreateConfiguration().setGruposActivo(requiereGrupos);
+    }
+
+    public boolean isRequiereBoletos() {
+        return getOrCreateConfiguration().isBoletosActivo();
+    }
+
+    public void setRequiereBoletos(boolean requiereBoletos) {
+        getOrCreateConfiguration().setBoletosActivo(requiereBoletos);
+    }
+
+    public boolean isRequiereNotificaciones() {
+        return getOrCreateConfiguration().isNotificacionesActivo();
+    }
+
+    public void setRequiereNotificaciones(boolean requiereNotificaciones) {
+        getOrCreateConfiguration().setNotificacionesActivo(requiereNotificaciones);
+    }
+
+    public boolean isRequiereFotochecks() {
+        return getOrCreateConfiguration().isFotochecksActivo();
+    }
+
+    public void setRequiereFotochecks(boolean requiereFotochecks) {
+        getOrCreateConfiguration().setFotochecksActivo(requiereFotochecks);
+    }
+
+    public boolean isRequiereCorreos() {
+        return isRequiereNotificaciones();
+    }
+
+    public void setRequiereCorreos(boolean requiereCorreos) {
+        setRequiereNotificaciones(requiereCorreos);
+    }
+}

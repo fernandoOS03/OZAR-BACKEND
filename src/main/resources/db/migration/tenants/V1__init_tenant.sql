@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS participantes (
     codigo_viaje        VARCHAR(5),
     grupo_id            UUID,          -- FK circular, se define después de grupos
     habitacion_id       UUID,          -- FK, se define después de habitaciones
+    deleted_at          TIMESTAMP,
     created_at          TIMESTAMP    NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMP    NOT NULL DEFAULT NOW()
 );
@@ -36,9 +37,10 @@ CREATE TABLE IF NOT EXISTS grupos (
     edad_maxima         INTEGER      NOT NULL,
     capacidad_max       INTEGER      NOT NULL DEFAULT 5,
     criterios_dinamicos JSONB        DEFAULT '{}',
-    maestro_id          UUID         REFERENCES participantes(id),
+    maestro_id          UUID,
     created_at          TIMESTAMP    NOT NULL DEFAULT NOW(),
-    updated_at          TIMESTAMP    NOT NULL DEFAULT NOW()
+    updated_at          TIMESTAMP    NOT NULL DEFAULT NOW(),
+    CONSTRAINT fk_grupos_maestro FOREIGN KEY (maestro_id) REFERENCES participantes(id) DEFERRABLE INITIALLY DEFERRED
 );
 
 -- FK circular participantes → grupos
@@ -164,24 +166,29 @@ CREATE TABLE IF NOT EXISTS campos_formulario (
 );
 
 -- ============================================================
--- plantillas_correo
+-- plantillas_notificacion
 -- ============================================================
-CREATE TABLE IF NOT EXISTS plantillas_correo (
-    id                  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    tipo_disparador     VARCHAR(50) NOT NULL UNIQUE,
-    activa              BOOLEAN     NOT NULL DEFAULT true,
-    asunto              TEXT        NOT NULL,
-    cuerpo_html         TEXT        NOT NULL,
-    incluir_resumen     BOOLEAN     NOT NULL DEFAULT false,
-    incluir_pautas      BOOLEAN     NOT NULL DEFAULT false,
-    texto_pautas        TEXT,
-    fecha_actualizacion TIMESTAMP
+CREATE TABLE IF NOT EXISTS plantillas_notificacion (
+    id                    UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    tipo_disparador       VARCHAR(50) NOT NULL,
+    canal_notificacion    VARCHAR(30) NOT NULL DEFAULT 'EMAIL',
+    activa                BOOLEAN     NOT NULL DEFAULT true,
+    asunto                TEXT        NOT NULL,
+    cuerpo_html           TEXT        NOT NULL,
+    incluir_resumen       BOOLEAN     NOT NULL DEFAULT false,
+    incluir_pautas        BOOLEAN     NOT NULL DEFAULT false,
+    texto_pautas          TEXT,
+    adjuntar_boleto       BOOLEAN     NOT NULL DEFAULT false,
+    incluir_enlace_boleto BOOLEAN     NOT NULL DEFAULT true,
+    fecha_actualizacion   TIMESTAMP,
+    CONSTRAINT uk_plantilla_disparador_canal UNIQUE (tipo_disparador, canal_notificacion)
 );
 
 -- Seed: plantillas genéricas iniciales
-INSERT INTO plantillas_correo (tipo_disparador, activa, asunto, cuerpo_html, incluir_resumen, incluir_pautas, texto_pautas) VALUES
+INSERT INTO plantillas_notificacion (tipo_disparador, canal_notificacion, activa, asunto, cuerpo_html, incluir_resumen, incluir_pautas, texto_pautas, adjuntar_boleto, incluir_enlace_boleto) VALUES
 (
     'REGISTRO_INICIAL',
+    'EMAIL',
     true,
     '¡Bienvenido al evento, {{nombre_participante}}!',
     '<div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 24px; background-color: #f9f9f9; border-radius: 8px;">
@@ -195,10 +202,11 @@ INSERT INTO plantillas_correo (tipo_disparador, activa, asunto, cuerpo_html, inc
   <hr style="margin: 24px 0; border: none; border-top: 1px solid #ddd;" />
   <p style="color: #888; font-size: 0.85em;">Si tienes alguna duda, responde a este correo.</p>
 </div>',
-    false, false, null
+    false, false, null, false, true
 ),
 (
     'CONFIRMACION_TRANSPORTE',
+    'EMAIL',
     true,
     'Confirmación de transporte — {{nombre_participante}}',
     '<div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 24px; background-color: #f9f9f9; border-radius: 8px;">
@@ -206,10 +214,11 @@ INSERT INTO plantillas_correo (tipo_disparador, activa, asunto, cuerpo_html, inc
   <p>Hola, <strong>{{nombre_participante}}</strong>. Hemos recibido tu información de viaje para <strong>{{nombre_evento}}</strong>.</p>
   <p style="color: #888; font-size: 0.85em;">Si necesitas hacer cambios, usa tu código de viaje <strong>{{codigo_viaje}}</strong>.</p>
 </div>',
-    false, false, null
+    false, false, null, false, true
 ),
 (
     'CONFIRMACION_FINAL',
+    'EMAIL',
     true,
     '¡Estás listo para el evento, {{nombre_participante}}!',
     '<div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 24px; background-color: #f9f9f9; border-radius: 8px;">
@@ -217,15 +226,15 @@ INSERT INTO plantillas_correo (tipo_disparador, activa, asunto, cuerpo_html, inc
   <p>Tu participación en <strong>{{nombre_evento}}</strong> ha sido completamente confirmada.</p>
   <p>Nos vemos pronto. ¡Prepárate!</p>
 </div>',
-    false, false, null
-) ON CONFLICT (tipo_disparador) DO NOTHING;
+    false, false, null, false, true
+) ON CONFLICT (tipo_disparador, canal_notificacion) DO NOTHING;
 
 -- ============================================================
 -- Índice único funcional: previene doble registro por documento
 -- ============================================================
 CREATE UNIQUE INDEX IF NOT EXISTS uq_participantes_nro_documento
     ON participantes ((respuestas_dinamicas->>'nroDocumento'))
-    WHERE respuestas_dinamicas->>'nroDocumento' IS NOT NULL;
+    WHERE (respuestas_dinamicas->>'nroDocumento') IS NOT NULL AND deleted_at IS NULL;
 
 -- ============================================================
 -- Índices operacionales (OLTP)
@@ -237,7 +246,7 @@ CREATE INDEX IF NOT EXISTS idx_part_habitacion    ON participantes(habitacion_id
 CREATE INDEX IF NOT EXISTS idx_part_estado_general ON participantes(estado_general);
 CREATE INDEX IF NOT EXISTS idx_part_estado_pago   ON participantes(estado_pago);
 CREATE INDEX IF NOT EXISTS idx_part_estado_hospedaje ON participantes(estado_hospedaje);
-CREATE INDEX IF NOT EXISTS idx_part_respuestas_gin ON participantes USING GIN(respuestas_dinamicas);
+CREATE INDEX IF NOT EXISTS idx_part_respuestas_gin ON participantes USING GIN (respuestas_dinamicas jsonb_path_ops);
 CREATE INDEX IF NOT EXISTS idx_part_sin_grupo     ON participantes(estado_grupo)     WHERE grupo_id IS NULL AND estado_general != 'BAJA';
 CREATE INDEX IF NOT EXISTS idx_part_sin_habitacion ON participantes(estado_hospedaje) WHERE habitacion_id IS NULL AND estado_general != 'BAJA';
 CREATE INDEX IF NOT EXISTS idx_participantes_categoria_tarifa ON participantes(categoria_tarifa);

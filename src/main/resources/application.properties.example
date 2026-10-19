@@ -1,4 +1,4 @@
-spring.application.name=genesis
+spring.application.name=zendov-backend
 
 # Base de datos principal (PostgreSQL)
 spring.datasource.url=${DB_URL:jdbc:postgresql://localhost:5432/db_ozarevents
