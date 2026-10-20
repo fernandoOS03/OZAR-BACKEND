@@ -3,6 +3,7 @@ package com.zendov.modulos.viajes.controllers;
 import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,6 +23,7 @@ import com.zendov.shared.utils.LogMasker;
 import com.zendov.shared.enums.ModuloEnum;
 
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -34,6 +36,7 @@ public class ViajeController {
     private final ViajeService viajeService;
     private final RateLimitingService rateLimitingService;
 
+    @Autowired
     public ViajeController(ViajeService viajeService, RateLimitingService rateLimitingService) {
         this.viajeService = viajeService;
         this.rateLimitingService = rateLimitingService;

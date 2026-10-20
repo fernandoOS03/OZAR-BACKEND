@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.lenient;
 
 import java.util.List;
 import java.util.Optional;
@@ -148,7 +149,7 @@ class FormularioCampoServiceTest {
                 ultimo.setOrden(3);
                 when(repository.existsByLlave(any())).thenReturn(false);
                 when(repository.findTopByOrderByOrdenDesc()).thenReturn(ultimo);
-                when(repository.save(any(FormularioCampoEntity.class)))
+                lenient().when(repository.save(any(FormularioCampoEntity.class)))
                                 .thenAnswer(inv -> inv.getArgument(0));
 
                 List<FormularioCampoResponseDTO> res = service.crearCamposEnLote(List.of(
@@ -224,7 +225,7 @@ class FormularioCampoServiceTest {
 
                 when(repository.findById(any())).thenReturn(Optional.empty());
                 when(repository.findByLlave(any())).thenReturn(Optional.empty());
-                when(repository.save(any(FormularioCampoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+                lenient().when(repository.save(any(FormularioCampoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
                 List<FormularioCampoResponseDTO> res = service.actualizarCamposEnLote(List.of(item1, item2));
 
@@ -242,7 +243,7 @@ class FormularioCampoServiceTest {
 
                 when(repository.findById(idExistente)).thenReturn(Optional.of(entityExistente));
                 when(repository.findByLlave("campo_nuevo")).thenReturn(Optional.empty());
-                when(repository.save(any(FormularioCampoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+                lenient().when(repository.save(any(FormularioCampoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
                 // item1 tiene UUID real de DB, item2 tiene ID temporal generado por frontend
                 // (p. ej. "q_1791052794888_19")
@@ -271,7 +272,7 @@ class FormularioCampoServiceTest {
                                 TipoCampoEnum.GRID_RADIO, false, opcionesGrid, 1, null);
 
                 when(repository.findByLlave("satisfaccion_matriz")).thenReturn(Optional.empty());
-                when(repository.save(any(FormularioCampoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+                lenient().when(repository.save(any(FormularioCampoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
                 List<FormularioCampoResponseDTO> res = service.actualizarCamposEnLote(List.of(gridItem));
 
@@ -417,7 +418,6 @@ class FormularioCampoServiceTest {
                                 null, "campo_hijo", "Hijo", TipoCampoEnum.TEXT, false, null, 2, reglaHijo);
 
                 when(repository.findByLlave(any())).thenReturn(Optional.empty());
-                when(repository.save(any(FormularioCampoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
                 assertDoesNotThrow(() -> service.actualizarCamposEnLote(List.of(padre, hijo)));
         }

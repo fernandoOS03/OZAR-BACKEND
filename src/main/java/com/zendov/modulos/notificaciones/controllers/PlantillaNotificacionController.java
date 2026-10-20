@@ -26,7 +26,6 @@ import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.shared.enums.TipoDisparadorEnum;
 
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping({
@@ -101,8 +100,8 @@ public class PlantillaNotificacionController {
 
     @GetMapping("/preview/{id}")
     public ResponseEntity<Map<String, String>> preview(@PathVariable UUID id) {
-        String previewContent = plantillaNotificacionService.previewConEjemplo(id);
-        String safeContent = previewContent != null ? previewContent : "";
+        String content = plantillaNotificacionService.previewConEjemplo(id);
+        String safeContent = content != null ? content : "";
         return ResponseEntity.ok(Map.of(
                 "preview", safeContent,
                 "html", safeContent));

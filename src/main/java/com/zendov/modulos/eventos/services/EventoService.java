@@ -68,7 +68,6 @@ public class EventoService {
     private final EventModuleCapabilityService eventModuleCapabilityService;
     private final TenantOwnershipGuard tenantOwnershipGuard;
     private final SecurityHelper securityHelper;
-    private final com.zendov.modulos.formularios.services.FormularioCampoService formularioCampoService;
 
     private static final long FORM_CACHE_TTL_MS = 300_000L; // 5 minutos
     private final Map<String, CachedFormularioPublico> formularioPublicoCache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -466,7 +465,9 @@ public class EventoService {
 
         List<FormularioCampoResponseDTO> campos = tenantRunner.runInTenantContext(
                 tenantId,
-                () -> formularioCampoService.listarCampos());
+                () -> formularioCampoRepository.findAllByOrderByOrdenAsc().stream()
+                        .map(FormularioCampoResponseDTO::new)
+                        .toList());
 
         FormularioPublicoResponseDTO dto = new FormularioPublicoResponseDTO(evento.getId(), evento.getSlug(), campos, evento.getFormConfig());
         formularioPublicoCache.put(cleanSlug, new CachedFormularioPublico(dto, now + FORM_CACHE_TTL_MS));

@@ -23,12 +23,8 @@ public class PlantillaNotificacionResponseDTO {
     private CanalNotificacionEnum canalNotificacion;
     private Boolean activa;
     private String asunto;
-    private String cuerpo;
-    private Boolean incluirResumen;
-    private Boolean incluirPautas;
-    private String textoPautas;
+    private String cuerpoHtml;
     private Boolean adjuntarBoleto;
-    private Boolean incluirEnlaceBoleto;
     private LocalDateTime fechaActualizacion;
 
     public PlantillaNotificacionResponseDTO(PlantillaNotificacionEntity entity) {
@@ -38,21 +34,17 @@ public class PlantillaNotificacionResponseDTO {
             this.canalNotificacion = entity.getCanalNotificacion();
             this.activa = entity.getActiva();
             this.asunto = entity.getAsunto();
-            this.cuerpo = entity.getCuerpo();
-            this.incluirResumen = entity.getIncluirResumen();
-            this.incluirPautas = entity.getIncluirPautas();
-            this.textoPautas = entity.getTextoPautas();
+            this.cuerpoHtml = entity.getCuerpo();
             this.adjuntarBoleto = entity.getAdjuntarBoleto();
-            this.incluirEnlaceBoleto = entity.getIncluirEnlaceBoleto();
             this.fechaActualizacion = entity.getFechaActualizacion();
         }
     }
 
-    public String getCuerpoHtml() {
-        return this.cuerpo;
+    public String getCuerpo() {
+        return this.cuerpoHtml;
     }
 
-    public void setCuerpoHtml(String cuerpoHtml) {
-        this.cuerpo = cuerpoHtml;
+    public void setCuerpo(String cuerpo) {
+        this.cuerpoHtml = cuerpo;
     }
 }

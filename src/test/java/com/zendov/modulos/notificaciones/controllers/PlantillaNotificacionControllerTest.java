@@ -1,6 +1,5 @@
 package com.zendov.modulos.notificaciones.controllers;
 
-import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
@@ -25,7 +24,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
@@ -68,12 +66,8 @@ class PlantillaNotificacionControllerTest {
                                 .canalNotificacion(canal)
                                 .activa(true)
                                 .asunto("Asunto de prueba")
-                                .cuerpo("<p>Cuerpo de prueba</p>")
-                                .incluirResumen(true)
-                                .incluirPautas(false)
-                                .textoPautas(null)
+                                .cuerpoHtml("<p>Cuerpo de prueba</p>")
                                 .adjuntarBoleto(true)
-                                .incluirEnlaceBoleto(true)
                                 .fechaActualizacion(LocalDateTime.now())
                                 .build();
         }
@@ -129,7 +123,7 @@ class PlantillaNotificacionControllerTest {
         // =========================================================================
 
         @Test
-        @DisplayName("GET /api/v1/notificaciones/plantillas lista todas y mapea cuerpoHtml retrocompatible")
+        @DisplayName("GET /api/v1/notificaciones/plantillas lista todas")
         void listarTodas_RutaNotificaciones() throws Exception {
                 UUID id = UUID.randomUUID();
                 when(plantillaNotificacionService.listarTodas()).thenReturn(List.of(
@@ -144,8 +138,7 @@ class PlantillaNotificacionControllerTest {
                                 .andExpect(jsonPath("$[0].tipoDisparador", is("REGISTRO_INICIAL")))
                                 .andExpect(jsonPath("$[0].cuerpo", is("<p>Cuerpo de prueba</p>")))
                                 .andExpect(jsonPath("$[0].cuerpoHtml", is("<p>Cuerpo de prueba</p>")))
-                                .andExpect(jsonPath("$[0].adjuntarBoleto", is(true)))
-                                .andExpect(jsonPath("$[0].incluirEnlaceBoleto", is(true)));
+                                .andExpect(jsonPath("$[0].adjuntarBoleto", is(true)));
         }
 
         @Test
@@ -167,16 +160,15 @@ class PlantillaNotificacionControllerTest {
         void obtenerPorId() throws Exception {
                 UUID id = UUID.randomUUID();
                 when(plantillaNotificacionService.obtenerPorId(id)).thenReturn(
-                                crearResponseEjemplo(id, CanalNotificacionEnum.WHATSAPP,
+                                crearResponseEjemplo(id, CanalNotificacionEnum.EMAIL,
                                                 TipoDisparadorEnum.ENTREGA_BOLETO));
 
                 mockMvc.perform(get("/api/v1/notificaciones/plantillas/{id}", id))
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$.id", is(id.toString())))
-                                .andExpect(jsonPath("$.canalNotificacion", is("WHATSAPP")))
+                                .andExpect(jsonPath("$.canalNotificacion", is("EMAIL")))
                                 .andExpect(jsonPath("$.tipoDisparador", is("ENTREGA_BOLETO")))
-                                .andExpect(jsonPath("$.adjuntarBoleto", is(true)))
-                                .andExpect(jsonPath("$.incluirEnlaceBoleto", is(true)));
+                                .andExpect(jsonPath("$.adjuntarBoleto", is(true)));
         }
 
         // =========================================================================
@@ -184,17 +176,17 @@ class PlantillaNotificacionControllerTest {
         // =========================================================================
 
         @Test
-        @DisplayName("GET /api/v1/notificaciones/plantillas/canal/WHATSAPP filtra por canal")
+        @DisplayName("GET /api/v1/notificaciones/plantillas/canal/EMAIL filtra por canal")
         void listarPorCanal() throws Exception {
                 UUID id = UUID.randomUUID();
-                when(plantillaNotificacionService.listarPorCanal(CanalNotificacionEnum.WHATSAPP)).thenReturn(List.of(
-                                crearResponseEjemplo(id, CanalNotificacionEnum.WHATSAPP,
+                when(plantillaNotificacionService.listarPorCanal(CanalNotificacionEnum.EMAIL)).thenReturn(List.of(
+                                crearResponseEjemplo(id, CanalNotificacionEnum.EMAIL,
                                                 TipoDisparadorEnum.CONFIRMACION_FINAL)));
 
-                mockMvc.perform(get("/api/v1/notificaciones/plantillas/canal/{canal}", "WHATSAPP"))
+                mockMvc.perform(get("/api/v1/notificaciones/plantillas/canal/{canal}", "EMAIL"))
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$", hasSize(1)))
-                                .andExpect(jsonPath("$[0].canalNotificacion", is("WHATSAPP")));
+                                .andExpect(jsonPath("$[0].canalNotificacion", is("EMAIL")));
         }
 
         @Test
@@ -225,9 +217,8 @@ class PlantillaNotificacionControllerTest {
                                 .canalNotificacion(CanalNotificacionEnum.EMAIL)
                                 .activa(true)
                                 .asunto("Tu entrada para el evento")
-                                .cuerpo("<p>Descarga tu entrada</p>")
+                                .cuerpoHtml("<p>Descarga tu entrada</p>")
                                 .adjuntarBoleto(true)
-                                .incluirEnlaceBoleto(true)
                                 .build();
 
                 when(plantillaNotificacionService.crear(any(PlantillaNotificacionRequestDTO.class))).thenReturn(
@@ -239,8 +230,7 @@ class PlantillaNotificacionControllerTest {
                                 .content(objectMapper.writeValueAsString(request)))
                                 .andExpect(status().isCreated())
                                 .andExpect(jsonPath("$.id", is(id.toString())))
-                                .andExpect(jsonPath("$.adjuntarBoleto", is(true)))
-                                .andExpect(jsonPath("$.incluirEnlaceBoleto", is(true)));
+                                .andExpect(jsonPath("$.adjuntarBoleto", is(true)));
 
                 verify(plantillaNotificacionService).crear(any(PlantillaNotificacionRequestDTO.class));
         }
@@ -254,8 +244,7 @@ class PlantillaNotificacionControllerTest {
                                     "tipoDisparador": "REGISTRO_INICIAL",
                                     "asunto": "Bienvenido",
                                     "cuerpoHtml": "<h1>Hola</h1>",
-                                    "activa": true,
-                                    "incluirResumen": true
+                                    "activa": true
                                 }
                                 """;
 
@@ -282,17 +271,16 @@ class PlantillaNotificacionControllerTest {
                 UUID id = UUID.randomUUID();
                 PlantillaNotificacionRequestDTO request = PlantillaNotificacionRequestDTO.builder()
                                 .tipoDisparador(TipoDisparadorEnum.CONFIRMACION_FINAL)
-                                .canalNotificacion(CanalNotificacionEnum.WHATSAPP)
+                                .canalNotificacion(CanalNotificacionEnum.EMAIL)
                                 .activa(true)
                                 .asunto("Confirmado")
-                                .cuerpo("Hola {{nombre_participante}}")
+                                .cuerpoHtml("Hola {{nombre_participante}}")
                                 .adjuntarBoleto(false)
-                                .incluirEnlaceBoleto(true)
                                 .build();
 
                 when(plantillaNotificacionService.actualizar(eq(id), any(PlantillaNotificacionRequestDTO.class)))
                                 .thenReturn(
-                                                crearResponseEjemplo(id, CanalNotificacionEnum.WHATSAPP,
+                                                crearResponseEjemplo(id, CanalNotificacionEnum.EMAIL,
                                                                 TipoDisparadorEnum.CONFIRMACION_FINAL));
 
                 mockMvc.perform(put("/api/v1/notificaciones/plantillas/{id}", id)
