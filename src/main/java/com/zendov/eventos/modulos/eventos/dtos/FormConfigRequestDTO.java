@@ -1,8 +1,0 @@
-package com.zendov.eventos.modulos.eventos.dtos;
-
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.databind.JsonNode;
-
-@JsonIgnoreProperties(ignoreUnknown = true)
-public record FormConfigRequestDTO(JsonNode config) {
-}

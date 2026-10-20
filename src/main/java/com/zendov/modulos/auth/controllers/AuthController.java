@@ -1,0 +1,134 @@
+package com.zendov.modulos.auth.controllers;
+
+import com.zendov.core.config.ApiRoutes;
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.RateLimitingService;
+import com.zendov.core.security.jwt.JwtDenylistService;
+import com.zendov.core.security.jwt.JwtUtil;
+import com.zendov.modulos.auth.dtos.AuthResultDTO;
+import com.zendov.modulos.auth.dtos.LoginAdminRequestDTO;
+import com.zendov.modulos.auth.dtos.LoginAdminResponseDTO;
+import com.zendov.modulos.auth.dtos.UserResponse;
+import com.zendov.modulos.auth.services.AuthService;
+import io.jsonwebtoken.Claims;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Date;
+
+@Slf4j
+@RestController
+@RequestMapping({"/auth", ApiRoutes.API_V1 + "/auth"})
+public class AuthController {
+
+    private final AuthService authService;
+    private final RateLimitingService rateLimitingService;
+    private final JwtDenylistService jwtDenylistService;
+    private final JwtUtil jwtUtil;
+
+    @Value("${app.cookie.secure:${COOKIE_SECURE:true}}")
+    private boolean cookieSecure;
+
+    @Value("${app.cookie.same-site:${COOKIE_SAME_SITE:Strict}}")
+    private String cookieSameSite;
+
+    @Value("${jwt.expiration.ms:${JWT_EXPIRATION_MS:3600000}}")
+    private long expirationMs;
+
+    public AuthController(
+            AuthService authService,
+            RateLimitingService rateLimitingService,
+            JwtDenylistService jwtDenylistService,
+            JwtUtil jwtUtil) {
+        this.authService = authService;
+        this.rateLimitingService = rateLimitingService;
+        this.jwtDenylistService = jwtDenylistService;
+        this.jwtUtil = jwtUtil;
+    }
+
+    @PostMapping({"", "/login"})
+    public ResponseEntity<LoginAdminResponseDTO> login(
+            @RequestBody @Valid LoginAdminRequestDTO request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse response) {
+        String clientIp = rateLimitingService.resolveClientIp(httpRequest);
+        AuthResultDTO result = authService.login(request, clientIp);
+
+        ResponseCookie cookie = ResponseCookie.from("zendov_token", result.token())
+                .httpOnly(true)
+                .secure(cookieSecure)
+                .path("/")
+                .maxAge(expirationMs / 1000)
+                .sameSite(cookieSameSite)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+
+        return ResponseEntity.ok(new LoginAdminResponseDTO(result.user()));
+    }
+
+    @GetMapping("/me")
+    public ResponseEntity<UserResponse> me(@AuthenticationPrincipal CustomUserDetails userDetails) {
+        if (userDetails == null || userDetails.getUserId() == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok(authService.getUserById(userDetails.getUserId()));
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+        // 1. Extraer y revocar token (AUTH-06)
+        String token = extraerToken(request);
+        if (token != null && !token.isBlank()) {
+            try {
+                Claims claims = jwtUtil.obtenerDatos(token);
+                String jti = claims.getId();
+                Date expiration = claims.getExpiration();
+                if (jti != null && expiration != null) {
+                    jwtDenylistService.revoke(jti, expiration.getTime());
+                }
+            } catch (Exception e) {
+                log.debug("[AuthController] Token ausente o ya expirado durante el logout: {}", e.getMessage());
+            }
+        }
+
+        // 2. Limpiar cookie con las mismas flags de seguridad
+        ResponseCookie cookie = ResponseCookie.from("zendov_token", "")
+                .httpOnly(true)
+                .secure(cookieSecure)
+                .path("/")
+                .maxAge(0)
+                .sameSite(cookieSameSite)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+
+        return ResponseEntity.ok().build();
+    }
+
+    private String extraerToken(HttpServletRequest request) {
+        String authHeader = request.getHeader("Authorization");
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            return authHeader.substring(7).trim();
+        }
+        if (request.getCookies() != null) {
+            for (jakarta.servlet.http.Cookie c : request.getCookies()) {
+                if ("zendov_token".equals(c.getName())) {
+                    return c.getValue();
+                }
+            }
+        }
+        return null;
+    }
+}
