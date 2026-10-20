@@ -1,0 +1,147 @@
+package com.zendov.shared.services;
+
+import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.SecurityHelper;
+import com.zendov.core.security.guards.TenantOwnershipGuard;
+import com.zendov.modulos.usuarios.repositories.UserRepository;
+import com.zendov.shared.enums.TipoRecurso;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
+import software.amazon.awssdk.services.s3.S3Client;
+
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class AlmacenamientoServiceSecurityTest {
+
+    @Mock
+    private S3Client s3Client;
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private SecurityHelper securityHelper;
+
+    @Mock
+    private TenantOwnershipGuard tenantOwnershipGuard;
+
+    private AlmacenamientoService service;
+
+    private final UUID testUserId = UUID.randomUUID();
+
+    @BeforeEach
+    void setUp() {
+        service = new AlmacenamientoService(s3Client, userRepository, securityHelper, tenantOwnershipGuard);
+        ReflectionTestUtils.setField(service, "nombreBucket", "test-bucket");
+        ReflectionTestUtils.setField(service, "urlPublicaBase", "https://cdn.zendovevents.com");
+
+        CustomUserDetails userDetails = new CustomUserDetails(testUserId, "test@zendov.com");
+        lenient().when(securityHelper.getCurrentUser()).thenReturn(userDetails);
+        lenient().when(securityHelper.getCurrentUserId()).thenReturn(testUserId);
+    }
+
+    @Test
+    @DisplayName("Debe rechazar archivos SVG (.svg) para evitar vectores de Stored XSS")
+    void testRechazarArchivosSvg() {
+        byte[] svgContent = "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".getBytes();
+        MockMultipartFile svgFile = new MockMultipartFile(
+                "archivo",
+                "malicious.svg",
+                "image/svg+xml",
+                svgContent);
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () ->
+                service.subirArchivoSeguro(svgFile, TipoRecurso.LOGO_EMPRESA, testUserId, null));
+
+        assertTrue(ex.getMessage().contains("SVG no está permitido") || ex.getMessage().contains("no está permitida"));
+    }
+
+    @Test
+    @DisplayName("Debe rechazar ejecutables renombrados a .png (sin cabecera binaria Magic Bytes de PNG)")
+    void testRechazarEjecutableRenombradoComoPng() {
+        // Cabecera binaria MZ (ejecutable PE de Windows)
+        byte[] exeContent = new byte[] {
+                0x4D, 0x5A, (byte) 0x90, 0x00, 0x03, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00
+        };
+
+        MockMultipartFile fakePng = new MockMultipartFile(
+                "archivo",
+                "payload.png",
+                "image/png",
+                exeContent);
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () ->
+                service.subirArchivoSeguro(fakePng, TipoRecurso.LOGO_EMPRESA, testUserId, null));
+
+        assertTrue(ex.getMessage().contains("Cabecera binaria inválida") || ex.getMessage().contains("no coincide con el formato binario"));
+    }
+
+    @Test
+    @DisplayName("Debe detectar correctamente PNG con Magic Bytes válidos (89 50 4E 47)")
+    void testDetectarMagicBytesPng() {
+        byte[] validPngBytes = new byte[] {
+                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D
+        };
+        MockMultipartFile validPng = new MockMultipartFile("archivo", "test.png", "image/png", validPngBytes);
+
+        AlmacenamientoService.DetectedFileType tipo = service.detectarTipoPorMagicBytes(validPng);
+        assertEquals(AlmacenamientoService.DetectedFileType.PNG, tipo);
+        assertEquals("image/png", tipo.getMimeType());
+    }
+
+    @Test
+    @DisplayName("Debe detectar correctamente JPEG con Magic Bytes válidos (FF D8 FF)")
+    void testDetectarMagicBytesJpeg() {
+        byte[] validJpegBytes = new byte[] {
+                (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01
+        };
+        MockMultipartFile validJpeg = new MockMultipartFile("archivo", "test.jpg", "image/jpeg", validJpegBytes);
+
+        AlmacenamientoService.DetectedFileType tipo = service.detectarTipoPorMagicBytes(validJpeg);
+        assertEquals(AlmacenamientoService.DetectedFileType.JPEG, tipo);
+        assertEquals("image/jpeg", tipo.getMimeType());
+    }
+
+    @Test
+    @DisplayName("Debe detectar correctamente WEBP con Magic Bytes válidos (RIFF....WEBP)")
+    void testDetectarMagicBytesWebp() {
+        byte[] validWebpBytes = new byte[] {
+                0x52, 0x49, 0x46, 0x46, 0x20, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50
+        };
+        MockMultipartFile validWebp = new MockMultipartFile("archivo", "test.webp", "image/webp", validWebpBytes);
+
+        AlmacenamientoService.DetectedFileType tipo = service.detectarTipoPorMagicBytes(validWebp);
+        assertEquals(AlmacenamientoService.DetectedFileType.WEBP, tipo);
+        assertEquals("image/webp", tipo.getMimeType());
+    }
+
+    @Test
+    @DisplayName("Debe rechazar archivo PDF cuando se intenta subir como imagen de logo")
+    void testRechazarPdfEnRecursoDeImagen() {
+        byte[] pdfBytes = new byte[] {
+                0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x35, 0x0A, 0x25, (byte) 0xD0, (byte) 0xD4
+        };
+        // 1. PDF camuflado con extensión .png
+        MockMultipartFile fakePng = new MockMultipartFile("archivo", "logo.png", "image/png", pdfBytes);
+        BadRequestException exFake = assertThrows(BadRequestException.class, () ->
+                service.subirArchivoSeguro(fakePng, TipoRecurso.LOGO_EMPRESA, testUserId, null));
+        assertTrue(exFake.getMessage().contains("Los archivos PDF solo están permitidos para comprobantes"));
+
+        // 2. PDF directo con extensión .pdf
+        MockMultipartFile pdfFile = new MockMultipartFile("archivo", "doc.pdf", "application/pdf", pdfBytes);
+        BadRequestException exPdf = assertThrows(BadRequestException.class, () ->
+                service.subirArchivoSeguro(pdfFile, TipoRecurso.LOGO_EMPRESA, testUserId, null));
+        assertTrue(exPdf.getMessage().contains("no está permitida para LOGO_EMPRESA"));
+    }
+}

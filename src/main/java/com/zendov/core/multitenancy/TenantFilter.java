@@ -1,0 +1,291 @@
+package com.zendov.core.multitenancy;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.guards.TenantOwnershipGuard;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Filtro HTTP que resuelve y valida el tenant del request (TENANT-01, TENANT-03, TENANT-08).
+ * Garantiza aislamiento estricto validando ownership contra public.eventos antes de
+ * establecer el esquema o tocar la base de datos del tenant.
+ */
+@Slf4j
+@Component
+public class TenantFilter extends OncePerRequestFilter {
+
+    private static final String TENANT_HEADER = "X-Tenant-ID";
+    private static final String ERROR_FORBIDDEN_JSON = "{\"error\": \"Tenant inválido o no autorizado\"}";
+
+    private final JdbcTemplate jdbcTemplate;
+    private final TenantMigrationService tenantMigrationService;
+    private final TenantOwnershipGuard tenantOwnershipGuard;
+
+    private static final long CACHE_TTL_MS = 2 * 60 * 1000L; // 2 minutos alineado con el guard
+    private final Map<String, CachedTenantResolution> tenantCache = new ConcurrentHashMap<>();
+
+    private record CachedTenantResolution(String tenantId, long timestamp) {
+        boolean isExpired() {
+            return System.currentTimeMillis() - timestamp > CACHE_TTL_MS;
+        }
+    }
+
+    public TenantFilter(JdbcTemplate jdbcTemplate,
+            @Lazy TenantMigrationService tenantMigrationService,
+            @Lazy TenantOwnershipGuard tenantOwnershipGuard) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.tenantMigrationService = tenantMigrationService;
+        this.tenantOwnershipGuard = tenantOwnershipGuard;
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+
+        // Ignorar solicitudes OPTIONS (CORS preflight)
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        String uri = request.getRequestURI();
+        String method = request.getMethod();
+
+        // 1. Endpoint global que no requiere contexto de tenant
+        if (isGlobalPublicPath(uri)) {
+            TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+            try {
+                filterChain.doFilter(request, response);
+            } finally {
+                TenantContext.clear();
+            }
+            return;
+        }
+
+        // 2. Extraer usuario autenticado de SecurityContextHolder (poblado previamente por JwtFilter)
+        CustomUserDetails currentUser = resolveCurrentUser();
+
+        // 3. Extraer y resolver el identificador de tenant
+        String rawTenant = extractTenantIdentifier(request, currentUser);
+        boolean hasTenantHeader = rawTenant != null && !rawTenant.isBlank()
+                && !"undefined".equalsIgnoreCase(rawTenant)
+                && !"null".equalsIgnoreCase(rawTenant);
+
+        String resolvedTenantId = null;
+        if (hasTenantHeader) {
+            resolvedTenantId = resolveTenantWithoutJpa(rawTenant);
+        }
+
+        // 4. Validar coincidencia de staff token vs tenant
+        if (currentUser != null && currentUser.isStaff()) {
+            String staffTenant = currentUser.getTenantId();
+            if (staffTenant != null && !staffTenant.isBlank()) {
+                String resolvedStaffTenant = resolveTenantWithoutJpa(staffTenant);
+                if (resolvedTenantId != null && resolvedStaffTenant != null
+                        && !resolvedTenantId.equalsIgnoreCase(resolvedStaffTenant)) {
+                    log.warn("[TenantFilter] Bloqueado intento cross-tenant de STAFF. Token: '{}', Resuelto: '{}'",
+                            staffTenant, resolvedTenantId);
+                    sendForbidden(response);
+                    return;
+                }
+                if (resolvedTenantId == null) {
+                    resolvedTenantId = resolvedStaffTenant;
+                }
+            }
+        }
+
+        // 5. Gestión de rutas con alcance de tenant
+        if (isTenantScopedPath(uri)) {
+            if (resolvedTenantId == null) {
+                // Si la ruta requiere tenant y no pudo resolverse
+                if (isPublicRegistrationOrFormPath(uri, method)) {
+                    // Si es formulario público y no se especificó tenant válido, rechazar con 403
+                    sendForbidden(response);
+                    return;
+                }
+                if (currentUser == null) {
+                    // Petición anónima a recurso protegido -> dejar pasar con default para que Spring Security devuelva 401
+                    TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+                    try {
+                        filterChain.doFilter(request, response);
+                    } finally {
+                        TenantContext.clear();
+                    }
+                    return;
+                } else {
+                    log.warn("[TenantFilter] Header X-Tenant-ID no pudo ser resuelto a un evento activo para {}", uri);
+                    sendForbidden(response);
+                    return;
+                }
+            }
+
+            // 6. Validación de Ownership para rutas protegidas
+            if (!isPublicRegistrationOrFormPath(uri, method)) {
+                if (currentUser != null) {
+                    try {
+                        tenantOwnershipGuard.assertCurrentUserOwnsTenant(resolvedTenantId);
+                    } catch (Exception ex) {
+                        log.warn("[TenantFilter] Rechazado acceso al tenant '{}' para el usuario actual: {}",
+                                resolvedTenantId, ex.getMessage());
+                        sendForbidden(response);
+                        return;
+                    }
+                } else {
+                    // Petición anónima a recurso con tenant -> pasa a Spring Security para que devuelva 401
+                    TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+                    try {
+                        filterChain.doFilter(request, response);
+                    } finally {
+                        TenantContext.clear();
+                    }
+                    return;
+                }
+            }
+
+            // 7. Establecer esquema resuelto y autorizado
+            tenantMigrationService.ensureTenantMigrated(resolvedTenantId);
+            TenantContext.setCurrentTenant(resolvedTenantId);
+        } else {
+            TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+        }
+
+        try {
+            filterChain.doFilter(request, response);
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    private void sendForbidden(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding("UTF-8");
+        response.getWriter().write(ERROR_FORBIDDEN_JSON);
+    }
+
+    private CustomUserDetails resolveCurrentUser() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof CustomUserDetails cud) {
+            return cud;
+        }
+        return null;
+    }
+
+    private String extractTenantIdentifier(HttpServletRequest request, CustomUserDetails currentUser) {
+        String tenantHeader = request.getHeader(TENANT_HEADER);
+        if (tenantHeader != null && !tenantHeader.isBlank()) {
+            return tenantHeader.trim();
+        }
+        if (currentUser != null && currentUser.isStaff() && currentUser.getTenantId() != null) {
+            return currentUser.getTenantId().trim();
+        }
+        return null;
+    }
+
+    public void evict(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) return;
+        tenantCache.remove(tenantId.trim());
+        if (tenantOwnershipGuard != null) {
+            tenantOwnershipGuard.evictByTenant(tenantId.trim());
+        }
+    }
+
+    public void evictAll() {
+        tenantCache.clear();
+        if (tenantOwnershipGuard != null) {
+            tenantOwnershipGuard.evictAll();
+        }
+    }
+
+    public String resolveTenantWithoutJpa(String tenantHeader) {
+        if (tenantHeader == null || tenantHeader.isBlank()) {
+            return null;
+        }
+        String cleanHeader = tenantHeader.trim();
+        CachedTenantResolution cached = tenantCache.get(cleanHeader);
+        if (cached != null && !cached.isExpired()) {
+            return cached.tenantId();
+        }
+
+        String slugFallback = null;
+        if (cleanHeader.startsWith("evt_")) {
+            slugFallback = cleanHeader.substring(4).replace('_', '-');
+        }
+
+        String sql = """
+                    SELECT tenant_id FROM public.eventos
+                    WHERE (tenant_id = ? OR CAST(id AS text) = ? OR slug = ? OR slug = ?)
+                      AND activo = true
+                    ORDER BY activo DESC
+                    LIMIT 1
+                """;
+
+        List<String> results = jdbcTemplate.query(
+                sql,
+                (rs, rowNum) -> rs.getString("tenant_id"),
+                cleanHeader, cleanHeader, cleanHeader, slugFallback != null ? slugFallback : cleanHeader);
+
+        String resolved = !results.isEmpty() ? results.get(0) : null;
+        if (resolved != null) {
+            tenantCache.put(cleanHeader, new CachedTenantResolution(resolved, System.currentTimeMillis()));
+        }
+        return resolved;
+    }
+
+    private boolean isPublicRegistrationOrFormPath(String uri, String method) {
+        if (uri == null) return false;
+        if ("POST".equalsIgnoreCase(method) && uri.equals("/api/v1/participantes")) {
+            return true;
+        }
+        if ("GET".equalsIgnoreCase(method) && uri.equals("/api/v1/formularios/campos")) {
+            return true;
+        }
+        if ("POST".equalsIgnoreCase(method) && uri.equals("/api/v1/scanner/auth")) {
+            return true;
+        }
+        if (uri.startsWith("/api/v1/eventos/slug/") && uri.endsWith("/formulario")) {
+            return true;
+        }
+        return false;
+    }
+
+    private boolean isTenantScopedPath(String uri) {
+        if (uri == null
+                || (!uri.startsWith("/api/v1/") && !uri.startsWith("/api/tickets/") && !uri.startsWith("/sync/"))) {
+            return false;
+        }
+        return !isGlobalPublicPath(uri);
+    }
+
+    private boolean isGlobalPublicPath(String uri) {
+        return uri.startsWith("/api/v1/eventos")
+                || uri.startsWith("/api/v1/admin/eventos")
+                || uri.startsWith("/api/v1/usuarios")
+                || uri.startsWith("/api/v1/reportes")
+                || uri.startsWith("/api/v1/scanner/sync/download")
+                || uri.startsWith("/sync/download")
+                || uri.startsWith("/api/v1/almacenamiento")
+                || uri.startsWith("/api/v1/plantillas-campo")
+                || uri.startsWith("/api/v1/correos/plantillas")
+                || uri.startsWith("/api/v1/catalogos")
+                || uri.equals("/api/v1/scanner/auth")
+                || (uri.startsWith("/api/v1/scanner/eventos/") && uri.endsWith("/staff"));
+    }
+}
