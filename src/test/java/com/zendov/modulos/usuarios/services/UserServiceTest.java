@@ -15,7 +15,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
-import com.zendov.modulos.auth.dtos.UserResponse;
+import com.zendov.modulos.usuarios.dtos.UserListResponse;
 import com.zendov.modulos.usuarios.entities.UsersEntity;
 import com.zendov.modulos.usuarios.repositories.UserRepository;
 
@@ -49,10 +49,12 @@ class UserServiceTest {
         when(securityHelper.getCurrentUser()).thenReturn(userDetails);
         when(userRepository.findById(id1)).thenReturn(Optional.of(u1));
 
-        UserResponse resultado = userService.obtenerUsuarioPorId(id1);
+        UserListResponse resultado = userService.obtenerUsuarioPorId(id1);
 
         assertNotNull(resultado);
         assertEquals(id1, resultado.userId());
-        assertEquals("Admin", resultado.name());
+        assertEquals("Admin", resultado.nombre());
+        assertEquals("General", resultado.apellidos());
+        assertEquals("Admin General", resultado.name());
     }
 }

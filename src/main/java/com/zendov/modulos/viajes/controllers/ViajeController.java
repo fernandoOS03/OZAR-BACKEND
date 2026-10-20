@@ -39,10 +39,6 @@ public class ViajeController {
         this.rateLimitingService = rateLimitingService;
     }
 
-    public ViajeController(ViajeService viajeService) {
-        this(viajeService, new RateLimitingService());
-    }
-
     @PostMapping("/verificar")
     public ResponseEntity<VerificacionResponseDTO> verificarCodigo(
             @RequestBody @Valid VerificarViajeDTO dto) {

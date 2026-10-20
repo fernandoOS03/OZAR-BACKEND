@@ -4,7 +4,7 @@ import com.zendov.core.config.ApiRoutes;
 import com.zendov.core.security.RateLimitingService;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.modulos.usuarios.dtos.UserRegisterRequest;
-import com.zendov.modulos.auth.dtos.UserResponse;
+import com.zendov.modulos.usuarios.dtos.UserListResponse;
 import com.zendov.modulos.usuarios.services.UserService;
 
 import java.util.UUID;
@@ -45,7 +45,7 @@ public class UserController {
     // 1. ENDPOINT PÚBLICO : Registrar nuevo usuario en el sistema (AUTH-05, AUTH-07)
     // ==========================================================
     @PostMapping
-    public ResponseEntity<UserResponse> registrarUsuario(
+    public ResponseEntity<UserListResponse> registrarUsuario(
             @RequestBody @Valid UserRegisterRequest request,
             HttpServletRequest httpRequest) {
         String clientIp = rateLimitingService.resolveClientIp(httpRequest);
@@ -60,7 +60,7 @@ public class UserController {
         rateLimitingService.checkAllowed(emailKey, 5);
 
         try {
-            UserResponse response = userService.registrarUsuarioPublico(request);
+            UserListResponse response = userService.registrarUsuarioPublico(request);
             rateLimitingService.recordFailure(ipKey);
             rateLimitingService.reset(emailKey);
             return ResponseEntity.status(HttpStatus.CREATED).body(response);
@@ -74,7 +74,7 @@ public class UserController {
     // 2. ENDPOINT USUARIO : Obtener usuario por ID (Owner-Only)
     // ==========================================================
     @GetMapping("/{id}")
-    public ResponseEntity<UserResponse> obtenerUsuarioPorId(@PathVariable UUID id) {
+    public ResponseEntity<UserListResponse> obtenerUsuarioPorId(@PathVariable UUID id) {
         assertOwner(id);
         return ResponseEntity.ok(userService.obtenerUsuarioPorId(id));
     }
@@ -83,7 +83,7 @@ public class UserController {
     // 3. ENDPOINT USUARIO : Actualizar perfil de usuario (Owner-Only)
     // ==========================================================
     @PutMapping("/{id}")
-    public ResponseEntity<UserResponse> actualizarUsuario(
+    public ResponseEntity<UserListResponse> actualizarUsuario(
             @PathVariable UUID id,
             @RequestBody UserUpdateRequest request) {
         assertOwner(id);
@@ -91,7 +91,7 @@ public class UserController {
     }
 
     @PatchMapping("/{id}")
-    public ResponseEntity<UserResponse> actualizarUsuarioPatch(
+    public ResponseEntity<UserListResponse> actualizarUsuarioPatch(
             @PathVariable UUID id,
             @RequestBody UserUpdateRequest request) {
         assertOwner(id);
