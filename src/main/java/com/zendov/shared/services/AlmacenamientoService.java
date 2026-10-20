@@ -1,0 +1,351 @@
+package com.zendov.shared.services;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.UUID;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.ResourceNotFoundException;
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.SecurityHelper;
+import com.zendov.core.security.guards.TenantOwnershipGuard;
+import com.zendov.modulos.eventos.entities.EventoEntity;
+import com.zendov.modulos.usuarios.entities.UsersEntity;
+import com.zendov.modulos.usuarios.repositories.UserRepository;
+import com.zendov.shared.dtos.RespuestaSubidaRecurso;
+import com.zendov.shared.enums.TipoRecurso;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+
+/**
+ * Servicio centralizado para la gestión de almacenamiento de archivos en Cloudflare R2
+ * mediante el cliente S3, con validación estricta de Magic Bytes, prevención de Stored XSS
+ * y aislamiento multi-inquilino.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AlmacenamientoService {
+
+    public enum DetectedFileType {
+        PNG("image/png", "png"),
+        JPEG("image/jpeg", "jpg"),
+        WEBP("image/webp", "webp"),
+        PDF("application/pdf", "pdf");
+
+        private final String mimeType;
+        private final String primaryExtension;
+
+        DetectedFileType(String mimeType, String primaryExtension) {
+            this.mimeType = mimeType;
+            this.primaryExtension = primaryExtension;
+        }
+
+        public String getMimeType() {
+            return mimeType;
+        }
+
+        public String getPrimaryExtension() {
+            return primaryExtension;
+        }
+    }
+
+    private final S3Client s3Client;
+    private final UserRepository userRepository;
+    private final SecurityHelper securityHelper;
+    private final TenantOwnershipGuard tenantOwnershipGuard;
+
+    @Value("${cloudflare.r2.bucket-name}")
+    private String nombreBucket;
+
+    @Value("${cloudflare.r2.public-url}")
+    private String urlPublicaBase;
+
+    /**
+     * Sube un archivo a Cloudflare R2 aplicando validaciones de cabeceras binarias (magic bytes),
+     * asignando el Content-Type estático del servidor y prefijando la clave por tenantId o userId.
+     */
+    public String subirArchivoSeguro(MultipartFile archivo, TipoRecurso tipoRecurso, UUID userId, UUID eventoId) {
+        validarArchivo(archivo, tipoRecurso);
+
+        // 1. Validar extensión declarada (prohibiendo SVG)
+        String extensionDeclarada = sanitizarYValidarExtension(archivo.getOriginalFilename(), tipoRecurso);
+
+        // 2. Validar Magic Bytes binarios reales del InputStream
+        DetectedFileType tipoDetectado = detectarTipoPorMagicBytes(archivo);
+
+        // 3. Verificar coherencia entre tipo detectado y extensión declarada
+        validarCoherenciaTipoYExtension(tipoDetectado, extensionDeclarada, tipoRecurso);
+
+        // 4. Determinar prefijo seguro en el bucket (Aislamiento Multi-inquilino / Usuario)
+        String prefijo;
+        if (tipoRecurso.esRecursoEvento()) {
+            TenantOwnershipGuard.EventMetadata evento = tenantOwnershipGuard.assertUserOwnsEvento(eventoId, userId);
+            prefijo = evento.tenantId();
+        } else {
+            if (userId == null) {
+                throw new BadRequestException("El identificador del usuario es obligatorio para almacenar este recurso");
+            }
+            prefijo = userId.toString();
+        }
+
+        String nombreUnico = UUID.randomUUID() + "." + extensionDeclarada;
+        String claveDestino = prefijo + "/" + tipoRecurso.getDirectorioDestino() + "/" + nombreUnico;
+        String tipoContenido = tipoDetectado.getMimeType();
+
+        try {
+            PutObjectRequest.Builder peticionBuilder = PutObjectRequest.builder()
+                    .bucket(nombreBucket)
+                    .key(claveDestino)
+                    .contentType(tipoContenido);
+
+            if (tipoRecurso.esComprobante()) {
+                peticionBuilder.contentDisposition("attachment; filename=\"" + nombreUnico + "\"");
+            }
+
+            s3Client.putObject(peticionBuilder.build(),
+                    RequestBody.fromInputStream(archivo.getInputStream(), archivo.getSize()));
+            log.info("Archivo subido exitosamente a R2 en la clave: {} [MIME: {}]", claveDestino, tipoContenido);
+        } catch (IOException excepcionIo) {
+            log.error("Error de E/S al leer el contenido del archivo: {}", excepcionIo.getMessage(), excepcionIo);
+            throw new BadRequestException(
+                    "No fue posible leer el archivo para su almacenamiento: " + excepcionIo.getMessage());
+        } catch (S3Exception excepcionS3) {
+            log.error("Error retornado por Cloudflare R2 al almacenar objeto: {}",
+                    excepcionS3.awsErrorDetails().errorMessage(), excepcionS3);
+            throw new BadRequestException("Error en el servicio de almacenamiento Cloudflare R2: "
+                    + excepcionS3.awsErrorDetails().errorMessage());
+        }
+
+        return construirUrlPublica(claveDestino);
+    }
+
+    /**
+     * Método público para compatibilidad retroactiva, delegando a la subida segura.
+     */
+    public String subirArchivo(MultipartFile archivo, TipoRecurso tipoRecurso) {
+        UUID userId = resolverUserIdAutenticado();
+        return subirArchivoSeguro(archivo, tipoRecurso, userId, null);
+    }
+
+    /**
+     * Procesa la subida de un recurso obteniendo siempre la identidad del usuario autenticado
+     * desde SecurityHelper, protegiendo contra IDOR (FILE-01).
+     */
+    @Transactional
+    public RespuestaSubidaRecurso procesarSubidaRecursoSeguro(MultipartFile archivo, TipoRecurso tipoRecurso,
+            UUID eventoId) {
+        UUID userId = resolverUserIdAutenticado();
+
+        UsersEntity usuario = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
+
+        String urlArchivo = subirArchivoSeguro(archivo, tipoRecurso, userId, eventoId);
+
+        if (tipoRecurso == TipoRecurso.LOGO_EMPRESA || tipoRecurso == TipoRecurso.PERFIL_LOGO) {
+            if (usuario.getLogoUrl() != null && !usuario.getLogoUrl().isBlank()) {
+                eliminarArchivoPorUrl(usuario.getLogoUrl());
+            }
+
+            usuario.setLogoUrl(urlArchivo);
+            userRepository.save(usuario);
+            log.info("Logo de empresa actualizado para el usuario con ID: {}", userId);
+        }
+
+        String nombreOriginal = archivo.getOriginalFilename() != null ? archivo.getOriginalFilename() : "archivo";
+
+        return new RespuestaSubidaRecurso(
+                urlArchivo,
+                nombreOriginal,
+                tipoRecurso,
+                userId,
+                "Recurso subido exitosamente");
+    }
+
+    /**
+     * Procesa la subida de un recurso. Ignora cualquier usuarioId no auténtico enviado por el cliente.
+     */
+    @Transactional
+    public RespuestaSubidaRecurso procesarSubidaRecurso(MultipartFile archivo, TipoRecurso tipoRecurso,
+            UUID usuarioIdIgnorado) {
+        return procesarSubidaRecursoSeguro(archivo, tipoRecurso, null);
+    }
+
+    /**
+     * Sube y asocia el logo de empresa / marca de agua al usuario autenticado.
+     */
+    @Transactional
+    public RespuestaSubidaRecurso subirLogoEmpresa(MultipartFile archivo, UUID usuarioIdIgnorado) {
+        return procesarSubidaRecursoSeguro(archivo, TipoRecurso.LOGO_EMPRESA, null);
+    }
+
+    /**
+     * Elimina un archivo de Cloudflare R2 dada su URL pública o su clave interna.
+     */
+    public void eliminarArchivoPorUrl(String urlOClave) {
+        if (urlOClave == null || urlOClave.isBlank()) {
+            return;
+        }
+
+        String clave = extraerClaveDeUrl(urlOClave);
+        if (clave.isBlank()) {
+            return;
+        }
+
+        try {
+            DeleteObjectRequest peticion = DeleteObjectRequest.builder()
+                    .bucket(nombreBucket)
+                    .key(clave)
+                    .build();
+
+            s3Client.deleteObject(peticion);
+            log.info("Archivo eliminado de R2: {}", clave);
+        } catch (S3Exception excepcionS3) {
+            log.warn("No se pudo eliminar el archivo anterior en R2 (clave: {}): {}", clave,
+                    excepcionS3.awsErrorDetails().errorMessage());
+        }
+    }
+
+    /**
+     * Detecta el tipo binario real del archivo leyendo sus Magic Bytes iniciales.
+     */
+    public DetectedFileType detectarTipoPorMagicBytes(MultipartFile archivo) {
+        try (InputStream is = archivo.getInputStream()) {
+            byte[] header = new byte[12];
+            int bytesRead = is.read(header);
+            if (bytesRead < 4) {
+                throw new BadRequestException("El archivo es demasiado pequeño o está corrupto");
+            }
+
+            // PNG: 89 50 4E 47
+            if ((header[0] & 0xFF) == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47) {
+                return DetectedFileType.PNG;
+            }
+
+            // JPEG: FF D8 FF
+            if ((header[0] & 0xFF) == 0xFF && (header[1] & 0xFF) == 0xD8 && (header[2] & 0xFF) == 0xFF) {
+                return DetectedFileType.JPEG;
+            }
+
+            // PDF: 25 50 44 46 (%PDF)
+            if (header[0] == 0x25 && header[1] == 0x50 && header[2] == 0x44 && header[3] == 0x46) {
+                return DetectedFileType.PDF;
+            }
+
+            // WEBP: RIFF....WEBP (52 49 46 46 .... 57 45 42 50)
+            if (bytesRead >= 12 && header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46
+                    && header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50) {
+                return DetectedFileType.WEBP;
+            }
+
+            throw new BadRequestException(
+                    "Cabecera binaria inválida. Solo se permiten imágenes PNG, JPEG, WEBP y documentos PDF legítimos.");
+        } catch (IOException e) {
+            throw new BadRequestException("Error leyendo la cabecera binaria del archivo: " + e.getMessage());
+        }
+    }
+
+    private void validarCoherenciaTipoYExtension(DetectedFileType detectado, String extension, TipoRecurso tipoRecurso) {
+        // Validación de PDF solo permitido para comprobantes o guías
+        if (detectado == DetectedFileType.PDF && !tipoRecurso.esComprobante() && tipoRecurso != TipoRecurso.GUIA_PDF) {
+            throw new BadRequestException("Los archivos PDF solo están permitidos para comprobantes o documentos de guías");
+        }
+
+        // Validación de coincidencia entre extensión declarada y tipo binario
+        boolean extensionCoincide = switch (detectado) {
+            case PNG -> "png".equals(extension);
+            case JPEG -> "jpg".equals(extension) || "jpeg".equals(extension);
+            case WEBP -> "webp".equals(extension);
+            case PDF -> "pdf".equals(extension);
+        };
+
+        if (!extensionCoincide) {
+            throw new BadRequestException("La extensión '." + extension
+                    + "' no coincide con el formato binario real detectado (" + detectado.name() + ").");
+        }
+    }
+
+    private UUID resolverUserIdAutenticado() {
+        if (securityHelper != null) {
+            try {
+                CustomUserDetails currentUser = securityHelper.getCurrentUser();
+                if (currentUser != null && currentUser.getUserId() != null) {
+                    return currentUser.getUserId();
+                }
+            } catch (Exception e) {
+                throw new BadRequestException("Acceso no autenticado: se requiere sesión activa para operar almacenamiento");
+            }
+        }
+        throw new BadRequestException("Acceso no autenticado: se requiere sesión activa para operar almacenamiento");
+    }
+
+    private void validarArchivo(MultipartFile archivo, TipoRecurso tipoRecurso) {
+        if (archivo == null || archivo.isEmpty()) {
+            throw new BadRequestException("El archivo es obligatorio y no puede estar vacío");
+        }
+        if (tipoRecurso == null) {
+            throw new BadRequestException("El tipo de recurso es obligatorio");
+        }
+    }
+
+    private String sanitizarYValidarExtension(String nombreOriginal, TipoRecurso tipoRecurso) {
+        if (nombreOriginal == null || !nombreOriginal.contains(".")) {
+            throw new BadRequestException("El archivo debe poseer una extensión válida");
+        }
+
+        String extensionBruta = nombreOriginal.substring(nombreOriginal.lastIndexOf(".") + 1);
+        String extensionSanitizada = extensionBruta.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+
+        if (extensionSanitizada.isBlank()) {
+            throw new BadRequestException("Extensión de archivo inválida o no reconocida");
+        }
+
+        // Prohibir SVG explícitamente para mitigar XSS almacenado
+        if ("svg".equals(extensionSanitizada)) {
+            throw new BadRequestException("El formato SVG no está permitido por motivos de seguridad.");
+        }
+
+        if (!tipoRecurso.esExtensionPermitida(extensionSanitizada)) {
+            throw new BadRequestException("La extensión '." + extensionSanitizada + "' no está permitida para "
+                    + tipoRecurso.name() + ". Extensiones admitidas: " + tipoRecurso.getExtensionesPermitidas());
+        }
+
+        return extensionSanitizada;
+    }
+
+    private String construirUrlPublica(String claveDestino) {
+        String base = urlPublicaBase.endsWith("/")
+                ? urlPublicaBase.substring(0, urlPublicaBase.length() - 1)
+                : urlPublicaBase;
+
+        String clave = claveDestino.startsWith("/")
+                ? claveDestino.substring(1)
+                : claveDestino;
+
+        return base + "/" + clave;
+    }
+
+    private String extraerClaveDeUrl(String url) {
+        String base = urlPublicaBase.endsWith("/")
+                ? urlPublicaBase.substring(0, urlPublicaBase.length() - 1)
+                : urlPublicaBase;
+
+        if (url.startsWith(base)) {
+            String resto = url.substring(base.length());
+            return resto.startsWith("/") ? resto.substring(1) : resto;
+        }
+
+        return url;
+    }
+}

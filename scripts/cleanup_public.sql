@@ -1,5 +1,5 @@
 -- cleanup_public.sql
--- Ejecutar en la base de datos db_ozarevents para eliminar tablas
+-- Ejecutar en la base de datos db_zendovevents para eliminar tablas
 -- de tenant que fueron creadas erróneamente en el esquema public.
 
 -- Eliminar en orden inverso de dependencias (CASCADE se encadena)
