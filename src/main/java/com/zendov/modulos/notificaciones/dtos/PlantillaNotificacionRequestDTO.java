@@ -26,25 +26,17 @@ public class PlantillaNotificacionRequestDTO {
 
     private String asunto;
 
-    private String cuerpo;
-
-    private Boolean incluirResumen;
-
-    private Boolean incluirPautas;
-
-    private String textoPautas;
+    private String cuerpoHtml;
 
     @Builder.Default
     private Boolean adjuntarBoleto = false;
 
-    @Builder.Default
-    private Boolean incluirEnlaceBoleto = true;
-
-    public String getCuerpoHtml() {
-        return this.cuerpo;
+    // Compatibilidad si frontend envía 'cuerpo'
+    public String getCuerpo() {
+        return this.cuerpoHtml;
     }
 
-    public void setCuerpoHtml(String cuerpoHtml) {
-        this.cuerpo = cuerpoHtml;
+    public void setCuerpo(String cuerpo) {
+        this.cuerpoHtml = cuerpo;
     }
 }

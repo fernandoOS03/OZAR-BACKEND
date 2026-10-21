@@ -86,14 +86,7 @@ public class HistorialEscaneoService {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
-        return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-            if (participantRepository != null && beneficioRepository != null) {
-                List<ParticipantsEntity> participantes = participantRepository.findAllActiveOrderByCreatedAtAsc();
-                List<BeneficioEntity> beneficios = beneficioRepository.findByEstadoTrueOrderByOrdenAsc();
-                return armarHistorial(participantes, beneficios);
-            }
-            return ejecutarHistorialLegacy();
-        });
+        return tenantRunner.runInTenantContext(evento.getTenantId(), this::ejecutarHistorialLegacy);
     }
 
     private List<ParticipanteHistorialDTO> armarHistorial(List<ParticipantsEntity> participantes, List<BeneficioEntity> beneficios) {

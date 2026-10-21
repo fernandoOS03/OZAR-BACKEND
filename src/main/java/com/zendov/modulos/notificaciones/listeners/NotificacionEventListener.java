@@ -18,6 +18,7 @@ import com.zendov.modulos.notificaciones.repositories.PlantillaNotificacionRepos
 import com.zendov.modulos.notificaciones.services.PlantillaNotificacionService;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
+import com.zendov.shared.enums.EstadoGeneralEnum;
 import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.shared.enums.TipoDisparadorEnum;
 import com.zendov.shared.events.CorreoDisparadorEvent;
@@ -58,8 +59,8 @@ public class NotificacionEventListener {
         }
 
         if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
-            log.warn("[Notificaciones] Sin tenant resoluble en el contexto para participante {}. " +
-                    "CONFIRMACION_FINAL no enviada.", event.getParticipanteId());
+            log.warn("[Notificaciones] Sin tenant resoluble en el contexto para participante {}. CONFIRMACION_FINAL no enviada.",
+                    event.getParticipanteId());
             return;
         }
 
@@ -83,20 +84,17 @@ public class NotificacionEventListener {
                 }
 
                 if (!isNotificacionesEnabled(evento)) {
-                    log.info(
-                            "[Notificaciones] Módulo NOTIFICACIONES/CORREOS deshabilitado. CONFIRMACION_FINAL omitida para participante {}",
+                    log.info("[Notificaciones] Módulo NOTIFICACIONES/CORREOS deshabilitado. CONFIRMACION_FINAL omitida para participante {}",
                             event.getParticipanteId());
                     return;
                 }
 
                 // Despacha confirmación final
-                plantillaNotificacionService.resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_FINAL, participante,
-                        evento);
+                plantillaNotificacionService.resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_FINAL, participante, evento);
                 log.info("[Notificaciones] Notificación CONFIRMACION_FINAL enviada para participante {}",
                         event.getParticipanteId());
 
-                // Si hay plantilla activa para ENTREGA_BOLETO y el evento requiere boletos,
-                // despacha ENTREGA_BOLETO
+                // Si hay plantilla activa para ENTREGA_BOLETO y el evento requiere boletos, despacha ENTREGA_BOLETO
                 boolean requiereBoletos = (evento != null
                         && moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS))
                         || event.isRequiereBoletos();
@@ -105,8 +103,7 @@ public class NotificacionEventListener {
                             .findByTipoDisparador(TipoDisparadorEnum.ENTREGA_BOLETO);
                     boolean tieneActiva = plantillasBoleto.stream().anyMatch(p -> Boolean.TRUE.equals(p.getActiva()));
                     if (tieneActiva) {
-                        plantillaNotificacionService.resolverYEnviar(TipoDisparadorEnum.ENTREGA_BOLETO, participante,
-                                evento);
+                        plantillaNotificacionService.resolverYEnviar(TipoDisparadorEnum.ENTREGA_BOLETO, participante, evento);
                         log.info("[Notificaciones] Notificación ENTREGA_BOLETO enviada para participante {}",
                                 event.getParticipanteId());
                     }
@@ -119,15 +116,53 @@ public class NotificacionEventListener {
     }
 
     // ===========================================================
-    // 2. Registro Inicial (Post-registro de participante)
+    // 2. Registro Inicial (Post-registro de participante con regla de máquina de estados)
     // ===========================================================
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleParticipanteRegistrado(ParticipanteRegistradoEvent event) {
-        despacharPorDisparador(
-                TipoDisparadorEnum.REGISTRO_INICIAL,
-                event.getParticipanteId(),
-                event.getEventoId());
+        UUID eventoId = event.getEventoId();
+        UUID participanteId = event.getParticipanteId();
+
+        if (eventoId == null) {
+            log.warn("[Notificaciones] EventoId nulo para participante {}. Registro omitido.", participanteId);
+            return;
+        }
+
+        EventoEntity evento = eventoRepository.findById(eventoId).orElse(null);
+        if (evento == null) {
+            log.warn("[Notificaciones] Evento {} no encontrado. Registro omitido para participante {}.", eventoId, participanteId);
+            return;
+        }
+
+        if (!isNotificacionesEnabled(evento)) {
+            log.info("[Notificaciones] Módulo NOTIFICACIONES/CORREOS deshabilitado para evento {}. Despacho de registro omitido para participante {}.",
+                    evento.getNombre(), participanteId);
+            return;
+        }
+
+        tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
+            ParticipantsEntity participante = participantRepository.findById(participanteId).orElse(null);
+            if (participante == null) {
+                log.warn("[Notificaciones] Participante {} no encontrado en tenant {}.", participanteId, evento.getTenantId());
+                return;
+            }
+
+            EstadoGeneralEnum estado = participante.getEstadoGeneral();
+
+            // Regla de estados estricta:
+            // 1. Si queda en INSCRITO (pagos o viajes pendientes): dispara únicamente REGISTRO_INICIAL (sin boleto)
+            // 2. Si nace o pasa directo a CONFIRMADO o COMPLETADO: NO dispares REGISTRO_INICIAL; dispara únicamente CONFIRMACION_FINAL
+            if (estado == EstadoGeneralEnum.CONFIRMADO || estado == EstadoGeneralEnum.COMPLETADO) {
+                log.info("[Notificaciones] Participante {} registrado con estado {}. Despachando únicamente CONFIRMACION_FINAL (omitido REGISTRO_INICIAL).",
+                        participanteId, estado);
+                plantillaNotificacionService.resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_FINAL, participante, evento);
+            } else {
+                log.info("[Notificaciones] Participante {} registrado con estado {}. Despachando REGISTRO_INICIAL.",
+                        participanteId, estado);
+                plantillaNotificacionService.resolverYEnviar(TipoDisparadorEnum.REGISTRO_INICIAL, participante, evento);
+            }
+        });
     }
 
     // ===========================================================
@@ -136,62 +171,46 @@ public class NotificacionEventListener {
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleCorreoDisparador(CorreoDisparadorEvent event) {
-        despacharPorDisparador(
-                event.getTipoDisparador(),
-                event.getParticipanteId(),
-                event.getEventoId());
-    }
+        UUID eventoId = event.getEventoId();
+        UUID participanteId = event.getParticipanteId();
+        TipoDisparadorEnum tipo = event.getTipoDisparador();
 
-    // ===========================================================
-    // Helper privado de despacho multicanal
-    // ===========================================================
-    private void despacharPorDisparador(TipoDisparadorEnum tipo, UUID participanteId, UUID eventoId) {
-        try {
-            if (eventoId == null) {
-                log.warn("[Notificaciones] EventoId nulo para participante {}. Notificación {} no enviada.",
-                        participanteId, tipo);
-                return;
-            }
-
-            EventoEntity evento = eventoRepository.findById(eventoId).orElse(null);
-            if (evento == null) {
-                log.warn("[Notificaciones] Evento {} no encontrado. Notificación {} no enviada.", eventoId, tipo);
-                return;
-            }
-
-            if (!isNotificacionesEnabled(evento)) {
-                log.info(
-                        "[Notificaciones] Módulo NOTIFICACIONES/CORREOS deshabilitado para evento {}. Notificación {} omitida para participante {}.",
-                        evento.getNombre(), tipo, participanteId);
-                return;
-            }
-
-            if (tipo == TipoDisparadorEnum.CONFIRMACION_TRANSPORTE
-                    && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES)) {
-                log.info(
-                        "[Notificaciones] Evento {} no requiere viajes. Notificación CONFIRMACION_TRANSPORTE omitida para participante {}.",
-                        evento.getNombre(), participanteId);
-                return;
-            }
-
-            final EventoEntity finalEvento = evento;
-            tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-                ParticipantsEntity participante = participantRepository.findById(participanteId).orElse(null);
-                if (participante == null) {
-                    log.warn("[Notificaciones] Participante {} no encontrado en tenant {}. Notificación {} no enviada.",
-                            participanteId, finalEvento.getTenantId(), tipo);
-                    return;
-                }
-
-                plantillaNotificacionService.resolverYEnviar(tipo, participante, finalEvento);
-                log.info("[Notificaciones] Notificación {} enviada exitosamente para participante {}",
-                        tipo, participanteId);
-            });
-
-        } catch (Exception e) {
-            log.error("[Notificaciones] Error al enviar notificación {} para participante {}: {}",
-                    tipo, participanteId, e.getMessage(), e);
+        if (eventoId == null) {
+            log.warn("[Notificaciones] EventoId nulo para participante {}. Notificación {} no enviada.",
+                    participanteId, tipo);
+            return;
         }
+
+        EventoEntity evento = eventoRepository.findById(eventoId).orElse(null);
+        if (evento == null) {
+            log.warn("[Notificaciones] Evento {} no encontrado. Notificación {} no enviada.", eventoId, tipo);
+            return;
+        }
+
+        if (!isNotificacionesEnabled(evento)) {
+            log.info("[Notificaciones] Módulo NOTIFICACIONES/CORREOS deshabilitado para evento {}. Notificación {} omitida para participante {}.",
+                    evento.getNombre(), tipo, participanteId);
+            return;
+        }
+
+        if (tipo == TipoDisparadorEnum.CONFIRMACION_TRANSPORTE
+                && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES)) {
+            log.info("[Notificaciones] Evento {} no requiere viajes. Notificación CONFIRMACION_TRANSPORTE omitida para participante {}.",
+                    evento.getNombre(), participanteId);
+            return;
+        }
+
+        tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
+            ParticipantsEntity participante = participantRepository.findById(participanteId).orElse(null);
+            if (participante == null) {
+                log.warn("[Notificaciones] Participante {} no encontrado en tenant {}. Notificación {} no enviada.",
+                        participanteId, evento.getTenantId(), tipo);
+                return;
+            }
+
+            plantillaNotificacionService.resolverYEnviar(tipo, participante, evento);
+            log.info("[Notificaciones] Notificación {} enviada exitosamente para participante {}", tipo, participanteId);
+        });
     }
 
     private boolean isNotificacionesEnabled(EventoEntity evento) {

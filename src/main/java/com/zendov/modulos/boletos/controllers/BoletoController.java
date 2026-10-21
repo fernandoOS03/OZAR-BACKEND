@@ -18,8 +18,6 @@ import com.zendov.core.config.ApiRoutes;
 import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.modulos.boletos.services.BoletoService;
 import com.zendov.shared.enums.ModuloEnum;
-
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
