@@ -142,6 +142,9 @@ public class EventoService {
                 .fotochecksActivo(requestDTO.isRequiereFotochecks())
                 .build();
         entidad.setConfiguration(config);
+        if (requestDTO.getConfiguracion() != null && requestDTO.getConfiguracion().config() != null) {
+            entidad.setFormConfig(requestDTO.getConfiguracion().config());
+        }
 
         EventoEntity eventoGuardado = eventoRepository.saveAndFlush(entidad);
         log.info("Evento '{}' creado con slug '{}' y tenantId '{}' para organizador '{}'",
@@ -155,6 +158,17 @@ public class EventoService {
             eventoRepository.delete(eventoGuardado);
             throw new BadRequestException("No se pudo crear el esquema para el evento: " + e.getMessage());
         }
+
+        if (requestDTO.getCamposIniciales() != null && !requestDTO.getCamposIniciales().isEmpty()) {
+            tenantRunner.runInTenantContext(tenantId, () -> {
+                formularioCampoService.actualizarCamposEnLote(requestDTO.getCamposIniciales());
+                return null;
+            });
+            log.info("{} campos iniciales insertados atómicamente en lote para el evento '{}'",
+                    requestDTO.getCamposIniciales().size(), eventoGuardado.getNombre());
+        }
+
+        reportesService.inicializarCacheEventoVacio(eventoGuardado.getId(), tenantId);
 
         return mapToDTO(eventoGuardado, true);
     }

@@ -68,6 +68,9 @@ class EventoFormularioServiceTest {
     @Mock
     private EventModuleCapabilityService eventModuleCapabilityService;
 
+    @Mock
+    private com.zendov.modulos.formularios.services.FormularioCampoService formularioCampoService;
+
     @InjectMocks
     private EventoService service;
 
@@ -82,6 +85,7 @@ class EventoFormularioServiceTest {
         // necesitamos que ejecute el supplier para poder observar qué se le pide.
         when(tenantRunner.runInTenantContext(anyString(), any(Supplier.class)))
                 .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
+        when(formularioCampoService.listarCampos()).thenReturn(List.of());
     }
 
     private EventoEntity eventoActivo() {
@@ -118,8 +122,14 @@ class EventoFormularioServiceTest {
         evento.setFormConfig(config);
 
         when(eventoRepository.findBySlug(SLUG)).thenReturn(java.util.Optional.of(evento));
+        FormularioCampoEntity c1 = campo("nombre", 0);
+        FormularioCampoEntity c2 = campo("email", 1);
         when(formularioCampoRepository.findAllByOrderByOrdenAsc())
-                .thenReturn(List.of(campo("nombre", 0), campo("email", 1)));
+                .thenReturn(List.of(c1, c2));
+        when(formularioCampoService.listarCampos())
+                .thenReturn(List.of(
+                        new com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO(c1),
+                        new com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO(c2)));
 
         FormularioPublicoResponseDTO res = service.obtenerFormularioPublico(SLUG);
 

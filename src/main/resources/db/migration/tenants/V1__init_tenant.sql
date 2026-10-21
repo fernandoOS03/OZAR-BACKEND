@@ -363,14 +363,14 @@ LEFT JOIN hoteles           hot ON hot.id = hab.hotel_id
 LEFT JOIN informacion_viaje  iv ON iv.participante_id = p.id;
 
 -- Índice único requerido para REFRESH CONCURRENTLY
-CREATE UNIQUE INDEX idx_mv_participante_id   ON mv_reporte_participantes(participante_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_participante_id   ON mv_reporte_participantes(participante_id);
 
 -- Índices analíticos
-CREATE INDEX idx_mv_estado_general  ON mv_reporte_participantes(estado_general);
-CREATE INDEX idx_mv_pais            ON mv_reporte_participantes(pais);
-CREATE INDEX idx_mv_categoria       ON mv_reporte_participantes(categoria_tarifa);
-CREATE INDEX idx_mv_documento       ON mv_reporte_participantes(tipo_documento, nro_documento);
-CREATE INDEX idx_mv_hotel_habitacion ON mv_reporte_participantes(nombre_hotel, numero_habitacion)
+CREATE INDEX IF NOT EXISTS idx_mv_estado_general  ON mv_reporte_participantes(estado_general);
+CREATE INDEX IF NOT EXISTS idx_mv_pais            ON mv_reporte_participantes(pais);
+CREATE INDEX IF NOT EXISTS idx_mv_categoria       ON mv_reporte_participantes(categoria_tarifa);
+CREATE INDEX IF NOT EXISTS idx_mv_documento       ON mv_reporte_participantes(tipo_documento, nro_documento);
+CREATE INDEX IF NOT EXISTS idx_mv_hotel_habitacion ON mv_reporte_participantes(nombre_hotel, numero_habitacion)
     WHERE nombre_hotel IS NOT NULL;
 
 COMMENT ON MATERIALIZED VIEW mv_reporte_participantes IS
