@@ -86,6 +86,7 @@ class StaffServiceTest {
         staff.setNombreCompleto("Operador Puerta");
         staff.setPinAcceso("encodedPin123");
         staff.setEstadoActivo(true);
+        staff.setEvento(evento);
     }
 
     @Test
@@ -98,7 +99,7 @@ class StaffServiceTest {
             Supplier<?> supplier = inv.getArgument(1);
             return supplier.get();
         });
-        when(staffRepository.existsByDocumentoIdentidad("72819201")).thenReturn(false);
+        when(staffRepository.existsByDocumentoIdentidadAndEventoId("72819201", eventoId)).thenReturn(false);
         when(passwordEncoder.encode(anyString())).thenReturn("encodedPin123");
         when(staffRepository.save(any(StaffEntity.class))).thenAnswer(invocation -> {
             StaffEntity s = invocation.getArgument(0);
@@ -134,24 +135,22 @@ class StaffServiceTest {
             Supplier<?> supplier = inv.getArgument(1);
             return supplier.get();
         });
-        when(staffRepository.existsByDocumentoIdentidad("72819201")).thenReturn(true);
+        when(staffRepository.existsByDocumentoIdentidadAndEventoId("72819201", eventoId)).thenReturn(true);
 
         assertThrows(BadRequestException.class, () -> staffService.crearStaff(eventoId, request));
     }
 
     @Test
-    @DisplayName("Login exitoso con eventoSlug: autentica en tenant y genera JWT con tenant_id, sub y STAFF_SCANNER")
-    void login_exitosoConSlug() {
-        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "123456", "conferencia-anual", null);
+    @DisplayName("Login exitoso con Documento y PIN: autentica y genera JWT con tenant_id y sub")
+    void login_exitosoConDocumentoYPin() {
+        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "123456");
 
-        when(eventoRepository.findByTenantIdAndActivoTrue("conferencia-anual")).thenReturn(Optional.empty());
-        when(eventoRepository.findBySlugAndActivoTrue("conferencia-anual")).thenReturn(Optional.of(evento));
+        when(staffRepository.findActivosByDocumentoIdentidad("72819201")).thenReturn(List.of(staff));
+        when(passwordEncoder.matches("123456", "encodedPin123")).thenReturn(true);
         when(tenantRunner.runInTenant(eq("evt_conf_anual"), any(Supplier.class))).thenAnswer(inv -> {
             Supplier<?> supplier = inv.getArgument(1);
             return supplier.get();
         });
-        when(staffRepository.findByDocumentoIdentidadAndActivo("72819201")).thenReturn(Optional.of(staff));
-        when(passwordEncoder.matches("123456", "encodedPin123")).thenReturn(true);
         when(jwtUtil.generarToken(eq(staff.getId().toString()), claimsCaptor.capture())).thenReturn("jwt.token.valido");
 
         StaffLoginResponseDTO response = staffService.login(request);
@@ -170,57 +169,23 @@ class StaffServiceTest {
     }
 
     @Test
-    @DisplayName("Login exitoso enviando cabecera X-Tenant-ID")
-    void login_exitosoConCabeceraTenantId() {
-        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "123456");
-        String tenantHeader = "evt_conf_anual";
-
-        when(eventoRepository.findByTenantIdAndActivoTrue("evt_conf_anual")).thenReturn(Optional.of(evento));
-        when(tenantRunner.runInTenant(eq("evt_conf_anual"), any(Supplier.class))).thenAnswer(inv -> {
-            Supplier<?> supplier = inv.getArgument(1);
-            return supplier.get();
-        });
-        when(staffRepository.findByDocumentoIdentidadAndActivo("72819201")).thenReturn(Optional.of(staff));
-        when(passwordEncoder.matches("123456", "encodedPin123")).thenReturn(true);
-        when(jwtUtil.generarToken(eq(staff.getId().toString()), claimsCaptor.capture())).thenReturn("jwt.token.header");
-
-        StaffLoginResponseDTO response = staffService.login(request, tenantHeader);
-
-        assertNotNull(response);
-        assertEquals("jwt.token.header", response.token());
-        assertEquals("evt_conf_anual", claimsCaptor.getValue().get("tenant_id"));
-    }
-
-    @Test
-    @DisplayName("Debe fallar login si no se especifica ni slug ni tenantId ni header")
-    void login_sinIdentificadorEvento() {
-        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "123456", null, null);
-
-        assertThrows(BadRequestException.class, () -> staffService.login(request, null));
-    }
-
-    @Test
-    @DisplayName("Debe fallar login si el evento no existe o no esta activo")
+    @DisplayName("Debe fallar login si el evento asignado está inactivo")
     void login_eventoInactivo() {
-        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "123456", "evento-inactivo", null);
+        evento.setActivo(false);
+        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "123456");
 
-        when(eventoRepository.findByTenantIdAndActivoTrue("evento-inactivo")).thenReturn(Optional.empty());
-        when(eventoRepository.findBySlugAndActivoTrue("evento-inactivo")).thenReturn(Optional.empty());
+        when(staffRepository.findActivosByDocumentoIdentidad("72819201")).thenReturn(List.of(staff));
+        when(passwordEncoder.matches("123456", "encodedPin123")).thenReturn(true);
 
         assertThrows(BadRequestException.class, () -> staffService.login(request));
     }
 
     @Test
-    @DisplayName("Debe fallar login si el staff no existe o está inactivo en el tenant")
+    @DisplayName("Debe fallar login si el staff no existe o está inactivo")
     void login_staffNoExiste() {
-        StaffLoginRequestDTO request = new StaffLoginRequestDTO("99999999", "123456", "conferencia-anual", null);
+        StaffLoginRequestDTO request = new StaffLoginRequestDTO("99999999", "123456");
 
-        when(eventoRepository.findByTenantIdAndActivoTrue("conferencia-anual")).thenReturn(Optional.empty());
-        when(eventoRepository.findBySlugAndActivoTrue("conferencia-anual")).thenReturn(Optional.of(evento));
-        when(tenantRunner.runInTenant(eq("evt_conf_anual"), any(Supplier.class))).thenAnswer(inv -> {
-            Supplier<?> supplier = inv.getArgument(1);
-            return supplier.get();
-        });
+        when(staffRepository.findActivosByDocumentoIdentidad("99999999")).thenReturn(List.of());
         when(staffRepository.findByDocumentoIdentidadAndActivo("99999999")).thenReturn(Optional.empty());
 
         assertThrows(BadRequestException.class, () -> staffService.login(request));
@@ -229,29 +194,23 @@ class StaffServiceTest {
     @Test
     @DisplayName("Debe fallar login si el PIN no coincide con el hash")
     void login_pinInvalido() {
-        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "000000", "conferencia-anual", null);
+        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "000000");
 
-        when(eventoRepository.findByTenantIdAndActivoTrue("conferencia-anual")).thenReturn(Optional.empty());
-        when(eventoRepository.findBySlugAndActivoTrue("conferencia-anual")).thenReturn(Optional.of(evento));
-        when(tenantRunner.runInTenant(eq("evt_conf_anual"), any(Supplier.class))).thenAnswer(inv -> {
-            Supplier<?> supplier = inv.getArgument(1);
-            return supplier.get();
-        });
-        when(staffRepository.findByDocumentoIdentidadAndActivo("72819201")).thenReturn(Optional.of(staff));
+        when(staffRepository.findActivosByDocumentoIdentidad("72819201")).thenReturn(List.of(staff));
         when(passwordEncoder.matches("000000", "encodedPin123")).thenReturn(false);
 
         assertThrows(BadRequestException.class, () -> staffService.login(request));
     }
 
     @Test
-    @DisplayName("Debe listar staff asignado al tenant ocultando el hash del PIN")
+    @DisplayName("Debe listar staff asignado al evento ocultando el hash del PIN")
     void listarStaffPorEvento_exitoso() {
         when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
         when(tenantRunner.runInTenant(eq("evt_conf_anual"), any(Supplier.class))).thenAnswer(inv -> {
             Supplier<?> supplier = inv.getArgument(1);
             return supplier.get();
         });
-        when(staffRepository.findAllByOrderByNombreCompletoAsc()).thenReturn(List.of(staff));
+        when(staffRepository.findByEventoId(eventoId)).thenReturn(List.of(staff));
 
         List<StaffResponseDTO> resultado = staffService.listarStaffPorEvento(eventoId);
 
