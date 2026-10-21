@@ -222,9 +222,6 @@ public class FormularioCampoService {
         }
 
         List<FormularioCampoEntity> guardados = repository.saveAll(entitiesParaGuardar);
-        if (guardados == null || (guardados.isEmpty() && !entitiesParaGuardar.isEmpty())) {
-            guardados = entitiesParaGuardar;
-        }
         List<FormularioCampoResponseDTO> creados = guardados.stream()
                 .map(FormularioCampoResponseDTO::new)
                 .toList();

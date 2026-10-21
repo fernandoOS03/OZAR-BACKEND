@@ -11,7 +11,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
-import com.zendov.modulos.auth.dtos.UserResponse;
+import com.zendov.modulos.usuarios.dtos.UserListResponse;
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.modulos.usuarios.entities.UsersEntity;
 import com.zendov.modulos.usuarios.dtos.UserRegisterRequest;
@@ -30,7 +30,7 @@ public class UserService {
     private final SecurityHelper securityHelper;
 
     @Transactional
-    public UserResponse registrarUsuarioPublico(UserRegisterRequest dto) {
+    public UserListResponse registrarUsuarioPublico(UserRegisterRequest dto) {
         String email = dto.email().trim().toLowerCase();
 
         if (userRepository.findByEmail(email).isPresent()) {
@@ -48,11 +48,13 @@ public class UserService {
                 .build();
 
         UsersEntity savedUser = userRepository.save(newUser);
-        return new UserResponse(
+        return new UserListResponse(
                 savedUser.getUserId(),
                 savedUser.getNombre(),
+                savedUser.getApellidos(),
                 savedUser.getEmail(),
-                savedUser.getEstado());
+                savedUser.getEstado(),
+                savedUser.getLogoUrl());
     }
 
     @Transactional
@@ -66,20 +68,21 @@ public class UserService {
         userRepository.save(user);
     }
 
-    public UserResponse obtenerUsuarioPorId(UUID userId) {
+    public UserListResponse obtenerUsuarioPorId(UUID userId) {
         assertOwner(userId);
         UsersEntity usuario = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
-        return new UserResponse(
+        return new UserListResponse(
                 usuario.getUserId(),
                 usuario.getNombre(),
+                usuario.getApellidos(),
                 usuario.getEmail(),
                 usuario.getEstado(),
                 usuario.getLogoUrl());
     }
 
     @Transactional
-    public UserResponse actualizarUsuario(UUID userId, UserUpdateRequest dto) {
+    public UserListResponse actualizarUsuario(UUID userId, UserUpdateRequest dto) {
         assertOwner(userId);
         UsersEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
@@ -106,9 +109,10 @@ public class UserService {
         }
 
         UsersEntity saved = userRepository.save(user);
-        return new UserResponse(
+        return new UserListResponse(
                 saved.getUserId(),
                 saved.getNombre(),
+                saved.getApellidos(),
                 saved.getEmail(),
                 saved.getEstado(),
                 saved.getLogoUrl());

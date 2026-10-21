@@ -71,9 +71,15 @@ public class AuthService {
     }
 
     private UserResponse mapToUserResponse(UsersEntity usuario) {
+        String nombreCompleto = usuario.getNombre();
+        if (usuario.getApellidos() != null && !usuario.getApellidos().isBlank()) {
+            nombreCompleto = (usuario.getNombre() + " " + usuario.getApellidos()).trim();
+        }
         return new UserResponse(
                 usuario.getUserId(),
+                nombreCompleto,
                 usuario.getNombre(),
+                usuario.getApellidos(),
                 usuario.getEmail(),
                 usuario.getEstado(),
                 usuario.getLogoUrl());

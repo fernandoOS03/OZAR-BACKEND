@@ -41,8 +41,6 @@ import com.zendov.modulos.reportes.dtos.HotelOcupacionDTO;
 import com.zendov.modulos.reportes.dtos.MetodoPagoDTO;
 import com.zendov.modulos.reportes.dtos.ReporteModulosDTO;
 
-import com.zendov.core.multitenancy.TenantMigrationService;
-
 /**
  * Servicio de reportería y métricas consolidadas (TENANT-02).
  * Ejecuta todas las consultas dentro de transacciones de solo lectura (@Transactional(readOnly = true))
@@ -51,7 +49,6 @@ import com.zendov.core.multitenancy.TenantMigrationService;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class ReportesService {
 
@@ -60,7 +57,22 @@ public class ReportesService {
     private final EventoRepository eventoRepository;
     private final FormularioCampoRepository formularioCampoRepository;
     private final TenantRunner tenantRunner;
-    private final TenantMigrationService tenantMigrationService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ReportesService(EventoRepository eventoRepository,
+            FormularioCampoRepository formularioCampoRepository,
+            TenantRunner tenantRunner) {
+        this.eventoRepository = eventoRepository;
+        this.formularioCampoRepository = formularioCampoRepository;
+        this.tenantRunner = tenantRunner;
+    }
+
+    public ReportesService(EventoRepository eventoRepository,
+            FormularioCampoRepository formularioCampoRepository,
+            TenantRunner tenantRunner,
+            com.zendov.core.multitenancy.TenantMigrationService tenantMigrationService) {
+        this(eventoRepository, formularioCampoRepository, tenantRunner);
+    }
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -133,6 +145,29 @@ public class ReportesService {
         return resumen;
     }
 
+    public void inicializarCacheEventoVacio(UUID eventoId, String tenantId) {
+        if (eventoId == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        DashboardResumen resumen = new DashboardResumen(0, 0, 0, 0.0, 0.0);
+        DashboardEstados estados = new DashboardEstados(Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+        DashboardDemografia demografia = new DashboardDemografia(List.of(), List.of(), List.of());
+        ReporteModulosDTO modulos = new ReporteModulosDTO(List.of(), List.of(), List.of(), List.of());
+        DashboardResponse emptyDashboard = new DashboardResponse(
+                resumen,
+                estados,
+                List.of(),
+                demografia,
+                List.of(),
+                List.of(),
+                modulos
+        );
+        dashboardCache.put(eventoId, new DashboardCacheEntry(emptyDashboard, now + RESUMEN_CACHE_TTL_MILLIS));
+        resumenCache.put(eventoId, new CacheEntry(resumen, now + RESUMEN_CACHE_TTL_MILLIS));
+        log.info("[ReportesService] Pre-calentamiento de caché exitoso para evento nuevo: {}", eventoId);
+    }
+
     private DashboardResumen calcularResumen(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
@@ -156,6 +191,7 @@ public class ReportesService {
                               COALESCE(CAST(SUM(cp.total_abonado) AS DOUBLE PRECISION), 0.0) AS ingresos
                             FROM participantes p
                             LEFT JOIN cuenta_pago cp ON cp.participante_id = p.id
+                            WHERE p.deleted_at IS NULL
                             """);
 
             Object[] row = (Object[]) query.getSingleResult();
@@ -179,15 +215,15 @@ public class ReportesService {
         try {
             Query query = entityManager.createNativeQuery(
                     """
-                            SELECT 'general' AS cat, COALESCE(estado_general, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes GROUP BY estado_general
+                            SELECT 'general' AS cat, COALESCE(estado_general, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes WHERE deleted_at IS NULL GROUP BY estado_general
                             UNION ALL
-                            SELECT 'pago' AS cat, COALESCE(estado_pago, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes GROUP BY estado_pago
+                            SELECT 'pago' AS cat, COALESCE(estado_pago, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes WHERE deleted_at IS NULL GROUP BY estado_pago
                             UNION ALL
-                            SELECT 'transporte' AS cat, COALESCE(estado_transporte, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes GROUP BY estado_transporte
+                            SELECT 'transporte' AS cat, COALESCE(estado_transporte, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes WHERE deleted_at IS NULL GROUP BY estado_transporte
                             UNION ALL
-                            SELECT 'grupo' AS cat, COALESCE(estado_grupo, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes GROUP BY estado_grupo
+                            SELECT 'grupo' AS cat, COALESCE(estado_grupo, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes WHERE deleted_at IS NULL GROUP BY estado_grupo
                             UNION ALL
-                            SELECT 'hospedaje' AS cat, COALESCE(estado_hospedaje, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes GROUP BY estado_hospedaje
+                            SELECT 'hospedaje' AS cat, COALESCE(estado_hospedaje, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes WHERE deleted_at IS NULL GROUP BY estado_hospedaje
                             """);
             List<Object[]> rows = query.getResultList();
             Map<String, Long> general = new LinkedHashMap<>();
@@ -224,6 +260,7 @@ public class ReportesService {
                     """
                             SELECT CAST(fecha_registro AS DATE) AS fecha, CAST(COUNT(*) AS BIGINT) AS cantidad
                             FROM participantes
+                            WHERE deleted_at IS NULL
                             GROUP BY CAST(fecha_registro AS DATE)
                             ORDER BY fecha ASC
                             """);
@@ -251,17 +288,16 @@ public class ReportesService {
             if (pais.isEmpty() || genero.isEmpty() || sede.isEmpty()) {
                 Query query = entityManager.createNativeQuery(
                         """
-                                SELECT 'pais' AS cat, jsonb_extract_path_text(respuestas_dinamicas, 'pais') AS label, CAST(COUNT(*) AS BIGINT) AS val
-                                FROM participantes WHERE jsonb_extract_path_text(respuestas_dinamicas, 'pais') IS NOT NULL AND trim(jsonb_extract_path_text(respuestas_dinamicas, 'pais')) != ''
-                                GROUP BY jsonb_extract_path_text(respuestas_dinamicas, 'pais')
-                                UNION ALL
-                                SELECT 'genero' AS cat, jsonb_extract_path_text(respuestas_dinamicas, 'genero') AS label, CAST(COUNT(*) AS BIGINT) AS val
-                                FROM participantes WHERE jsonb_extract_path_text(respuestas_dinamicas, 'genero') IS NOT NULL AND trim(jsonb_extract_path_text(respuestas_dinamicas, 'genero')) != ''
-                                GROUP BY jsonb_extract_path_text(respuestas_dinamicas, 'genero')
-                                UNION ALL
-                                SELECT 'sede' AS cat, jsonb_extract_path_text(respuestas_dinamicas, 'sede') AS label, CAST(COUNT(*) AS BIGINT) AS val
-                                FROM participantes WHERE jsonb_extract_path_text(respuestas_dinamicas, 'sede') IS NOT NULL AND trim(jsonb_extract_path_text(respuestas_dinamicas, 'sede')) != ''
-                                GROUP BY jsonb_extract_path_text(respuestas_dinamicas, 'sede')
+                                SELECT sub.cat AS cat, sub.label AS label, CAST(COUNT(*) AS BIGINT) AS val
+                                FROM (
+                                    SELECT 'pais' AS cat, trim(jsonb_extract_path_text(p.respuestas_dinamicas, 'pais')) AS label FROM participantes p WHERE p.deleted_at IS NULL
+                                    UNION ALL
+                                    SELECT 'genero' AS cat, trim(jsonb_extract_path_text(p.respuestas_dinamicas, 'genero')) AS label FROM participantes p WHERE p.deleted_at IS NULL
+                                    UNION ALL
+                                    SELECT 'sede' AS cat, trim(jsonb_extract_path_text(p.respuestas_dinamicas, 'sede')) AS label FROM participantes p WHERE p.deleted_at IS NULL
+                                ) sub
+                                WHERE sub.label IS NOT NULL AND sub.label <> ''
+                                GROUP BY sub.cat, sub.label
                                 ORDER BY val DESC
                                 """);
                 List<Object[]> rows = query.getResultList();
@@ -464,6 +500,84 @@ public class ReportesService {
                 tipo == TipoCampoEnum.NUMBER;
     }
 
+    @SuppressWarnings("unchecked")
+    private List<DataPointDTO> agruparGenericoDataPoints(String campo) {
+        if (campo == null || !LLAVE_PATTERN.matcher(campo.trim()).matches()) {
+            log.warn("Llave de campo inválida para analítica (omitida de forma segura): {}", campo);
+            return List.of();
+        }
+        try {
+            Query query = entityManager.createNativeQuery(
+                    """
+                            SELECT sub.label AS label, CAST(COUNT(*) AS BIGINT) AS value
+                            FROM (
+                                SELECT trim(jsonb_extract_path_text(p.respuestas_dinamicas, :llave)) AS label
+                                FROM participantes p
+                                WHERE p.deleted_at IS NULL
+                            ) sub
+                            WHERE sub.label IS NOT NULL AND sub.label <> ''
+                            GROUP BY sub.label
+                            ORDER BY value DESC
+                            """);
+            query.setParameter("llave", campo.trim());
+            List<Object[]> rows = query.getResultList();
+            List<DataPointDTO> result = new ArrayList<>();
+            for (Object[] row : rows) {
+                String rawLabel = row[0] != null ? row[0].toString() : "Sin especificar";
+                result.add(new DataPointDTO(formatLabel(rawLabel), toLong(row[1])));
+            }
+            return result;
+        } catch (Exception e) {
+            log.warn("Error agrupando data points por campo JSONB (consulta omitida de forma segura): {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<DataPointDTO> agruparCheckboxDataPoints(String campo) {
+        if (campo == null || !LLAVE_PATTERN.matcher(campo.trim()).matches()) {
+            log.warn("Llave de campo inválida para analítica (omitida de forma segura): {}", campo);
+            return List.of();
+        }
+        try {
+            Query query = entityManager.createNativeQuery(
+                    """
+                            SELECT sub.label AS label, CAST(COUNT(*) AS BIGINT) AS value
+                            FROM (
+                                SELECT trim(elem) AS label
+                                FROM (
+                                    SELECT jsonb_extract_path(p.respuestas_dinamicas, :llave) AS campo_json
+                                    FROM participantes p
+                                    WHERE p.deleted_at IS NULL
+                                ) raw_p,
+                                LATERAL jsonb_array_elements_text(
+                                    CASE
+                                        WHEN jsonb_typeof(raw_p.campo_json) = 'array'
+                                        THEN raw_p.campo_json
+                                        ELSE '[]'::jsonb
+                                    END
+                                ) AS elem
+                            ) sub
+                            WHERE sub.label IS NOT NULL AND sub.label <> ''
+                            GROUP BY sub.label
+                            ORDER BY value DESC
+                            """);
+            query.setParameter("llave", campo.trim());
+            List<Object[]> rows = query.getResultList();
+            List<DataPointDTO> result = new ArrayList<>();
+            for (Object[] row : rows) {
+                String rawLabel = row[0] != null ? row[0].toString() : "";
+                if (!rawLabel.isBlank()) {
+                    result.add(new DataPointDTO(formatLabel(rawLabel), toLong(row[1])));
+                }
+            }
+            return result;
+        } catch (Exception e) {
+            log.warn("Error agrupando checkbox data points (consulta omitida de forma segura): {}", e.getMessage());
+            return List.of();
+        }
+    }
+
     private String formatLabel(String raw) {
         if (raw == null)
             return "Sin especificar";
@@ -507,6 +621,7 @@ public class ReportesService {
                                         SELECT COUNT(*)
                                         FROM participantes p
                                         WHERE p.habitacion_id IN (SELECT id FROM habitaciones WHERE hotel_id = h.id)
+                                          AND p.deleted_at IS NULL
                                     ), 0) AS INTEGER) AS ocupacion_actual
                                 FROM hoteles h
                                 LEFT JOIN habitaciones hab ON hab.hotel_id = h.id
@@ -536,7 +651,7 @@ public class ReportesService {
                                     CAST(g.id AS VARCHAR) AS grupo_id,
                                     g.nombre AS grupo_nombre,
                                     g.genero,
-                                    CAST(COALESCE((SELECT COUNT(*) FROM participantes p WHERE p.grupo_id = g.id), 0) AS INTEGER) AS total_miembros,
+                                    CAST(COALESCE((SELECT COUNT(*) FROM participantes p WHERE p.grupo_id = g.id AND p.deleted_at IS NULL), 0) AS INTEGER) AS total_miembros,
                                     COALESCE(g.capacidad_max, 0) AS capacidad_maxima,
                                     COALESCE(g.edad_minima, 0) AS edad_minima,
                                     COALESCE(g.edad_maxima, 0) AS edad_maxima
@@ -595,6 +710,7 @@ public class ReportesService {
                                     CAST(COUNT(*) AS BIGINT) AS total
                                 FROM participantes p
                                 LEFT JOIN informacion_viaje iv ON iv.participante_id = p.id
+                                WHERE p.deleted_at IS NULL
                                 GROUP BY iv.tipo_transporte
                                 ORDER BY total DESC
                                 """);
@@ -634,13 +750,5 @@ public class ReportesService {
         if (value instanceof Number n)
             return n.doubleValue();
         return Double.parseDouble(value.toString());
-    }
-
-    private Map<String, Long> toLowerKeys(Map<String, Long> original) {
-        Map<String, Long> result = new LinkedHashMap<>();
-        for (var entry : original.entrySet()) {
-            result.put(entry.getKey().toLowerCase(), entry.getValue());
-        }
-        return result;
     }
 }

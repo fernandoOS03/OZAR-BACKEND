@@ -22,4 +22,12 @@ public record UserListResponse(
     public UserListResponse(UUID id, String nombre, String apellidos, String email, Integer estado, String logoUrl) {
         this(id, id, nombre, apellidos, email, estado, logoUrl);
     }
+
+    @JsonProperty("name")
+    public String name() {
+        if (apellidos != null && !apellidos.isBlank()) {
+            return (nombre + " " + apellidos).trim();
+        }
+        return nombre;
+    }
 }

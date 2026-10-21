@@ -33,4 +33,10 @@ public class EventoRequestDTO {
     @JsonAlias({ "requiere_fotochecks", "requiereFotocheck", "requiere_fotocheck" })
     private boolean requiereFotochecks = true;
 
+    @jakarta.validation.Valid
+    private FormConfigRequestDTO configuracion;
+
+    @jakarta.validation.Valid
+    private java.util.List<com.zendov.modulos.formularios.dtos.FormularioCampoBulkItemDTO> camposIniciales;
+
 }
