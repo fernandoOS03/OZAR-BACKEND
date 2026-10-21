@@ -34,9 +34,14 @@ public class ViajeController {
     private final ViajeService viajeService;
     private final RateLimitingService rateLimitingService;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public ViajeController(ViajeService viajeService, RateLimitingService rateLimitingService) {
         this.viajeService = viajeService;
         this.rateLimitingService = rateLimitingService;
+    }
+
+    public ViajeController(ViajeService viajeService) {
+        this(viajeService, new RateLimitingService());
     }
 
     @PostMapping("/verificar")
