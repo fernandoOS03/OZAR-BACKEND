@@ -13,6 +13,7 @@ import com.zendov.modulos.fotochecks.dtos.FotocheckRuleDTO;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.shared.enums.EstadoGeneralEnum;
+import com.zendov.shared.services.QrGeneratorService;
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +55,7 @@ public class FotocheckService {
     private final ParticipantRepository participantRepository;
     private final EventoRepository eventoRepository;
     private final SafeAssetUrlValidator safeAssetUrlValidator;
+    private final QrGeneratorService qrGeneratorService;
     private final Semaphore pdfSemaphore;
     private final int timeoutSeconds;
 
@@ -61,20 +63,30 @@ public class FotocheckService {
     public FotocheckService(ParticipantRepository participantRepository,
             EventoRepository eventoRepository,
             SafeAssetUrlValidator safeAssetUrlValidator,
+            QrGeneratorService qrGeneratorService,
             @Value("${fotocheck.pdf.max-concurrent:2}") int maxConcurrent,
             @Value("${fotocheck.pdf.timeout-seconds:30}") int timeoutSeconds) {
         this.participantRepository = participantRepository;
         this.eventoRepository = eventoRepository;
         this.safeAssetUrlValidator = safeAssetUrlValidator != null ? safeAssetUrlValidator : new SafeAssetUrlValidator("");
+        this.qrGeneratorService = qrGeneratorService != null ? qrGeneratorService : new QrGeneratorService();
         this.pdfSemaphore = new Semaphore(maxConcurrent > 0 ? maxConcurrent : 2);
         this.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 30;
     }
 
     public FotocheckService(ParticipantRepository participantRepository,
             EventoRepository eventoRepository,
+            SafeAssetUrlValidator safeAssetUrlValidator,
+            @Value("${fotocheck.pdf.max-concurrent:2}") int maxConcurrent,
+            @Value("${fotocheck.pdf.timeout-seconds:30}") int timeoutSeconds) {
+        this(participantRepository, eventoRepository, safeAssetUrlValidator, new QrGeneratorService(), maxConcurrent, timeoutSeconds);
+    }
+
+    public FotocheckService(ParticipantRepository participantRepository,
+            EventoRepository eventoRepository,
             int maxConcurrent,
             int timeoutSeconds) {
-        this(participantRepository, eventoRepository, new SafeAssetUrlValidator(""), maxConcurrent, timeoutSeconds);
+        this(participantRepository, eventoRepository, new SafeAssetUrlValidator(""), new QrGeneratorService(), maxConcurrent, timeoutSeconds);
     }
 
     public FotocheckService(ParticipantRepository participantRepository,
@@ -233,8 +245,11 @@ public class FotocheckService {
                 String type = element.type().toLowerCase();
                 String style = styles(element.style()) + positioning(element);
                 if ("qr".equals(type)) {
+                    String qrDataUri = qrGeneratorService.generarQrBase64DataUri(fotocheck.id().toString(), 300);
                     html.append("<div class=\"element qr\" style=\"").append(style).append("\">")
-                            .append(escape("QR-" + fotocheck.id())).append("</div>");
+                            .append("<img src=\"").append(qrDataUri)
+                            .append("\" style=\"width:100%;height:100%;object-fit:contain;display:block;\" alt=\"QR\"/>")
+                            .append("</div>");
                 } else if ("image".equals(type) || "img".equals(type) || "imagen".equals(type) || "logo".equals(type)
                         || "foto".equals(type)) {
                     String rawUrl = element.text() != null && !element.text().isBlank()

@@ -33,7 +33,8 @@ import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.shared.enums.TipoDisparadorEnum;
-import com.zendov.modulos.notificaciones.services.PlantillaNotificacionService;
+import com.zendov.shared.events.CorreoDisparadorEvent;
+import org.springframework.context.ApplicationEventPublisher;
 
 import com.zendov.modulos.pagos.dtos.PricingRuleDTO;
 import com.zendov.modulos.pagos.dtos.PricingRulesConfigDTO;
@@ -50,7 +51,7 @@ public class PayService {
     private final ParticipantRepository participantRepository;
     private final ParticipantStateContextService participantStateContextService;
     private final EventoRepository eventoRepository;
-    private final PlantillaNotificacionService plantillaNotificacionService;
+    private final ApplicationEventPublisher applicationEventPublisher;
     private final TarifaEvaluatorService tarifaEvaluatorService;
     private final FormPricingValidationService formPricingValidationService;
 
@@ -225,13 +226,13 @@ public class PayService {
         }
 
         if (participante != null && evento != null) {
-            try {
-                plantillaNotificacionService.resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_PAGO, participante,
-                        evento);
-            } catch (Exception e) {
-                log.error("Error al enviar notificación de confirmación de pago para participante {}: {}",
-                        participante.getId(), e.getMessage(), e);
-            }
+            applicationEventPublisher.publishEvent(
+                    new CorreoDisparadorEvent(
+                            this,
+                            TipoDisparadorEnum.CONFIRMACION_PAGO,
+                            participante.getId(),
+                            evento.getId(),
+                            evento.getTenantId()));
         }
 
         double porcentaje = tarifaCongelada.compareTo(BigDecimal.ZERO) > 0

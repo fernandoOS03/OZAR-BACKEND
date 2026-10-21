@@ -1,7 +1,7 @@
 package com.zendov.modulos.pagos.services;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -13,13 +13,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import com.zendov.core.multitenancy.TenantContext;
-import com.zendov.shared.enums.TipoDisparadorEnum;
-import com.zendov.modulos.notificaciones.services.PlantillaNotificacionService;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.pagos.dtos.AbonoRequestDTO;
@@ -29,9 +29,11 @@ import com.zendov.modulos.pagos.repositories.TarifaConfigRepository;
 import com.zendov.modulos.pagos.repositories.TransaccionRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
+import com.zendov.modulos.participantes.services.ParticipantStateContextService;
 import com.zendov.shared.enums.EstadoPagoEnum;
 import com.zendov.shared.enums.MonedasEnum;
-import com.zendov.modulos.participantes.services.ParticipantStateContextService;
+import com.zendov.shared.enums.TipoDisparadorEnum;
+import com.zendov.shared.events.CorreoDisparadorEvent;
 
 @ExtendWith(MockitoExtension.class)
 class PayServiceTest {
@@ -57,7 +59,7 @@ class PayServiceTest {
     private EventoRepository eventoRepository;
 
     @Mock
-    private PlantillaNotificacionService plantillaNotificacionService;
+    private ApplicationEventPublisher applicationEventPublisher;
 
     @Mock
     private FormPricingValidationService formPricingValidationService;
@@ -98,9 +100,12 @@ class PayServiceTest {
     void abonoQueCompletaElPagoEnviaConfirmacionPago() {
         TenantContext.setCurrentTenant(TENANT);
         ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(UUID.randomUUID());
         participante.setEstadoPago(EstadoPagoEnum.PENDIENTE);
         AccountPayEntity cuenta = cuentaConTarifaCongelada(100.0, 0.0, participante);
         EventoEntity evento = new EventoEntity();
+        evento.setId(UUID.randomUUID());
+        evento.setTenantId(TENANT);
 
         when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
         when(eventoRepository.findByTenantId(TENANT)).thenReturn(Optional.of(evento));
@@ -108,17 +113,26 @@ class PayServiceTest {
         payService.registrarNuevoAbono(abono(cuenta.getId(), 100.0));
 
         verify(participantStateContextService).recalcularYNotificar(participante, evento);
-        verify(plantillaNotificacionService).resolverYEnviar(
-                eq(TipoDisparadorEnum.CONFIRMACION_PAGO), eq(participante), eq(evento));
+        ArgumentCaptor<CorreoDisparadorEvent> eventCaptor = ArgumentCaptor.forClass(CorreoDisparadorEvent.class);
+        verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+
+        CorreoDisparadorEvent captured = eventCaptor.getValue();
+        assertEquals(TipoDisparadorEnum.CONFIRMACION_PAGO, captured.getTipoDisparador());
+        assertEquals(participante.getId(), captured.getParticipanteId());
+        assertEquals(evento.getId(), captured.getEventoId());
+        assertEquals(TENANT, captured.getTenantId());
     }
 
     @Test
     void abonoParcialEnviaConfirmacionPago() {
         TenantContext.setCurrentTenant(TENANT);
         ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(UUID.randomUUID());
         participante.setEstadoPago(EstadoPagoEnum.PENDIENTE);
         AccountPayEntity cuenta = cuentaConTarifaCongelada(100.0, 0.0, participante);
         EventoEntity evento = new EventoEntity();
+        evento.setId(UUID.randomUUID());
+        evento.setTenantId(TENANT);
 
         when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
         when(eventoRepository.findByTenantId(TENANT)).thenReturn(Optional.of(evento));
@@ -126,8 +140,14 @@ class PayServiceTest {
         payService.registrarNuevoAbono(abono(cuenta.getId(), 40.0));
 
         verify(participantStateContextService).recalcularEstado(participante, evento);
-        verify(plantillaNotificacionService).resolverYEnviar(
-                eq(TipoDisparadorEnum.CONFIRMACION_PAGO), eq(participante), eq(evento));
+        ArgumentCaptor<CorreoDisparadorEvent> eventCaptor = ArgumentCaptor.forClass(CorreoDisparadorEvent.class);
+        verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+
+        CorreoDisparadorEvent captured = eventCaptor.getValue();
+        assertEquals(TipoDisparadorEnum.CONFIRMACION_PAGO, captured.getTipoDisparador());
+        assertEquals(participante.getId(), captured.getParticipanteId());
+        assertEquals(evento.getId(), captured.getEventoId());
+        assertEquals(TENANT, captured.getTenantId());
     }
 
     @Test
@@ -141,6 +161,6 @@ class PayServiceTest {
 
         payService.registrarNuevoAbono(abono(cuenta.getId(), 50.0));
 
-        verify(plantillaNotificacionService, never()).resolverYEnviar(any(), any(), any());
+        verify(applicationEventPublisher, never()).publishEvent(any());
     }
 }

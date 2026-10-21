@@ -24,6 +24,7 @@ import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.shared.enums.EstadoGeneralEnum;
+import com.zendov.shared.services.QrGeneratorService;
 import com.zendov.shared.utils.LogMasker;
 
 import lombok.extern.slf4j.Slf4j;
@@ -210,7 +211,7 @@ public class BoletoService {
                             ? dto.nroDocumento()
                             : UUID.randomUUID().toString());
 
-            byte[] qrBytes = qrGeneratorService.generarQr(qrContenido);
+            byte[] qrBytes = qrGeneratorService.generarQrPng(qrContenido, 300);
             String qrBase64 = Base64.getEncoder().encodeToString(qrBytes);
 
             String html = renderizarHtml(dto, qrBase64);

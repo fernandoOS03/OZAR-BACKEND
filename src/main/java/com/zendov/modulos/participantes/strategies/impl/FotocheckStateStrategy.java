@@ -17,7 +17,7 @@ public class FotocheckStateStrategy implements ParticipantStateStrategy {
 
     @Override
     public LifecycleGate getGate() {
-        return LifecycleGate.LOGISTICS;
+        return LifecycleGate.ADMISSION;
     }
 
     @Override
