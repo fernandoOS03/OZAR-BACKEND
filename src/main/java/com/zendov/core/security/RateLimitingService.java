@@ -3,125 +3,126 @@ package com.zendov.core.security;
 import com.zendov.core.exceptions.RateLimitExceededException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Servicio en memoria de Rate Limiting con ventana deslizante (AUTH-05, AUTH-07).
- * Máximo 5 intentos fallidos por minuto por clave (IP + cuenta).
- */
+/** Shared, persistent fixed-window limiter for sensitive operations. */
 @Slf4j
 @Service
 public class RateLimitingService {
 
-    private static final long WINDOW_MS = 60_000L; // 1 minuto
+    private static final long WINDOW_MS = 60_000L;
     private static final int MAX_ATTEMPTS = 5;
 
-    private final Map<String, List<Long>> attemptStore = new ConcurrentHashMap<>();
+    private final JdbcTemplate jdbcTemplate;
+    // Keeps plain unit-test construction independent from Spring and a database.
+    private final Map<String, LocalWindow> localFallback = new ConcurrentHashMap<>();
 
-    /**
-     * Valida si la clave tiene permitido realizar la operación.
-     * Si ha alcanzado o superado el límite de fallos en la ventana de 1 minuto,
-     * lanza RateLimitExceededException (HTTP 429).
-     */
+    private record LocalWindow(long startedAt, int attempts) {}
+
+    @Value("${security.rate-limit.trusted-proxies:}")
+    private String trustedProxies = "";
+
+    @Autowired
+    public RateLimitingService(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    public RateLimitingService() {
+        this.jdbcTemplate = null;
+    }
+
     public void checkAllowed(String key) {
         checkAllowed(key, MAX_ATTEMPTS);
     }
 
-    /**
-     * Valida si la clave tiene permitido realizar la operación con un límite personalizado.
-     */
     public void checkAllowed(String key, int maxAttempts) {
-        if (key == null || key.isBlank()) {
-            return;
-        }
-
+        if (key == null || key.isBlank()) return;
         long now = System.currentTimeMillis();
-        List<Long> timestamps = attemptStore.get(key);
-        if (timestamps == null || timestamps.isEmpty()) {
-            return;
+        LocalWindow window;
+        if (jdbcTemplate == null) {
+            window = localFallback.compute(key, (ignored, previous) -> {
+                if (previous == null || now - previous.startedAt() >= WINDOW_MS) {
+                    return new LocalWindow(now, 1);
+                }
+                return new LocalWindow(previous.startedAt(), Math.min(maxAttempts + 1, previous.attempts() + 1));
+            });
+        } else {
+            window = jdbcTemplate.queryForObject("""
+                    INSERT INTO public.auth_login_rate_limits (rate_limit_key, window_started_at, attempts)
+                    VALUES (?, CURRENT_TIMESTAMP, 1)
+                    ON CONFLICT (rate_limit_key) DO UPDATE SET
+                      window_started_at = CASE
+                        WHEN public.auth_login_rate_limits.window_started_at <= CURRENT_TIMESTAMP - INTERVAL '1 minute'
+                          THEN CURRENT_TIMESTAMP
+                        ELSE public.auth_login_rate_limits.window_started_at END,
+                      attempts = CASE
+                        WHEN public.auth_login_rate_limits.window_started_at <= CURRENT_TIMESTAMP - INTERVAL '1 minute'
+                          THEN 1
+                        ELSE LEAST(public.auth_login_rate_limits.attempts + 1, ? + 1) END
+                    RETURNING window_started_at, attempts
+                    """, (rs, rowNum) -> new LocalWindow(
+                    rs.getTimestamp("window_started_at").getTime(), rs.getInt("attempts")), key, maxAttempts);
         }
-
-        synchronized (timestamps) {
-            timestamps.removeIf(ts -> now - ts > WINDOW_MS);
-            if (timestamps.size() >= maxAttempts) {
-                long oldest = timestamps.get(0);
-                long retryAfterSec = Math.max(1, (oldest + WINDOW_MS - now) / 1000);
-                log.warn("[RateLimiter] Límite excedido para clave '{}'. Intentos={}/{}, retryAfter={}s",
-                        key, timestamps.size(), maxAttempts, retryAfterSec);
-                throw new RateLimitExceededException(
-                        "Demasiados intentos fallidos. Por favor, espere " + retryAfterSec + " segundos antes de reintentar.",
-                        retryAfterSec);
-            }
+        if (window.attempts() > maxAttempts) {
+            long retryAfterSec = Math.max(1, (window.startedAt() + WINDOW_MS - now + 999) / 1000);
+            log.warn("[RateLimiter] Límite excedido para clave '{}'. Intentos={}/{}, retryAfter={}s",
+                    key, window.attempts(), maxAttempts, retryAfterSec);
+            throw new RateLimitExceededException(
+                    "Demasiados intentos. Por favor, espere " + retryAfterSec + " segundos antes de reintentar.",
+                    retryAfterSec);
         }
     }
 
-    /**
-     * Registra un fallo para la clave especificada.
-     */
-    public void recordFailure(String key) {
-        if (key == null || key.isBlank()) {
-            return;
-        }
-
-        long now = System.currentTimeMillis();
-        attemptStore.compute(key, (k, timestamps) -> {
-            if (timestamps == null) {
-                timestamps = new ArrayList<>();
-            }
-            synchronized (timestamps) {
-                timestamps.removeIf(ts -> now - ts > WINDOW_MS);
-                timestamps.add(now);
-            }
-            return timestamps;
-        });
-        log.debug("[RateLimiter] Registrado fallo para clave '{}'", key);
-    }
-
-    /**
-     * Resetea el conteo de fallos tras una operación exitosa.
-     */
     public void reset(String key) {
-        if (key != null) {
-            attemptStore.remove(key);
+        if (key == null) return;
+        if (jdbcTemplate == null) {
+            localFallback.remove(key);
+        } else {
+            jdbcTemplate.update("DELETE FROM public.auth_login_rate_limits WHERE rate_limit_key = ?", key);
         }
     }
 
-    /**
-     * Extrae la dirección IP cliente considerando cabeceras de proxy inverso (Cloudflare / Nginx).
-     */
+    /** Forwarded IP headers are honored only when the direct peer is a configured proxy. */
     public String resolveClientIp(HttpServletRequest request) {
-        if (request == null) {
-            return "0.0.0.0";
+        if (request == null) return "0.0.0.0";
+        String remoteAddr = request.getRemoteAddr();
+        if (remoteAddr == null || remoteAddr.isBlank()) remoteAddr = "0.0.0.0";
+        if (!isTrustedProxy(remoteAddr)) return remoteAddr;
+
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            String[] chain = forwarded.split(",");
+            for (int i = chain.length - 1; i >= 0; i--) {
+                String candidate = chain[i].trim();
+                if (!candidate.isEmpty() && !isTrustedProxy(candidate)) return candidate;
+            }
         }
-        String xForwardedFor = request.getHeader("X-Forwarded-For");
-        if (xForwardedFor != null && !xForwardedFor.isBlank()) {
-            return xForwardedFor.split(",")[0].trim();
-        }
-        String xRealIp = request.getHeader("X-Real-IP");
-        if (xRealIp != null && !xRealIp.isBlank()) {
-            return xRealIp.trim();
-        }
-        return request.getRemoteAddr() != null ? request.getRemoteAddr() : "0.0.0.0";
+        String realIp = request.getHeader("X-Real-IP");
+        return realIp != null && !realIp.isBlank() ? realIp.trim() : remoteAddr;
     }
 
-    /**
-     * Limpieza periódica de claves inactivas cada minuto.
-     */
+    private boolean isTrustedProxy(String address) {
+        if (trustedProxies == null || trustedProxies.isBlank()) return false;
+        for (String proxy : trustedProxies.split(",")) {
+            if (address.equals(proxy.trim())) return true;
+        }
+        return false;
+    }
+
     @Scheduled(fixedRate = 60000)
     public void cleanupInactiveKeys() {
-        long now = System.currentTimeMillis();
-        attemptStore.entrySet().removeIf(entry -> {
-            List<Long> timestamps = entry.getValue();
-            synchronized (timestamps) {
-                timestamps.removeIf(ts -> now - ts > WINDOW_MS);
-                return timestamps.isEmpty();
-            }
-        });
+        long cutoff = System.currentTimeMillis() - WINDOW_MS;
+        if (jdbcTemplate != null) {
+            jdbcTemplate.update("DELETE FROM public.auth_login_rate_limits WHERE window_started_at <= CURRENT_TIMESTAMP - INTERVAL '1 minute'");
+            return;
+        }
+        localFallback.entrySet().removeIf(entry -> entry.getValue().startedAt() <= cutoff);
     }
 }

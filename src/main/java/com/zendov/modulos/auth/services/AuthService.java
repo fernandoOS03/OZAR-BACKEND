@@ -42,7 +42,6 @@ public class AuthService {
         // Validación unificada contra enumeración y cuenta inactiva (LEAK-03, AUTH-15)
         if (usuario == null || usuario.getEstado() == null || usuario.getEstado() != 1
                 || !passwordEncoder.matches(request.password(), usuario.getPassword())) {
-            rateLimitingService.recordFailure(rateLimitKey);
             log.warn("[AuthService] Intento fallido de login para email={} desde IP={}", email, clientIp);
             throw new BadRequestException("Credenciales inválidas");
         }

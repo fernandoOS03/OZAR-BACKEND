@@ -197,6 +197,10 @@ public class PayService {
 
         BigDecimal tarifaCongelada = cuenta.getTarifaCongelada() != null ? cuenta.getTarifaCongelada()
                 : BigDecimal.ZERO;
+        if (tarifaCongelada.signum() > 0
+                && nuevoTotal.compareTo(tarifaCongelada.multiply(new BigDecimal("1.01"))) > 0) {
+            throw new BadRequestException("El abono excede el saldo permitido para esta cuenta.");
+        }
         boolean yaCompletado = cuenta.getEstado() == EstadoPagoEnum.COMPLETADO;
 
         ParticipantsEntity participante = cuenta.getParticipante();

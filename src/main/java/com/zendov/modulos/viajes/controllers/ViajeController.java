@@ -72,9 +72,6 @@ public class ViajeController {
             }
             return ResponseEntity.ok(response);
         } catch (Exception e) {
-            if (rateLimitingService != null) {
-                rateLimitingService.recordFailure(rateLimitKey);
-            }
             throw e;
         }
     }

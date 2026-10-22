@@ -1,65 +1,71 @@
 package com.zendov.core.security.jwt;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.sql.Timestamp;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Servicio en memoria para la denylist de tokens JWT revocados (AUTH-06).
- * Almacena el claim jti junto con su timestamp de expiración y purga entradas caducadas.
- */
+/** Shared persistent denylist for JWTs revoked before their natural expiry. */
 @Slf4j
 @Service
 public class JwtDenylistService {
 
-    private final Map<String, Long> denylist = new ConcurrentHashMap<>();
+    private final JdbcTemplate jdbcTemplate;
+    // Used only by the no-arg constructor in isolated unit tests.
+    private final Map<String, Long> localFallback = new ConcurrentHashMap<>();
 
-    /**
-     * Revoca un token dado su identificador único (jti) y su fecha de expiración en milisegundos.
-     */
+    @Autowired
+    public JwtDenylistService(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    public JwtDenylistService() {
+        this.jdbcTemplate = null;
+    }
+
     public void revoke(String jti, long expiresAtMillis) {
-        if (jti == null || jti.isBlank()) {
+        if (jti == null || jti.isBlank() || expiresAtMillis <= System.currentTimeMillis()) return;
+        if (jdbcTemplate == null) {
+            localFallback.put(jti, expiresAtMillis);
             return;
         }
-        long now = System.currentTimeMillis();
-        if (expiresAtMillis > now) {
-            denylist.put(jti, expiresAtMillis);
-            log.info("[JwtDenylistService] Token jti={} revocado exitosamente hasta timestamp {}", jti, expiresAtMillis);
-        }
+        jdbcTemplate.update("""
+                INSERT INTO public.jwt_revoked_tokens (jti, expires_at)
+                VALUES (?, ?)
+                ON CONFLICT (jti) DO UPDATE SET expires_at = EXCLUDED.expires_at
+                """, jti, new Timestamp(expiresAtMillis));
     }
 
-    /**
-     * Verifica si un jti ha sido revocado y sigue dentro de su ventana de validez.
-     */
     public boolean isRevoked(String jti) {
-        if (jti == null || jti.isBlank()) {
-            return false;
+        if (jti == null || jti.isBlank()) return false;
+        if (jdbcTemplate == null) {
+            Long expiry = localFallback.get(jti);
+            if (expiry == null) return false;
+            if (expiry <= System.currentTimeMillis()) {
+                localFallback.remove(jti, expiry);
+                return false;
+            }
+            return true;
         }
-        Long expiresAt = denylist.get(jti);
-        if (expiresAt == null) {
-            return false;
-        }
-        if (System.currentTimeMillis() > expiresAt) {
-            denylist.remove(jti);
-            return false;
-        }
-        return true;
+        Boolean revoked = jdbcTemplate.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM public.jwt_revoked_tokens WHERE jti = ? AND expires_at > CURRENT_TIMESTAMP)",
+                Boolean.class, jti);
+        return Boolean.TRUE.equals(revoked);
     }
 
-    /**
-     * Tarea programada cada 5 minutos para eliminar tokens revocados que ya expiraron naturalmente.
-     */
     @Scheduled(fixedRate = 300000)
     public void purgeExpiredTokens() {
-        long now = System.currentTimeMillis();
-        int initialSize = denylist.size();
-        denylist.entrySet().removeIf(entry -> now > entry.getValue());
-        int purged = initialSize - denylist.size();
-        if (purged > 0) {
-            log.debug("[JwtDenylistService] Purgados {} tokens expirados de la denylist", purged);
+        if (jdbcTemplate == null) {
+            long now = System.currentTimeMillis();
+            localFallback.entrySet().removeIf(entry -> now > entry.getValue());
+            return;
         }
+        int purged = jdbcTemplate.update("DELETE FROM public.jwt_revoked_tokens WHERE expires_at <= CURRENT_TIMESTAMP");
+        if (purged > 0) log.debug("Purgados {} tokens revocados expirados", purged);
     }
 }

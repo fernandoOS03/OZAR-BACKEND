@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.*;
 })
 class TenantDatabaseConstraintsIntegrationTest {
 
-    private static final String TEST_TENANT = "evt_test_db_constraints";
+    private String testTenant;
 
     @Autowired(required = false)
     private JdbcTemplate jdbcTemplate;
@@ -58,10 +58,9 @@ class TenantDatabaseConstraintsIntegrationTest {
         Assumptions.assumeTrue(isDatabaseAvailable(),
                 "Base de datos PostgreSQL no disponible o no accesible. Se omite el test de integración de constraints.");
 
-        // Limpiar schema previo si existiera y aprovisionar mediante
-        // TenantMigrationService
-        dropTestSchema();
-        tenantMigrationService.initDatabaseForTenant(TEST_TENANT);
+        // Cada ejecución usa un schema exclusivo creado por este test.
+        testTenant = "evt_test_" + UUID.randomUUID().toString().replace("-", "");
+        tenantMigrationService.initDatabaseForTenant(testTenant);
     }
 
     @AfterEach
@@ -90,8 +89,9 @@ class TenantDatabaseConstraintsIntegrationTest {
     }
 
     private void dropTestSchema() {
+        if (testTenant == null || !testTenant.matches("evt_test_[a-f0-9]{32}")) return;
         try {
-            jdbcTemplate.execute("DROP SCHEMA IF EXISTS \"" + TEST_TENANT + "\" CASCADE");
+            jdbcTemplate.execute("DROP SCHEMA IF EXISTS \"" + testTenant + "\" CASCADE");
         } catch (Exception ignored) {
         }
     }
@@ -106,7 +106,7 @@ class TenantDatabaseConstraintsIntegrationTest {
         String insertSql = String.format("""
                     INSERT INTO "%s".participantes (id, respuestas_dinamicas, fecha_registro, created_at, updated_at)
                     VALUES (?, (?)::jsonb, NOW(), NOW(), NOW())
-                """, TEST_TENANT);
+                """, testTenant);
 
         assertDoesNotThrow(() -> {
             jdbcTemplate.update(insertSql, partId1, "{\"nroDocumento\": \"" + dni + "\"}");
@@ -117,7 +117,7 @@ class TenantDatabaseConstraintsIntegrationTest {
                     UPDATE "%s".participantes
                     SET deleted_at = NOW()
                     WHERE id = ?
-                """, TEST_TENANT);
+                """, testTenant);
 
         int rowsUpdated = jdbcTemplate.update(softDeleteSql, partId1);
         assertEquals(1, rowsUpdated, "El participante debe haberse actualizado con soft-delete");
@@ -150,14 +150,14 @@ class TenantDatabaseConstraintsIntegrationTest {
                             INSERT INTO "%s".grupos (id, nombre, genero, edad_minima, edad_maxima, capacidad_max, maestro_id, created_at, updated_at)
                             VALUES (?, 'Grupo Pruebas DBA', 'MIXTO', 18, 50, 10, ?, NOW(), NOW())
                         """,
-                TEST_TENANT);
+                testTenant);
 
         String insertParticipanteSql = String.format(
                 """
                             INSERT INTO "%s".participantes (id, grupo_id, respuestas_dinamicas, fecha_registro, created_at, updated_at)
                             VALUES (?, ?, (?)::jsonb, NOW(), NOW(), NOW())
                         """,
-                TEST_TENANT);
+                testTenant);
 
         assertDoesNotThrow(() -> {
             txTemplate.execute(status -> {
@@ -176,12 +176,12 @@ class TenantDatabaseConstraintsIntegrationTest {
 
         // Verificar que ambos registros persisten en base de datos
         Integer totalGrupos = jdbcTemplate.queryForObject(
-                String.format("SELECT COUNT(*) FROM \"%s\".grupos WHERE id = ?", TEST_TENANT),
+                String.format("SELECT COUNT(*) FROM \"%s\".grupos WHERE id = ?", testTenant),
                 Integer.class, grupoId);
         assertEquals(1, totalGrupos);
 
         Integer totalParticipantes = jdbcTemplate.queryForObject(
-                String.format("SELECT COUNT(*) FROM \"%s\".participantes WHERE id = ?", TEST_TENANT),
+                String.format("SELECT COUNT(*) FROM \"%s\".participantes WHERE id = ?", testTenant),
                 Integer.class, maestroId);
         assertEquals(1, totalParticipantes);
     }
@@ -198,7 +198,7 @@ class TenantDatabaseConstraintsIntegrationTest {
                     WHERE n.nspname = ? AND c.relname = 'idx_part_respuestas_gin'
                 """;
 
-        String opClass = jdbcTemplate.queryForObject(queryOpClassSql, String.class, TEST_TENANT);
+        String opClass = jdbcTemplate.queryForObject(queryOpClassSql, String.class, testTenant);
         assertEquals("jsonb_path_ops", opClass,
                 "El índice idx_part_respuestas_gin debe estar utilizando la clase de operadores jsonb_path_ops");
     }

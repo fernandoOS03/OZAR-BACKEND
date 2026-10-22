@@ -205,6 +205,7 @@ class ParticipanteConfirmadoTransaccionalIntegrationTest {
 
         cuenta = new AccountPayEntity();
         cuenta.setId(cuentaId);
+        cuenta.setVersion(0L);
         cuenta.setParticipante(participante);
         cuenta.setCodigoMoneda(MonedasEnum.PEN);
         cuenta.setTarifaCongelada(new BigDecimal("100.00"));

@@ -3,14 +3,18 @@ package com.zendov.modulos.pagos.dtos;
 import java.math.BigDecimal;
 import java.util.UUID;
 import com.zendov.shared.enums.MetodoPagoEnum;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.NotBlank;
 
 public record AbonoRequestDTO(
-        @NotNull UUID cuentaId,
-        @NotNull @Positive BigDecimal montoIngresado,
-        @NotBlank String tipoMoneda,
+        @NotNull(message = "La cuenta de pago es obligatoria") UUID cuentaId,
+        @NotNull(message = "El monto es obligatorio")
+        @Positive(message = "El monto debe ser mayor que cero")
+        @Digits(integer = 10, fraction = 2, message = "El monto admite hasta 10 enteros y 2 decimales")
+        BigDecimal montoIngresado,
+        @NotNull(message = "La moneda es obligatoria")
+        String tipoMoneda,
         MetodoPagoEnum metodoPago,
         String entidadFinanciera,
         String numeroOperacion) {

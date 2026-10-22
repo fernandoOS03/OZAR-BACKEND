@@ -288,7 +288,7 @@ class ScannerIntegrationTest {
     }
 
     @Test
-    @DisplayName("3. Consulta de historial ejecuta 1 sola query SQL con JOIN nativo sin llamadas cross-schema en memoria")
+    @DisplayName("3. Consulta de historial usa lecturas por lote sin llamadas cross-schema en memoria")
     void testConsultaHistorialEjecutaUnaSolaQuerySqlConJoin() {
         when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
 
@@ -364,12 +364,22 @@ class ScannerIntegrationTest {
             }
         };
 
-        when(escaneoRepository.findHistorialCompleto()).thenReturn(List.of(mockProjection));
+        participante.setEstadoGeneral(com.zendov.shared.enums.EstadoGeneralEnum.CONFIRMADO);
+        EscaneoEntity escaneo = new EscaneoEntity();
+        escaneo.setId(UUID.randomUUID());
+        escaneo.setParticipante(participante);
+        escaneo.setBeneficio(beneficio);
+        escaneo.setStaff(staff);
+        escaneo.setFechaEscaneo(fechaEscaneoEsperada);
+
+        when(participantRepository.findAllActiveOrderByCreatedAtAsc()).thenReturn(List.of(participante));
+        when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(List.of(beneficio));
+        when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneo));
 
         // Act: Obtener historial
         List<ParticipanteHistorialDTO> historial = historialEscaneoService.obtenerHistorialEventos(eventoId);
 
-        // Assert: 1 sola query ejecutada
+        // Assert: los datos se cargan en lote, sin consultas por participante.
         assertNotNull(historial);
         assertEquals(1, historial.size());
         ParticipanteHistorialDTO dto = historial.get(0);
@@ -387,9 +397,11 @@ class ScannerIntegrationTest {
         assertEquals("Operador Scanner", estadoBeneficio.staffNombre());
         assertEquals(fechaEscaneoEsperada, estadoBeneficio.fechaEscaneo());
 
-        // Verificaciones críticas de rendimiento y guardrails:
-        // 1 sola invocación a findHistorialCompleto()
-        verify(escaneoRepository, times(1)).findHistorialCompleto();
+        // Verificaciones críticas de rendimiento y guardrails.
+        verify(participantRepository, times(1)).findAllActiveOrderByCreatedAtAsc();
+        verify(beneficioRepository, times(1)).findByEstadoTrueOrderByOrdenAsc();
+        verify(escaneoRepository, times(1)).findByParticipanteIdIn(any());
+        verify(escaneoRepository, never()).findHistorialCompleto();
 
         // PROHIBIDO llamadas a findAll() o joins manuales en memoria
         verify(escaneoRepository, never()).findAll();

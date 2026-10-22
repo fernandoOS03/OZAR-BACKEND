@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.math.BigDecimal;
+import java.net.URI;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -55,6 +57,9 @@ public class ParticipantService {
 	@Value("${frontend.url.registro.viaje}")
 	private String urlToUpdate;
 
+	@Value("${cloudflare.r2.public-url:}")
+	private String storagePublicUrl;
+
 	private final ParticipantRepository participantRepository;
 	private final ViajeService viajeService;
 	private final SecurityHelper securityHelper;
@@ -77,6 +82,18 @@ public class ParticipantService {
 
 	private void validarRespuestasDinamicas(Map<String, Object> respuestas) {
 		List<FormularioCampoEntity> campos = formularioCampoRepository.findAllByOrderByOrdenAsc();
+		java.util.Set<String> llavesPermitidas = new java.util.HashSet<>();
+		for (FormularioCampoEntity campo : campos) {
+			if (campo.getLlave() != null) llavesPermitidas.add(campo.getLlave());
+		}
+		// Documento compuesto: estos valores se envían junto al campo DOCUMENTO.
+		llavesPermitidas.add("tipoDocumento");
+		llavesPermitidas.add("nroDocumento");
+		for (String llave : respuestas.keySet()) {
+			if (!llavesPermitidas.contains(llave)) {
+				throw new BadRequestException("La respuesta contiene un campo desconocido: '" + llave + "'.");
+			}
+		}
 
 		for (FormularioCampoEntity campo : campos) {
 			String llave = campo.getLlave();
@@ -106,6 +123,17 @@ public class ParticipantService {
 			}
 
 			Object valor = respuestas.get(llave);
+			if (valor != null && tipo == TipoCampoEnum.FILE) {
+				validarUrlArchivo(valor, campo.getEtiqueta());
+			}
+			if (valor != null && tipo == TipoCampoEnum.NUMBER) {
+				try {
+					if (!(valor instanceof Number) && !(valor instanceof String)) throw new NumberFormatException();
+					new BigDecimal(valor.toString().trim());
+				} catch (NumberFormatException ex) {
+					throw new BadRequestException("El valor del campo '" + campo.getEtiqueta() + "' debe ser numérico.");
+				}
+			}
 
 			if (campo.getRequerido()) {
 				if (valor == null || valor.toString().trim().isEmpty()) {
@@ -224,6 +252,25 @@ public class ParticipantService {
 					}
 				}
 			}
+		}
+	}
+
+	private void validarUrlArchivo(Object valor, String etiqueta) {
+		if (!(valor instanceof String url)) {
+			throw new BadRequestException("El archivo del campo '" + etiqueta + "' no es válido.");
+		}
+		try {
+			URI uri = URI.create(url.trim());
+			String host = uri.getHost();
+			String hostR2 = storagePublicUrl == null || storagePublicUrl.isBlank()
+					? null : URI.create(storagePublicUrl).getHost();
+			boolean proveedorPermitido = "res.cloudinary.com".equalsIgnoreCase(host)
+					|| (hostR2 != null && hostR2.equalsIgnoreCase(host));
+			if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo() != null || !proveedorPermitido) {
+				throw new BadRequestException("El archivo del campo '" + etiqueta + "' debe tener una URL segura.");
+			}
+		} catch (IllegalArgumentException ex) {
+			throw new BadRequestException("El archivo del campo '" + etiqueta + "' debe tener una URL válida.");
 		}
 	}
 

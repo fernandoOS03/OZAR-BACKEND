@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -149,6 +150,24 @@ class EventoFormularioServiceTest {
         // El cruce tiene que apuntar al tenant del evento, no a otro. Si el slug se
         // normalizara a mano se rompería con slugs que traigan caracteres raros.
         verify(tenantRunner).runInTenantContext(eq(TENANT), any(Supplier.class));
+    }
+
+    @Test
+    void lecturaPublicaVuelveALeerPreguntasTrasUnCambio() {
+        EventoEntity evento = eventoActivo();
+        when(eventoRepository.findBySlug(SLUG)).thenReturn(java.util.Optional.of(evento));
+        FormularioCampoEntity inicial = campo("pregunta_inicial", 0);
+        FormularioCampoEntity actualizado = campo("pregunta_actualizada", 0);
+        when(formularioCampoService.listarCampos()).thenReturn(
+                List.of(new com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO(inicial)),
+                List.of(new com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO(actualizado)));
+
+        FormularioPublicoResponseDTO primera = service.obtenerFormularioPublico(SLUG);
+        FormularioPublicoResponseDTO segunda = service.obtenerFormularioPublico(SLUG);
+
+        assertEquals("pregunta_inicial", primera.campos().get(0).llave());
+        assertEquals("pregunta_actualizada", segunda.campos().get(0).llave());
+        verify(formularioCampoService, times(2)).listarCampos();
     }
 
     @Test
