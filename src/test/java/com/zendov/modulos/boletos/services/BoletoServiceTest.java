@@ -22,6 +22,7 @@ import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
+import com.zendov.shared.services.QrGeneratorService;
 
 class BoletoServiceTest {
 

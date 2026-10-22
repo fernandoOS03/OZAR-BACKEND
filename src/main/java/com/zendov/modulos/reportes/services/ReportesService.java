@@ -22,12 +22,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import com.zendov.modulos.formularios.entities.FormularioCampoEntity;
@@ -76,8 +78,19 @@ public class ReportesService {
     private EntityManager entityManager;
 
     private static final long RESUMEN_CACHE_TTL_MILLIS = 60_000L;
-    private final Map<UUID, CacheEntry> resumenCache = new ConcurrentHashMap<>();
-    private final Map<UUID, DashboardCacheEntry> dashboardCache = new ConcurrentHashMap<>();
+    private static final int MAX_CACHE_ENTRIES = 200;
+
+    private static <K, V> Map<K, V> createBoundedLruCache(int maxSize) {
+        return java.util.Collections.synchronizedMap(new LinkedHashMap<K, V>(maxSize, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<K, V> eldest) {
+                return size() > maxSize;
+            }
+        });
+    }
+
+    private final Map<UUID, CacheEntry> resumenCache = createBoundedLruCache(MAX_CACHE_ENTRIES);
+    private final Map<UUID, DashboardCacheEntry> dashboardCache = createBoundedLruCache(MAX_CACHE_ENTRIES);
 
     private record CacheEntry(DashboardResumen value, long expiresAt) {
     }
@@ -136,6 +149,7 @@ public class ReportesService {
         if (eventoId == null) {
             return;
         }
+
         long now = System.currentTimeMillis();
         DashboardResumen resumen = new DashboardResumen(0, 0, 0, 0.0, 0.0);
         DashboardEstados estados = new DashboardEstados(Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
@@ -153,6 +167,14 @@ public class ReportesService {
         dashboardCache.put(eventoId, new DashboardCacheEntry(emptyDashboard, now + RESUMEN_CACHE_TTL_MILLIS));
         resumenCache.put(eventoId, new CacheEntry(resumen, now + RESUMEN_CACHE_TTL_MILLIS));
         log.info("[ReportesService] Pre-calentamiento de caché exitoso para evento nuevo: {}", eventoId);
+    }
+
+    public void invalidarCacheEvento(UUID eventoId) {
+        if (eventoId == null) {
+            return;
+        }
+        resumenCache.remove(eventoId);
+        dashboardCache.remove(eventoId);
     }
 
     private DashboardResumen calcularResumen(UUID eventoId) {
@@ -327,8 +349,15 @@ public class ReportesService {
         return list;
     }
 
+    @SuppressWarnings("unchecked")
     private Map<String, List<DataPointDTO>> precalcularDataPoints(List<FormularioCampoEntity> campos) {
-        Map<String, List<DataPointDTO>> map = new HashMap<>();
+        if (campos == null || campos.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        List<String> llavesAnaliticas = new ArrayList<>();
+        Set<String> checkboxKeys = new HashSet<>();
+
         for (FormularioCampoEntity campo : campos) {
             if (campo.getTipo() == null)
                 continue;
@@ -338,17 +367,93 @@ public class ReportesService {
             if (esCampoIgnorado(llave, campo.getTipo()))
                 continue;
 
-            if (esCuantificable(campo.getTipo())) {
-                List<DataPointDTO> points;
+            if (esCuantificable(campo.getTipo()) && LLAVE_PATTERN.matcher(llave.trim()).matches()) {
+                String clean = llave.trim();
+                llavesAnaliticas.add(clean);
                 if (campo.getTipo() == TipoCampoEnum.CHECKBOX || campo.getTipo() == TipoCampoEnum.GRID_CHECKBOX) {
-                    points = agruparCheckboxDataPoints(llave);
-                } else {
-                    points = agruparGenericoDataPoints(llave);
+                    checkboxKeys.add(clean);
                 }
-                map.put(llave, points);
             }
         }
-        return map;
+
+        for (String demogKey : List.of("pais", "genero", "sede")) {
+            if (!llavesAnaliticas.contains(demogKey)) {
+                llavesAnaliticas.add(demogKey);
+            }
+        }
+
+        if (llavesAnaliticas.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        Map<String, Map<String, Long>> acumuladosPorLlave = new HashMap<>();
+
+        try {
+            Query query = entityManager.createNativeQuery(
+                    """
+                            SELECT kv.llave, kv.valor, CAST(COUNT(*) AS BIGINT)
+                            FROM participantes p
+                            CROSS JOIN LATERAL jsonb_each_text(p.respuestas_dinamicas) AS kv(llave, valor)
+                            WHERE kv.llave IN (:llavesAnaliticas) AND p.deleted_at IS NULL
+                            GROUP BY kv.llave, kv.valor
+                            """);
+            query.setParameter("llavesAnaliticas", llavesAnaliticas);
+            List<Object[]> rows = query.getResultList();
+
+            for (Object[] row : rows) {
+                if (row == null || row.length < 3)
+                    continue;
+                String llave = row[0] != null ? row[0].toString() : null;
+                String valor = row[1] != null ? row[1].toString() : null;
+                long count = toLong(row[2]);
+
+                if (llave == null || valor == null || valor.trim().isBlank()) {
+                    continue;
+                }
+
+                String raw = valor.trim();
+                if (checkboxKeys.contains(llave)) {
+                    if (raw.startsWith("[") && raw.endsWith("]")) {
+                        String inner = raw.substring(1, raw.length() - 1);
+                        for (String elem : inner.split(",")) {
+                            String clean = elem.trim().replace("\"", "").replace("'", "");
+                            if (!clean.isBlank()) {
+                                acumuladosPorLlave.computeIfAbsent(llave, k -> new LinkedHashMap<>())
+                                        .merge(formatLabel(clean), count, Long::sum);
+                            }
+                        }
+                    } else if (raw.contains(", ")) {
+                        for (String elem : raw.split(", ")) {
+                            String clean = elem.trim();
+                            if (!clean.isBlank()) {
+                                acumuladosPorLlave.computeIfAbsent(llave, k -> new LinkedHashMap<>())
+                                        .merge(formatLabel(clean), count, Long::sum);
+                            }
+                        }
+                    } else {
+                        acumuladosPorLlave.computeIfAbsent(llave, k -> new LinkedHashMap<>())
+                                .merge(formatLabel(raw), count, Long::sum);
+                    }
+                } else {
+                    acumuladosPorLlave.computeIfAbsent(llave, k -> new LinkedHashMap<>())
+                            .merge(formatLabel(raw), count, Long::sum);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Error precalculando data points agregados: {}", e.getMessage());
+            return Collections.emptyMap();
+        }
+
+        Map<String, List<DataPointDTO>> resultado = new HashMap<>();
+        for (Map.Entry<String, Map<String, Long>> entry : acumuladosPorLlave.entrySet()) {
+            List<DataPointDTO> points = entry.getValue().entrySet().stream()
+                    .map(e -> new DataPointDTO(e.getKey(), e.getValue()))
+                    .sorted((a, b) -> Long.compare(b.value(), a.value()))
+                    .toList();
+            resultado.put(entry.getKey(), points);
+        }
+
+        return resultado;
     }
 
     private List<GraficoDinamicoDTO> agregarGraficosDinamicos(List<FormularioCampoEntity> campos,

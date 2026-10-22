@@ -30,6 +30,7 @@ import com.zendov.modulos.notificaciones.repositories.PlantillaNotificacionRepos
 import com.zendov.modulos.notificaciones.services.PlantillaNotificacionService;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
+import com.zendov.shared.enums.EstadoGeneralEnum;
 import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.shared.enums.TipoDisparadorEnum;
 import com.zendov.shared.events.CorreoDisparadorEvent;
@@ -39,127 +40,147 @@ import com.zendov.shared.events.ParticipanteRegistradoEvent;
 @ExtendWith(MockitoExtension.class)
 class NotificacionEventListenerTest {
 
-        private static final String TENANT = "tenant_test";
+    private static final String TENANT = "tenant_test";
 
-        @Mock
-        private ParticipantRepository participantRepository;
+    @Mock
+    private ParticipantRepository participantRepository;
 
-        @Mock
-        private EventoRepository eventoRepository;
+    @Mock
+    private EventoRepository eventoRepository;
 
-        @Mock
-        private PlantillaNotificacionService plantillaNotificacionService;
+    @Mock
+    private PlantillaNotificacionService plantillaNotificacionService;
 
-        @Mock
-        private PlantillaNotificacionRepository plantillaNotificacionRepository;
+    @Mock
+    private PlantillaNotificacionRepository plantillaNotificacionRepository;
 
-        @Mock
-        private TenantRunner tenantRunner;
+    @Mock
+    private TenantRunner tenantRunner;
 
-        @Mock
-        private EventModuleCapabilityService moduleCapabilityService;
+    @Mock
+    private EventModuleCapabilityService moduleCapabilityService;
 
-        @InjectMocks
-        private NotificacionEventListener listener;
+    @InjectMocks
+    private NotificacionEventListener listener;
 
-        @BeforeEach
-        void setUp() {
-                lenient().doAnswer(invocation -> {
-                        Runnable action = invocation.getArgument(1);
-                        action.run();
-                        return null;
-                }).when(tenantRunner).runInTenantContext(anyString(), any(Runnable.class));
+    @BeforeEach
+    void setUp() {
+        lenient().doAnswer(invocation -> {
+            Runnable action = invocation.getArgument(1);
+            action.run();
+            return null;
+        }).when(tenantRunner).runInTenantContext(anyString(), any(Runnable.class));
 
-                lenient().when(moduleCapabilityService.isModuleEnabledForEntity(any(), eq(ModuloEnum.NOTIFICACIONES)))
-                                .thenReturn(true);
-                lenient().when(moduleCapabilityService.isModuleEnabledForEntity(any(), eq(ModuloEnum.BOLETOS)))
-                                .thenReturn(true);
-        }
+        lenient().when(moduleCapabilityService.isModuleEnabledForEntity(any(), eq(ModuloEnum.NOTIFICACIONES)))
+                .thenReturn(true);
+        lenient().when(moduleCapabilityService.isModuleEnabledForEntity(any(), eq(ModuloEnum.BOLETOS)))
+                .thenReturn(true);
+    }
 
-        @AfterEach
-        void tearDown() {
-                TenantContext.clear();
-        }
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+    }
 
-        @Test
-        void participanteConfirmadoEnviaConfirmacionFinalYEntregaBoletoSiAplica() {
-                UUID participanteId = UUID.randomUUID();
-                UUID eventoId = UUID.randomUUID();
-                TenantContext.setCurrentTenant(TENANT);
+    @Test
+    void participanteConfirmadoEnviaConfirmacionFinalYEntregaBoletoSiAplica() {
+        UUID participanteId = UUID.randomUUID();
+        UUID eventoId = UUID.randomUUID();
+        TenantContext.setCurrentTenant(TENANT);
 
-                ParticipantsEntity participante = new ParticipantsEntity();
-                participante.setId(participanteId);
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(participanteId);
 
-                EventoEntity evento = new EventoEntity();
-                evento.setId(eventoId);
-                evento.setRequiereBoletos(true);
-                evento.setTenantId(TENANT);
+        EventoEntity evento = new EventoEntity();
+        evento.setId(eventoId);
+        evento.setRequiereBoletos(true);
+        evento.setTenantId(TENANT);
 
-                when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
-                when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
 
-                PlantillaNotificacionEntity plantillaBoleto = PlantillaNotificacionEntity.builder()
-                                .activa(true)
-                                .tipoDisparador(TipoDisparadorEnum.ENTREGA_BOLETO)
-                                .build();
-                when(plantillaNotificacionRepository.findByTipoDisparador(TipoDisparadorEnum.ENTREGA_BOLETO))
-                                .thenReturn(List.of(plantillaBoleto));
+        PlantillaNotificacionEntity plantillaBoleto = PlantillaNotificacionEntity.builder()
+                .activa(true)
+                .tipoDisparador(TipoDisparadorEnum.ENTREGA_BOLETO)
+                .build();
+        when(plantillaNotificacionRepository.findByTipoDisparador(TipoDisparadorEnum.ENTREGA_BOLETO))
+                .thenReturn(List.of(plantillaBoleto));
 
-                ParticipanteConfirmadoEvent event = new ParticipanteConfirmadoEvent(
-                                this, participanteId, eventoId, TENANT, true);
+        ParticipanteConfirmadoEvent event = new ParticipanteConfirmadoEvent(
+                this, participanteId, eventoId, TENANT, true);
 
-                listener.handleParticipanteConfirmado(event);
+        listener.handleParticipanteConfirmado(event);
 
-                verify(plantillaNotificacionService).resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_FINAL,
-                                participante,
-                                evento);
-                verify(plantillaNotificacionService).resolverYEnviar(TipoDisparadorEnum.ENTREGA_BOLETO, participante,
-                                evento);
-        }
+        verify(plantillaNotificacionService).resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_FINAL, participante, evento);
+        verify(plantillaNotificacionService).resolverYEnviar(TipoDisparadorEnum.ENTREGA_BOLETO, participante, evento);
+    }
 
-        @Test
-        void participanteRegistradoEnviaRegistroInicial() {
-                UUID participanteId = UUID.randomUUID();
-                UUID eventoId = UUID.randomUUID();
+    @Test
+    void participanteRegistradoConEstadoInscritoEnviaRegistroInicial() {
+        UUID participanteId = UUID.randomUUID();
+        UUID eventoId = UUID.randomUUID();
 
-                EventoEntity evento = new EventoEntity();
-                evento.setId(eventoId);
-                evento.setTenantId(TENANT);
+        EventoEntity evento = new EventoEntity();
+        evento.setId(eventoId);
+        evento.setTenantId(TENANT);
 
-                ParticipantsEntity participante = new ParticipantsEntity();
-                participante.setId(participanteId);
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(participanteId);
+        participante.setEstadoGeneral(EstadoGeneralEnum.INSCRITO);
 
-                when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
-                when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
 
-                ParticipanteRegistradoEvent event = new ParticipanteRegistradoEvent(this, participanteId, null,
-                                eventoId);
-                listener.handleParticipanteRegistrado(event);
+        ParticipanteRegistradoEvent event = new ParticipanteRegistradoEvent(this, participanteId, null, eventoId);
+        listener.handleParticipanteRegistrado(event);
 
-                verify(plantillaNotificacionService).resolverYEnviar(TipoDisparadorEnum.REGISTRO_INICIAL, participante,
-                                evento);
-        }
+        verify(plantillaNotificacionService).resolverYEnviar(TipoDisparadorEnum.REGISTRO_INICIAL, participante, evento);
+        verify(plantillaNotificacionService, never()).resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_FINAL, participante, evento);
+    }
 
-        @Test
-        void correoDisparadorGenericoEnviaNotificacion() {
-                UUID participanteId = UUID.randomUUID();
-                UUID eventoId = UUID.randomUUID();
+    @Test
+    void participanteRegistradoDirectoACompletadoNoEnviaRegistroInicialSinoConfirmacionFinal() {
+        UUID participanteId = UUID.randomUUID();
+        UUID eventoId = UUID.randomUUID();
 
-                EventoEntity evento = new EventoEntity();
-                evento.setId(eventoId);
-                evento.setTenantId(TENANT);
+        EventoEntity evento = new EventoEntity();
+        evento.setId(eventoId);
+        evento.setTenantId(TENANT);
 
-                ParticipantsEntity participante = new ParticipantsEntity();
-                participante.setId(participanteId);
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(participanteId);
+        participante.setEstadoGeneral(EstadoGeneralEnum.COMPLETADO);
 
-                when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
-                when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
 
-                CorreoDisparadorEvent event = new CorreoDisparadorEvent(this, TipoDisparadorEnum.CONFIRMACION_PAGO,
-                                participanteId, eventoId);
-                listener.handleCorreoDisparador(event);
+        ParticipanteRegistradoEvent event = new ParticipanteRegistradoEvent(this, participanteId, null, eventoId);
+        listener.handleParticipanteRegistrado(event);
 
-                verify(plantillaNotificacionService).resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_PAGO, participante,
-                                evento);
-        }
+        // Anti-doble-correo: Solo CONFIRMACION_FINAL, CERO REGISTRO_INICIAL
+        verify(plantillaNotificacionService, never()).resolverYEnviar(TipoDisparadorEnum.REGISTRO_INICIAL, participante, evento);
+        verify(plantillaNotificacionService).resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_FINAL, participante, evento);
+    }
+
+    @Test
+    void correoDisparadorGenericoEnviaNotificacion() {
+        UUID participanteId = UUID.randomUUID();
+        UUID eventoId = UUID.randomUUID();
+
+        EventoEntity evento = new EventoEntity();
+        evento.setId(eventoId);
+        evento.setTenantId(TENANT);
+
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(participanteId);
+
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
+
+        CorreoDisparadorEvent event = new CorreoDisparadorEvent(this, TipoDisparadorEnum.CONFIRMACION_PAGO,
+                participanteId, eventoId);
+        listener.handleCorreoDisparador(event);
+
+        verify(plantillaNotificacionService).resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_PAGO, participante, evento);
+    }
 }

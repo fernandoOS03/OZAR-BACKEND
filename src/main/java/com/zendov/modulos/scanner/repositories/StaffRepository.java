@@ -15,6 +15,10 @@ import com.zendov.modulos.scanner.entities.StaffEntity;
 public interface StaffRepository extends JpaRepository<StaffEntity, UUID> {
 
     @Query("SELECT s FROM StaffEntity s JOIN FETCH s.evento e " +
+            "WHERE s.documentoIdentidad = :documento AND s.estadoActivo = true AND e.activo = true")
+    List<StaffEntity> findActivosByDocumentoIdentidad(@Param("documento") String documento);
+
+    @Query("SELECT s FROM StaffEntity s JOIN FETCH s.evento e " +
             "WHERE s.documentoIdentidad = :documento AND s.estadoActivo = true")
     Optional<StaffEntity> findByDocumentoIdentidadAndActivo(@Param("documento") String documento);
 

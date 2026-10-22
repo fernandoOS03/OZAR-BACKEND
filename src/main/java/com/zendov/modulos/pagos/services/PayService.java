@@ -5,16 +5,21 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
+import com.zendov.core.exceptions.UnprocessableEntityException;
+import com.zendov.modulos.pagos.dtos.CuentaCobroResumenDTO;
+import com.zendov.modulos.pagos.dtos.TransaccionDTO;
 import com.zendov.modulos.pagos.dtos.AbonoRequestDTO;
 import com.zendov.modulos.pagos.dtos.AbonoResponseDTO;
 import com.zendov.modulos.pagos.entities.AccountPayEntity;
@@ -33,13 +38,13 @@ import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.shared.enums.TipoDisparadorEnum;
-import com.zendov.modulos.notificaciones.services.PlantillaNotificacionService;
+import com.zendov.shared.events.CorreoDisparadorEvent;
+import org.springframework.context.ApplicationEventPublisher;
 
 import com.zendov.modulos.pagos.dtos.PricingRuleDTO;
 import com.zendov.modulos.pagos.dtos.PricingRulesConfigDTO;
 import java.util.List;
 
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PayService {
@@ -50,9 +55,31 @@ public class PayService {
     private final ParticipantRepository participantRepository;
     private final ParticipantStateContextService participantStateContextService;
     private final EventoRepository eventoRepository;
-    private final PlantillaNotificacionService plantillaNotificacionService;
+    private final ApplicationEventPublisher applicationEventPublisher;
     private final TarifaEvaluatorService tarifaEvaluatorService;
     private final FormPricingValidationService formPricingValidationService;
+    private final com.zendov.modulos.reportes.services.ReportesService reportesService;
+
+    @Transactional(readOnly = true)
+    public Page<CuentaCobroResumenDTO> listarCuentas(EstadoPagoEnum estadoPago, String search, Pageable pageable) {
+        String normalizedSearch = search == null || search.isBlank() ? null : search.trim();
+        return accountPayRepository.buscarResumenes(estadoPago, normalizedSearch, pageable)
+                .map(row -> new CuentaCobroResumenDTO(
+                        row.getCuentaPagoId(), row.getParticipanteId(), row.getDocumento(),
+                        row.getNombreCompleto(), row.getCategoriaTarifa(), row.getCodigoMoneda(),
+                        row.getMontoObjetivo(), row.getTotalAbonado(), row.getSaldoPendiente(),
+                        row.getEstadoPago(), row.getFechaUltimoMovimiento()));
+    }
+
+    @Transactional(readOnly = true)
+    public List<TransaccionDTO> listarTransacciones(UUID cuentaPagoId) {
+        if (!accountPayRepository.existsById(cuentaPagoId)) {
+            throw new ResourceNotFoundException("Cuenta de pago no encontrada para el ID: " + cuentaPagoId);
+        }
+        return transaccionRepository.findByAccountPayId(cuentaPagoId).stream()
+                .map(TransaccionDTO::new)
+                .toList();
+    }
 
     /**
      * Calcula la tarifa estimada para un participante considerando su tarifa
@@ -126,37 +153,13 @@ public class PayService {
         AccountPayEntity cuenta = resolverCuenta(dto);
 
         if (cuenta.getTarifaCongelada() == null) {
-            MonedasEnum monedaPago = parsearMoneda(dto.tipoMoneda());
-
-            String tenantId = TenantContext.getCurrentTenant();
-            if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
-                throw new BadRequestException("No se ha definido el evento actual para calcular la tarifa");
+            if (cuenta.getTarifaEstimada() == null || cuenta.getTarifaEstimada().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BadRequestException("La cuenta no tiene una tarifa estimada válida para congelar");
             }
-
-            java.util.List<TarifaConfigEntity> tarifasActivas = tarifaConfigRepository
-                    .buscarTarifasVigentes(LocalDate.now());
-
-            if (tarifasActivas.isEmpty()) {
-                throw new ResourceNotFoundException(
-                        "No hay tarifas configuradas para la fecha actual");
+            cuenta.setTarifaCongelada(cuenta.getTarifaEstimada());
+            if (cuenta.getCodigoMoneda() == null) {
+                cuenta.setCodigoMoneda(parsearMoneda(dto.tipoMoneda()));
             }
-
-            TarifaConfigEntity tarifaAplicable = tarifaEvaluatorService.evaluarTarifa(cuenta.getParticipante(),
-                    tarifasActivas);
-
-            if (tarifaAplicable == null) {
-                throw new BadRequestException(
-                        "El participante no cumple con las reglas de ninguna tarifa y no existe tarifa base configurada.");
-            }
-
-            BigDecimal montoTarifa = tarifaAplicable.getPrecios().get(monedaPago);
-            if (montoTarifa == null) {
-                throw new BadRequestException(
-                        "La tarifa aplicable no tiene un precio configurado para la moneda: " + monedaPago.getNombre());
-            }
-
-            cuenta.setTarifaCongelada(montoTarifa);
-            cuenta.setCodigoMoneda(monedaPago);
 
         } else {
             if (cuenta.getCodigoMoneda() == null) {
@@ -183,10 +186,13 @@ public class PayService {
         transaccion.setNumeroOperacion(dto.numeroOperacion());
         transaccion.setAccountPay(cuenta);
 
-        transaccionRepository.save(transaccion);
-
         BigDecimal totalAbonado = cuenta.getTotalAbonado() != null ? cuenta.getTotalAbonado() : BigDecimal.ZERO;
         BigDecimal nuevoTotal = totalAbonado.add(dto.montoIngresado());
+        BigDecimal limiteFisico = cuenta.getTarifaCongelada().multiply(BigDecimal.valueOf(1.01));
+        if (nuevoTotal.compareTo(limiteFisico) > 0) {
+            throw new UnprocessableEntityException("El abono excede el saldo permitido para la tarifa congelada");
+        }
+        transaccionRepository.save(transaccion);
         cuenta.setTotalAbonado(nuevoTotal);
 
         BigDecimal tarifaCongelada = cuenta.getTarifaCongelada() != null ? cuenta.getTarifaCongelada()
@@ -229,13 +235,16 @@ public class PayService {
         }
 
         if (participante != null && evento != null) {
-            try {
-                plantillaNotificacionService.resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_PAGO, participante,
-                        evento);
-            } catch (Exception e) {
-                log.error("Error al enviar notificación de confirmación de pago para participante {}: {}",
-                        participante.getId(), e.getMessage(), e);
-            }
+            applicationEventPublisher.publishEvent(
+                    new CorreoDisparadorEvent(
+                            this,
+                            TipoDisparadorEnum.CONFIRMACION_PAGO,
+                            participante.getId(),
+                            evento.getId(),
+                            evento.getTenantId()));
+        }
+        if (evento != null && reportesService != null) {
+            reportesService.invalidarCacheEvento(evento.getId());
         }
 
         double porcentaje = tarifaCongelada.compareTo(BigDecimal.ZERO) > 0

@@ -43,6 +43,7 @@ import org.springframework.transaction.support.DefaultTransactionStatus;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantMigrationService;
 import com.zendov.modulos.boletos.services.BoletoService;
+import com.zendov.modulos.pagos.repositories.TransaccionRepository;
 import com.zendov.modulos.eventos.entities.EventConfiguration;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventConfigurationRepository;
@@ -63,8 +64,7 @@ import com.zendov.shared.enums.EstadoPagoEnum;
 import com.zendov.shared.enums.MetodoPagoEnum;
 import com.zendov.shared.enums.MonedasEnum;
 import com.zendov.shared.enums.TipoDisparadorEnum;
-import com.zendov.modulos.notificaciones.services.EmailService;
-import com.zendov.modulos.notificaciones.services.EmailWithAttachmentService;
+import software.amazon.awssdk.services.ses.SesClient;
 
 @SpringBootTest
 @Import(ParticipanteConfirmadoTransaccionalIntegrationTest.TestTxConfig.class)
@@ -132,6 +132,9 @@ class ParticipanteConfirmadoTransaccionalIntegrationTest {
     private AccountPayRepository accountPayRepository;
 
     @MockBean
+    private TransaccionRepository transaccionRepository;
+
+    @MockBean
     private ParticipantRepository participantRepository;
 
     @MockBean
@@ -147,10 +150,7 @@ class ParticipanteConfirmadoTransaccionalIntegrationTest {
     private BoletoService boletoService;
 
     @MockBean
-    private EmailService emailService;
-
-    @MockBean
-    private EmailWithAttachmentService emailWithAttachmentService;
+    private SesClient sesClient;
 
     @SpyBean
     private PlantillaNotificacionService plantillaNotificacionService;
@@ -284,9 +284,9 @@ class ParticipanteConfirmadoTransaccionalIntegrationTest {
         // Verificación obligatoria: PlantillaNotificacionService (SpyBean) JAMÁS fue
         // ejecutado
         verify(plantillaNotificacionService, never()).resolverYEnviar(any(), any(), any());
-        verify(emailService, never()).sendEmail(any(), any(), any());
+        verify(sesClient, never()).sendEmail(any(software.amazon.awssdk.services.ses.model.SendEmailRequest.class));
         verify(boletoService, never()).generarPdfParticipante(any(UUID.class));
-        verify(emailWithAttachmentService, never()).sendEmailWithPdf(any(), any(), any(), any(), any());
+        verify(sesClient, never()).sendRawEmail(any(software.amazon.awssdk.services.ses.model.SendRawEmailRequest.class));
     }
 
     @Test

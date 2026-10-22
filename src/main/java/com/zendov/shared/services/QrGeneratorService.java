@@ -1,4 +1,4 @@
-package com.zendov.modulos.boletos.services;
+package com.zendov.shared.services;
 
 import java.awt.BasicStroke;
 import java.awt.Color;
@@ -10,6 +10,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Base64;
 import java.util.EnumMap;
 import java.util.Map;
 
@@ -28,40 +29,47 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * Servicio transversal de generación de códigos QR con isotipo zendov.
+ * <p>
+ * <strong>Fuente única de verdad del QR</strong>: todo código QR del sistema
+ * debe generarse exclusivamente a través de este servicio. Ni
+ * {@code BoletoService}
+ * ni {@code FotocheckService} pueden construir por su cuenta el contenido o la
+ * imagen del QR.
+ * </p>
+ *
+ * <p>
+ * El contenido canónico del QR es el {@code participanteId} UUID (string),
+ * que es el identificador que valida {@code EscaneoService} en el módulo
+ * scanner.
+ * </p>
+ */
 @Slf4j
 @Service
 public class QrGeneratorService {
 
-    // Resolución alta para nitidez en PDFs y pantallas móviles
-    private static final int QR_SIZE_PX = 300;
+    private static final int QR_DEFAULT_SIZE_PX = 300;
     private static final String QR_FORMAT = "PNG";
-    private static final String PATH_LOGO_zendov = "static/imagenes/logo-zendov.png";
+    private static final String PATH_LOGO_ZENDOV = "static/imagenes/logo-zendov.png";
 
     // Paleta de identidad zendov Events
-    private static final Color COLOR_zendov_GREEN = new Color(0, 200, 83); // #00C853
+    private static final Color COLOR_ZENDOV_GREEN = new Color(0, 200, 83); // #00C853
     private static final Color COLOR_BORDER_SUBTLE = new Color(226, 232, 240); // #E2E8F0
 
     /**
      * Genera un código QR de alta resolución con el isotipo de la marca zendov
-     * incrustado en el centro como identificador visual de autenticidad.
+     * incrustado en el centro.
      *
-     * @param contenido Contenido textual a codificar (UUID del participante)
+     * @param contenido Contenido textual a codificar (ej. UUID del participante)
+     * @param dimension Tamaño en píxeles del QR (ancho y alto)
      * @return Arreglo de bytes en formato PNG del QR generado
      */
-    public byte[] generarQr(String contenido) {
-        return generarQrConLogo(contenido);
-    }
-
-    /**
-     * Genera el código QR aplicando nivel H de corrección de errores (hasta 30% de
-     * redundancia)
-     * para permitir que el badge central de zendov no degrade la lectura del
-     * escáner móvil.
-     *
-     * @param contenido Valor a codificar (ej. ID/UUID del participante)
-     * @return Arreglo de bytes del código QR con isotipo zendov
-     */
-    public byte[] generarQrConLogo(String contenido) {
+    public byte[] generarQrPng(String contenido, int dimension) {
+        if (contenido == null || contenido.isBlank()) {
+            throw new IllegalArgumentException("El contenido del QR no puede ser nulo o vacío");
+        }
+        int size = dimension > 0 ? dimension : QR_DEFAULT_SIZE_PX;
         try {
             Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
             hints.put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.H);
@@ -69,12 +77,10 @@ public class QrGeneratorService {
             hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");
 
             QRCodeWriter qrWriter = new QRCodeWriter();
-            BitMatrix bitMatrix = qrWriter.encode(contenido, BarcodeFormat.QR_CODE, QR_SIZE_PX, QR_SIZE_PX, hints);
+            BitMatrix bitMatrix = qrWriter.encode(contenido, BarcodeFormat.QR_CODE, size, size, hints);
 
             BufferedImage qrImage = MatrixToImageWriter.toBufferedImage(bitMatrix);
-
-            // Superponer el isotipo zendov en el centro de la matriz
-            incrustarIdentificadorzendov(qrImage);
+            incrustarIdentificadorZendov(qrImage);
 
             ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
             ImageIO.write(qrImage, QR_FORMAT, outputStream);
@@ -82,10 +88,22 @@ public class QrGeneratorService {
             return outputStream.toByteArray();
 
         } catch (WriterException | IOException e) {
-            log.error("Error al generar QR con identificador zendov para contenido '{}': {}", contenido, e.getMessage(),
-                    e);
-            throw new RuntimeException("No se pudo generar el código QR con identificador zendov", e);
+            log.error("Error al generar QR para contenido '{}': {}", contenido, e.getMessage(), e);
+            throw new RuntimeException("No se pudo generar el código QR", e);
         }
+    }
+
+    /**
+     * Genera un código QR con dimensión por defecto (300x300 px) y lo retorna
+     * como Data URI base64 lista para embeber en HTML ({@code <img src="..."/>}).
+     *
+     * @param contenido Contenido textual a codificar (ej. UUID del participante)
+     * @param dimension Tamaño en píxeles del QR; si es 0 o negativo usa 300px
+     * @return Data URI {@code data:image/png;base64,...}
+     */
+    public String generarQrBase64DataUri(String contenido, int dimension) {
+        byte[] pngBytes = generarQrPng(contenido, dimension);
+        return "data:image/png;base64," + Base64.getEncoder().encodeToString(pngBytes);
     }
 
     /**
@@ -93,7 +111,7 @@ public class QrGeneratorService {
      * (cápsulas verdes inclinadas a 32° oficiales de la suite zendov / Zendov
      * Scanner).
      */
-    private void incrustarIdentificadorzendov(BufferedImage qrImage) {
+    private void incrustarIdentificadorZendov(BufferedImage qrImage) {
         int qrWidth = qrImage.getWidth();
         int qrHeight = qrImage.getHeight();
 
@@ -120,7 +138,7 @@ public class QrGeneratorService {
             // 2. Intentar cargar logo oficial desde archivo si existe
             boolean logoDibujado = false;
             try {
-                ClassPathResource resource = new ClassPathResource(PATH_LOGO_zendov);
+                ClassPathResource resource = new ClassPathResource(PATH_LOGO_ZENDOV);
                 if (resource.exists()) {
                     try (InputStream is = resource.getInputStream()) {
                         BufferedImage logoImg = ImageIO.read(is);
@@ -136,13 +154,13 @@ public class QrGeneratorService {
                 }
             } catch (Exception ex) {
                 log.debug("No se pudo cargar {} desde classpath, usando renderizado vectorial zendov: {}",
-                        PATH_LOGO_zendov, ex.getMessage());
+                        PATH_LOGO_ZENDOV, ex.getMessage());
             }
 
             // 3. Fallback vectorial nativo: Renderizar el Isotipo zendov (3 cápsulas verdes
             // inclinadas)
             if (!logoDibujado) {
-                dibujarIsotipoVectorialzendov(g2, badgeX, badgeY, badgeSize);
+                dibujarIsotipoVectorialZendov(g2, badgeX, badgeY, badgeSize);
             }
 
         } finally {
@@ -155,19 +173,16 @@ public class QrGeneratorService {
      * Scanner
      * con inclinación de 32 grados en color verde esmeralda (#00C853).
      */
-    private void dibujarIsotipoVectorialzendov(Graphics2D g2, int badgeX, int badgeY, int badgeSize) {
+    private void dibujarIsotipoVectorialZendov(Graphics2D g2, int badgeX, int badgeY, int badgeSize) {
         float centerX = badgeX + (badgeSize / 2.0f);
         float centerY = badgeY + (badgeSize / 2.0f);
 
-        // Escala normalizada respecto a una cuadrícula de 34px
         float scale = badgeSize / 48.0f;
 
         AffineTransform transformOriginal = g2.getTransform();
         try {
-            // Trasladar al centro del badge
             g2.translate(centerX - (14.0f * scale), centerY - (14.0f * scale));
-
-            g2.setColor(COLOR_zendov_GREEN);
+            g2.setColor(COLOR_ZENDOV_GREEN);
 
             // Cápsula 1 (izquierda)
             AffineTransform t1 = new AffineTransform();

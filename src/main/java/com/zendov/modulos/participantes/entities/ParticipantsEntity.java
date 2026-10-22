@@ -92,6 +92,10 @@ public class ParticipantsEntity {
 	@Builder.Default
 	private EstadoHospedajeEnum estadoHospedaje = EstadoHospedajeEnum.PENDIENTE;
 
+	@Column(name = "categoria_tarifa", length = 30, nullable = false)
+	@Builder.Default
+	private String categoriaTarifa = "GENERAL";
+
 	@Column(name = "fecha_registro")
 	private LocalDateTime fechaRegistro;
 

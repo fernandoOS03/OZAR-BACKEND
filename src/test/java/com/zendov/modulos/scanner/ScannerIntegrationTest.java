@@ -152,6 +152,7 @@ class ScannerIntegrationTest {
         staff.setNombreCompleto("Operador Scanner");
         staff.setPinAcceso("$2a$10$hashedPinTest123");
         staff.setEstadoActivo(true);
+        staff.setEvento(evento);
 
         beneficio = new BeneficioEntity();
         beneficio.setId(UUID.randomUUID());
@@ -184,11 +185,8 @@ class ScannerIntegrationTest {
     @DisplayName("1. Login de staff genera JWT con claim 'tenant_id' y TenantFilter enruta a evt_* sin header X-Tenant-ID")
     void testFlujoStaffLoginYEnrutamientoTenantFilter() throws Exception {
         // Arrange login
-        StaffLoginRequestDTO loginRequest = new StaffLoginRequestDTO("47891234", "123456",
-                "congreso-internacional-2026", null);
-        when(eventoRepository.findByTenantIdAndActivoTrue("congreso-internacional-2026")).thenReturn(Optional.empty());
-        when(eventoRepository.findBySlugAndActivoTrue("congreso-internacional-2026")).thenReturn(Optional.of(evento));
-        when(staffRepository.findByDocumentoIdentidadAndActivo("47891234")).thenReturn(Optional.of(staff));
+        StaffLoginRequestDTO loginRequest = new StaffLoginRequestDTO("47891234", "123456");
+        when(staffRepository.findActivosByDocumentoIdentidad("47891234")).thenReturn(List.of(staff));
         when(passwordEncoder.matches("123456", staff.getPinAcceso())).thenReturn(true);
 
         // Act 1: Login de staff

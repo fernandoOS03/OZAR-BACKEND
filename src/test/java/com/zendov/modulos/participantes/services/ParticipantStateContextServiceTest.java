@@ -73,7 +73,7 @@ class ParticipantStateContextServiceTest {
     }
 
     @Test
-    @DisplayName("Evento sin pagos con Grupos y Fotochecks (Hoteles inactivo): evalúa de forma independiente")
+    @DisplayName("Evento sin pagos con Grupos y Fotochecks (Hoteles inactivo): evalúa de forma independiente con Fotocheck en ADMISSION")
     void testEventoSinPagosConGruposYFotochecks() {
         EventConfiguration config = EventConfiguration.builder()
                 .pagosActivo(false)
@@ -86,15 +86,15 @@ class ParticipantStateContextServiceTest {
         participante.setEstadoGrupo(EstadoGrupoEnum.PENDIENTE);
         participante.setCodigoViaje(null);
 
-        // Sin asignar -> CONFIRMADO
-        assertEquals(EstadoGeneralEnum.CONFIRMADO, contextService.recalcularEstado(participante, config));
+        // Sin código de viaje -> ADMISSION gate retiene en INSCRITO
+        assertEquals(EstadoGeneralEnum.INSCRITO, contextService.recalcularEstado(participante, config));
 
-        // Asignado grupo pero fotocheck pendiente -> sigue en CONFIRMADO
-        participante.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
-        assertEquals(EstadoGeneralEnum.CONFIRMADO, contextService.recalcularEstado(participante, config));
-
-        // Ambos asignados -> COMPLETADO
+        // Asignado código de viaje pero grupo pendiente -> pasa ADMISSION -> CONFIRMADO
         participante.setCodigoViaje("F1234");
+        assertEquals(EstadoGeneralEnum.CONFIRMADO, contextService.recalcularEstado(participante, config));
+
+        // Grupo asignado -> pasa LOGISTICS -> COMPLETADO
+        participante.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
         assertEquals(EstadoGeneralEnum.COMPLETADO, contextService.recalcularEstado(participante, config));
     }
 

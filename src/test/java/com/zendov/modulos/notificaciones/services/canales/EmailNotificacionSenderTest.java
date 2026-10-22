@@ -1,126 +1,113 @@
 package com.zendov.modulos.notificaciones.services.canales;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.contains;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import com.zendov.modulos.boletos.services.BoletoService;
-import com.zendov.modulos.eventos.entities.EventoEntity;
-import com.zendov.modulos.notificaciones.entities.PlantillaNotificacionEntity;
-import com.zendov.modulos.notificaciones.model.NotificacionContexto;
-import com.zendov.modulos.participantes.entities.ParticipantsEntity;
+import com.zendov.modulos.notificaciones.model.MensajeNotificacion;
 import com.zendov.shared.enums.CanalNotificacionEnum;
-import com.zendov.shared.enums.TipoDisparadorEnum;
-import com.zendov.modulos.notificaciones.services.EmailService;
-import com.zendov.modulos.notificaciones.services.EmailWithAttachmentService;
+
+import software.amazon.awssdk.services.ses.SesClient;
+import software.amazon.awssdk.services.ses.model.SendEmailRequest;
+import software.amazon.awssdk.services.ses.model.SendRawEmailRequest;
 
 @ExtendWith(MockitoExtension.class)
 class EmailNotificacionSenderTest {
 
-        @Mock
-        private EmailService emailService;
+    @Mock
+    private SesClient sesClient;
 
-        @Mock
-        private EmailWithAttachmentService emailWithAttachmentService;
+    private EmailNotificacionSender sender;
 
-        @Mock
-        private BoletoService boletoService;
+    @BeforeEach
+    void setUp() {
+        sender = new EmailNotificacionSender(sesClient, "soporte@zendov.com");
+    }
 
-        @InjectMocks
-        private EmailNotificacionSender sender;
+    @Test
+    void testGetCanal() {
+        assertEquals(CanalNotificacionEnum.EMAIL, sender.getCanal());
+    }
 
-        private ParticipantsEntity participante;
-        private EventoEntity evento;
+    @Test
+    void testEnvioSimpleSinAdjunto() {
+        MensajeNotificacion mensaje = new MensajeNotificacion(
+                CanalNotificacionEnum.EMAIL,
+                "carlos@example.com",
+                "Bienvenido Carlos",
+                "<p>Hola Carlos</p>",
+                null
+        );
 
-        @BeforeEach
-        void setUp() {
-                participante = new ParticipantsEntity();
-                participante.setId(UUID.randomUUID());
-                Map<String, Object> respuestas = new HashMap<>();
-                respuestas.put("email", "test@zendov.com");
-                respuestas.put("nombres", "Carlos");
-                participante.setRespuestasDinamicas(respuestas);
+        sender.enviar(mensaje);
 
-                evento = new EventoEntity();
-                evento.setId(UUID.randomUUID());
-                evento.setNombre("Retiro Anual");
-                evento.setRequiereBoletos(true);
-        }
+        ArgumentCaptor<SendEmailRequest> captor = ArgumentCaptor.forClass(SendEmailRequest.class);
+        verify(sesClient).sendEmail(captor.capture());
+        verify(sesClient, never()).sendRawEmail(any(SendRawEmailRequest.class));
 
-        @Test
-        void testEnvioEstandarSinBoletoAdjunto() {
-                PlantillaNotificacionEntity plantilla = PlantillaNotificacionEntity.builder()
-                                .tipoDisparador(TipoDisparadorEnum.REGISTRO_INICIAL)
-                                .canalNotificacion(CanalNotificacionEnum.EMAIL)
-                                .activa(true)
-                                .asunto("Bienvenido {{nombre_participante}}")
-                                .cuerpo("<p>Hola {{nombre_participante}}</p>")
-                                .adjuntarBoleto(false)
-                                .build();
+        SendEmailRequest request = captor.getValue();
+        assertEquals("soporte@zendov.com", request.source());
+        assertEquals("carlos@example.com", request.destination().toAddresses().get(0));
+        assertEquals("Bienvenido Carlos", request.message().subject().data());
+        assertEquals("<p>Hola Carlos</p>", request.message().body().html().data());
+    }
 
-                Map<String, String> vars = Map.of("nombre_participante", "Carlos");
+    @Test
+    void testEnvioConAdjuntoPdf() {
+        byte[] pdfContent = "%PDF-1.4 dummy content".getBytes();
+        MensajeNotificacion.ArchivoAdjunto adjunto = new MensajeNotificacion.ArchivoAdjunto(
+                "boleto-123.pdf",
+                pdfContent,
+                "application/pdf"
+        );
 
-                NotificacionContexto contexto = NotificacionContexto.builder()
-                                .participante(participante)
-                                .evento(evento)
-                                .tipoDisparador(TipoDisparadorEnum.REGISTRO_INICIAL)
-                                .plantilla(plantilla)
-                                .variables(vars)
-                                .build();
+        MensajeNotificacion mensaje = new MensajeNotificacion(
+                CanalNotificacionEnum.EMAIL,
+                "carlos@example.com",
+                "Tu Boleto Digital",
+                "<p>Adjunto encontrarás tu boleto</p>",
+                adjunto
+        );
 
-                sender.enviar(contexto);
+        sender.enviar(mensaje);
 
-                verify(emailService).sendEmail(eq("test@zendov.com"), eq("Bienvenido Carlos"), contains("Hola Carlos"));
-                verify(emailWithAttachmentService, never()).sendEmailWithPdf(anyString(), anyString(), anyString(),
-                                any(), anyString());
-        }
+        ArgumentCaptor<SendRawEmailRequest> captor = ArgumentCaptor.forClass(SendRawEmailRequest.class);
+        verify(sesClient).sendRawEmail(captor.capture());
+        verify(sesClient, never()).sendEmail(any(SendEmailRequest.class));
 
-        @Test
-        void testEnvioConBoletoAdjunto() {
-                PlantillaNotificacionEntity plantilla = PlantillaNotificacionEntity.builder()
-                                .tipoDisparador(TipoDisparadorEnum.ENTREGA_BOLETO)
-                                .canalNotificacion(CanalNotificacionEnum.EMAIL)
-                                .activa(true)
-                                .asunto("Tu Boleto Digital")
-                                .cuerpo("<p>Adjuntamos tu boleto</p>")
-                                .adjuntarBoleto(true)
-                                .build();
+        SendRawEmailRequest rawRequest = captor.getValue();
+        assertEquals(true, rawRequest.rawMessage().data().asByteArray().length > 0);
+    }
 
-                byte[] fakePdf = "PDF_CONTENT".getBytes();
-                when(boletoService.generarPdfParticipante(participante.getId())).thenReturn(fakePdf);
+    @Test
+    void testEnvioDestinatarioInvalidoLanzaExcepcion() {
+        MensajeNotificacion mensajeNulo = new MensajeNotificacion(
+                CanalNotificacionEnum.EMAIL,
+                null,
+                "Asunto",
+                "Cuerpo",
+                null
+        );
 
-                NotificacionContexto contexto = NotificacionContexto.builder()
-                                .participante(participante)
-                                .evento(evento)
-                                .tipoDisparador(TipoDisparadorEnum.ENTREGA_BOLETO)
-                                .plantilla(plantilla)
-                                .variables(Map.of())
-                                .build();
+        assertThrows(IllegalArgumentException.class, () -> sender.enviar(mensajeNulo));
 
-                sender.enviar(contexto);
+        MensajeNotificacion mensajeEnBlanco = new MensajeNotificacion(
+                CanalNotificacionEnum.EMAIL,
+                "   ",
+                "Asunto",
+                "Cuerpo",
+                null
+        );
 
-                verify(boletoService).generarPdfParticipante(participante.getId());
-                verify(emailWithAttachmentService).sendEmailWithPdf(
-                                eq("test@zendov.com"),
-                                eq("Tu Boleto Digital"),
-                                contains("Adjuntamos tu boleto"),
-                                eq(fakePdf),
-                                anyString());
-                verify(emailService, never()).sendEmail(anyString(), anyString(), anyString());
-        }
+        assertThrows(IllegalArgumentException.class, () -> sender.enviar(mensajeEnBlanco));
+    }
 }

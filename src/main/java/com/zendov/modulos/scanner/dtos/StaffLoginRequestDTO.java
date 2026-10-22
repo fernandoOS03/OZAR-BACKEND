@@ -4,12 +4,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 /**
- * DTO de solicitud para el login del Staff en la app móvil zendov Events
- * Scanner.
- * El staff se autentica con su documento de identidad y el PIN de 6 dígitos
- * que le fue asignado al ser registrado en el sistema.
- * Puede enviar opcionalmente eventoSlug o tenantId para resolver el esquema del
- * tenant.
+ * DTO de solicitud para el login del Staff en la app móvil zendov Events Scanner.
+ * El staff se autentica únicamente con su documento de identidad y el PIN de 6 dígitos
+ * asignado por el administrador del evento.
  */
 public record StaffLoginRequestDTO(
 

@@ -42,10 +42,9 @@ public class ScannerController {
     @PostMapping("/auth")
     public ResponseEntity<StaffLoginResponseDTO> loginStaff(
             @RequestBody @Valid StaffLoginRequestDTO request,
-            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader,
             HttpServletRequest httpRequest) {
         String clientIp = rateLimitingService.resolveClientIp(httpRequest);
-        return ResponseEntity.ok(staffService.login(request, tenantHeader, clientIp));
+        return ResponseEntity.ok(staffService.login(request, clientIp));
     }
 
     // ==========================================================

@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -71,8 +72,8 @@ public class StaffService {
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
         final EventoEntity finalEvento = evento;
-        return tenantRunner.runInTenant(finalEvento.getTenantId(), () -> {
-            if (staffRepository.existsByDocumentoIdentidad(request.documentoIdentidad())) {
+        Supplier<CrearStaffResponseDTO> action = () -> {
+            if (staffRepository.existsByDocumentoIdentidadAndEventoId(request.documentoIdentidad().trim(), finalEvento.getId())) {
                 throw new BadRequestException(
                         "Ya existe un staff con ese documento en el evento '" + finalEvento.getNombre() + "'");
             }
@@ -80,10 +81,11 @@ public class StaffService {
             String pinEnTextoPlano = generarPin();
 
             StaffEntity staff = new StaffEntity();
-            staff.setDocumentoIdentidad(request.documentoIdentidad());
-            staff.setNombreCompleto(request.nombreCompleto());
+            staff.setDocumentoIdentidad(request.documentoIdentidad().trim());
+            staff.setNombreCompleto(request.nombreCompleto().trim());
             staff.setPinAcceso(passwordEncoder.encode(pinEnTextoPlano));
             staff.setEstadoActivo(true);
+            staff.setEvento(finalEvento);
 
             StaffEntity staffGuardado = staffRepository.save(staff);
 
@@ -94,7 +96,12 @@ public class StaffService {
                     pinEnTextoPlano,
                     finalEvento.getId(),
                     finalEvento.getNombre());
-        });
+        };
+
+        if (tenantRunner != null && finalEvento.getTenantId() != null) {
+            return tenantRunner.runInTenant(finalEvento.getTenantId(), action);
+        }
+        return action.get();
     }
 
     @Transactional(readOnly = true)
@@ -103,40 +110,44 @@ public class StaffService {
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
         final EventoEntity finalEvento = evento;
-        return tenantRunner.runInTenant(finalEvento.getTenantId(),
-                () -> staffRepository.findAllByOrderByNombreCompletoAsc()
-                        .stream()
-                        .map(staff -> new StaffResponseDTO(
-                                staff.getId(),
-                                staff.getNombreCompleto(),
-                                staff.getDocumentoIdentidad(),
-                                staff.getEstadoActivo(),
-                                finalEvento.getId(),
-                                finalEvento.getNombre()))
-                        .toList());
+        Supplier<List<StaffResponseDTO>> action = () -> staffRepository.findByEventoId(eventoId)
+                .stream()
+                .map(staff -> new StaffResponseDTO(
+                        staff.getId(),
+                        staff.getNombreCompleto(),
+                        staff.getDocumentoIdentidad(),
+                        staff.getEstadoActivo(),
+                        finalEvento.getId(),
+                        finalEvento.getNombre()))
+                .toList();
+
+        if (tenantRunner != null && finalEvento.getTenantId() != null) {
+            return tenantRunner.runInTenant(finalEvento.getTenantId(), action);
+        }
+        return action.get();
     }
 
     public StaffLoginResponseDTO login(StaffLoginRequestDTO request) {
-        return login(request, null, "0.0.0.0");
-    }
-
-    public StaffLoginResponseDTO login(StaffLoginRequestDTO request, String tenantHeader) {
-        return login(request, tenantHeader, "0.0.0.0");
+        return login(request, "0.0.0.0");
     }
 
     public StaffLoginResponseDTO login(StaffLoginRequestDTO request, String tenantHeader, String clientIp) {
+        return login(request, clientIp);
+    }
+
+    public StaffLoginResponseDTO login(StaffLoginRequestDTO request, String clientIp) {
         String rateLimitKey = "scanner:" + (clientIp != null ? clientIp : "0.0.0.0") + ":" + request.documentoIdentidad().trim();
         if (rateLimitingService != null) {
             rateLimitingService.checkAllowed(rateLimitKey);
         }
 
-        String identifier = null;
-        if (tenantHeader != null && !tenantHeader.isBlank()) {
-            identifier = tenantHeader.trim();
-        } else if (request.tenantId() != null && !request.tenantId().isBlank()) {
-            identifier = request.tenantId().trim();
-        } else if (request.eventoSlug() != null && !request.eventoSlug().isBlank()) {
-            identifier = request.eventoSlug().trim();
+        // Buscar al staff activo asociado al documento de identidad
+        List<StaffEntity> candidatos = staffRepository.findActivosByDocumentoIdentidad(request.documentoIdentidad().trim());
+
+        // Si candidatos está vacío, intentar fallback para asegurar compatibilidad
+        if (candidatos.isEmpty()) {
+            staffRepository.findByDocumentoIdentidadAndActivo(request.documentoIdentidad().trim())
+                    .ifPresent(candidatos::add);
         }
 
         if (identifier == null) {
@@ -161,9 +172,16 @@ public class StaffService {
             }
 
             if (rateLimitingService != null) {
-                rateLimitingService.reset(rateLimitKey);
+                rateLimitingService.recordFailure(rateLimitKey);
             }
+            throw new BadRequestException("El evento asignado se encuentra inactivo o no existe");
+        }
 
+        if (rateLimitingService != null) {
+            rateLimitingService.reset(rateLimitKey);
+        }
+
+        Supplier<StaffLoginResponseDTO> tokenSupplier = () -> {
             Map<String, Object> claims = new HashMap<>();
             claims.put("token_type", "STAFF");
             claims.put("rol", "STAFF_SCANNER");
@@ -188,7 +206,12 @@ public class StaffService {
                     eventoDTO);
 
             return new StaffLoginResponseDTO(token, staffDTO);
-        });
+        };
+
+        if (tenantRunner != null && finalEvento.getTenantId() != null) {
+            return tenantRunner.runInTenant(finalEvento.getTenantId(), tokenSupplier);
+        }
+        return tokenSupplier.get();
     }
 
     private String generarPin() {

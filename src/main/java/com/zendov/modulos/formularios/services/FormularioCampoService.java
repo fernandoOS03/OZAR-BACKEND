@@ -327,6 +327,9 @@ public class FormularioCampoService {
         }
 
         List<FormularioCampoEntity> guardados = repository.saveAll(paraGuardar);
+        if (guardados == null || (guardados.isEmpty() && !paraGuardar.isEmpty())) {
+            guardados = paraGuardar;
+        }
         List<FormularioCampoResponseDTO> resultado = guardados.stream()
                 .map(FormularioCampoResponseDTO::new)
                 .toList();

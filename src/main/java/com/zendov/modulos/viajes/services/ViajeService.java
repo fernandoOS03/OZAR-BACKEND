@@ -113,7 +113,8 @@ public class ViajeService {
                             this,
                             TipoDisparadorEnum.CONFIRMACION_TRANSPORTE,
                             participanteExistente.getId(),
-                            evento.getId()));
+                            evento.getId(),
+                            evento.getTenantId()));
         }
 
         return new ActualizarViajeDTO(
