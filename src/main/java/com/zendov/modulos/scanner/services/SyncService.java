@@ -174,18 +174,6 @@ public class SyncService {
                     escaneosExistentesMap.put(e.getParticipante().getId() + "_" + e.getBeneficio().getId(), e);
                 }
             }
-            // Fallback para mocks
-            for (EscaneoSyncItemDTO item : request.escaneos()) {
-                if (item.beneficioId() != null) {
-                    for (UUID pid : resolvedPartIds) {
-                        String key = pid + "_" + item.beneficioId();
-                        if (!escaneosExistentesMap.containsKey(key)) {
-                            escaneoRepository.findByParticipanteIdAndBeneficioId(pid, item.beneficioId())
-                                    .ifPresent(e -> escaneosExistentesMap.put(key, e));
-                        }
-                    }
-                }
-            }
         }
 
         // 5. Procesamiento en memoria (sin queries individuales)

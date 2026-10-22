@@ -26,6 +26,7 @@ import com.zendov.modulos.pagos.dtos.AbonoRequestDTO;
 import com.zendov.modulos.pagos.entities.AccountPayEntity;
 import com.zendov.modulos.pagos.repositories.AccountPayRepository;
 import com.zendov.modulos.pagos.repositories.TarifaConfigRepository;
+import com.zendov.modulos.pagos.repositories.TransaccionRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.shared.enums.EstadoPagoEnum;
@@ -42,6 +43,9 @@ class PayServiceTest {
 
     @Mock
     private AccountPayRepository accountPayRepository;
+
+    @Mock
+    private TransaccionRepository transaccionRepository;
 
     @Mock
     private ParticipantRepository participantRepository;

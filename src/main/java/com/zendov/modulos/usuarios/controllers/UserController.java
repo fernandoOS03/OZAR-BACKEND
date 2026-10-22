@@ -61,11 +61,9 @@ public class UserController {
 
         try {
             UserListResponse response = userService.registrarUsuarioPublico(request);
-            rateLimitingService.recordFailure(ipKey);
             rateLimitingService.reset(emailKey);
             return ResponseEntity.status(HttpStatus.CREATED).body(response);
         } catch (Exception e) {
-            rateLimitingService.recordFailure(emailKey);
             throw e;
         }
     }

@@ -5,6 +5,7 @@ import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantMigrationService;
 import com.zendov.core.multitenancy.TenantRunner;
+import com.zendov.core.multitenancy.TenantFilter;
 import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
@@ -69,11 +70,7 @@ public class EventoService {
     private final TenantOwnershipGuard tenantOwnershipGuard;
     private final SecurityHelper securityHelper;
     private final com.zendov.modulos.formularios.services.FormularioCampoService formularioCampoService;
-
-    private static final long FORM_CACHE_TTL_MS = 300_000L; // 5 minutos
-    private final Map<String, CachedFormularioPublico> formularioPublicoCache = new java.util.concurrent.ConcurrentHashMap<>();
-
-    private record CachedFormularioPublico(FormularioPublicoResponseDTO value, long expiresAt) {}
+    private final TenantFilter tenantFilter;
 
     @Transactional(readOnly = true)
     public List<EventoResponseDTO> obtenerTodosLosEventos() {
@@ -214,6 +211,9 @@ public class EventoService {
                 tenantOwnershipGuard.evictByTenant(actualizado.getTenantId());
             }
         }
+        if (tenantFilter != null && entidad.getTenantId() != null) {
+            tenantFilter.evict(entidad.getTenantId());
+        }
         log.info("Evento '{}' actualizado", actualizado.getNombre());
 
         boolean huboCambios = pagosAnterior != requestDTO.isRequierePagos()
@@ -313,6 +313,9 @@ public class EventoService {
             if (entidad.getTenantId() != null) {
                 tenantOwnershipGuard.evictByTenant(entidad.getTenantId());
             }
+        }
+        if (tenantFilter != null && entidad.getTenantId() != null) {
+            tenantFilter.evict(entidad.getTenantId());
         }
         log.info("Evento '{}' eliminado lógicamente (activo=false)", entidad.getNombre());
     }
@@ -456,11 +459,6 @@ public class EventoService {
             throw new ResourceNotFoundException("Slug no especificado");
         }
         String cleanSlug = slug.toLowerCase().trim();
-        long now = System.currentTimeMillis();
-        CachedFormularioPublico cached = formularioPublicoCache.get(cleanSlug);
-        if (cached != null && cached.expiresAt() > now) {
-            return cached.value();
-        }
 
         EventoEntity evento = eventoRepository.findBySlug(cleanSlug)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con slug: " + cleanSlug));
@@ -472,10 +470,7 @@ public class EventoService {
         if (tenantId == null || tenantId.isBlank()) {
             log.warn("[Formulario] El evento '{}' (slug: '{}') no tiene tenant_id: se devuelve sin campos",
                     evento.getId(), cleanSlug);
-            FormularioPublicoResponseDTO dto = new FormularioPublicoResponseDTO(evento.getId(), evento.getSlug(), List.of(),
-                    evento.getFormConfig());
-            formularioPublicoCache.put(cleanSlug, new CachedFormularioPublico(dto, now + FORM_CACHE_TTL_MS));
-            return dto;
+            return new FormularioPublicoResponseDTO(evento.getId(), evento.getSlug(), List.of(), evento.getFormConfig());
         }
 
         List<FormularioCampoResponseDTO> campos = tenantRunner.runInTenantContext(
@@ -483,7 +478,6 @@ public class EventoService {
                 () -> formularioCampoService.listarCampos());
 
         FormularioPublicoResponseDTO dto = new FormularioPublicoResponseDTO(evento.getId(), evento.getSlug(), campos, evento.getFormConfig());
-        formularioPublicoCache.put(cleanSlug, new CachedFormularioPublico(dto, now + FORM_CACHE_TTL_MS));
         return dto;
     }
 
@@ -511,14 +505,5 @@ public class EventoService {
 
         evento.setFormConfig(configFinal);
         eventoRepository.save(evento);
-        if (evento.getSlug() != null) {
-            invalidarCacheFormularioPublico(evento.getSlug());
-        }
-    }
-
-    public void invalidarCacheFormularioPublico(String slug) {
-        if (slug != null) {
-            formularioPublicoCache.remove(slug.toLowerCase().trim());
-        }
     }
 }
