@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
@@ -57,34 +56,11 @@ public class FormularioCampoService {
         }
     }
 
-    private static final long CACHE_TTL_MS = 300_000L; // 5 minutos
-    private final Map<String, CamposCacheEntry> camposCache = new ConcurrentHashMap<>();
-
-    private record CamposCacheEntry(List<FormularioCampoResponseDTO> value, long expiresAt) {
-    }
-
-    public void invalidarCache() {
-        String tenant = TenantContext.getCurrentTenant();
-        if (tenant != null) {
-            camposCache.remove(tenant);
-        }
-    }
-
     public List<FormularioCampoResponseDTO> listarCampos() {
         requireTenantContext();
-        String tenant = TenantContext.getCurrentTenant();
-        long now = System.currentTimeMillis();
-        CamposCacheEntry cached = camposCache.get(tenant);
-        if (cached != null && cached.expiresAt() > now) {
-            return cached.value();
-        }
-
-        List<FormularioCampoResponseDTO> lista = repository.findAllByOrderByOrdenAsc().stream()
+        return repository.findAllByOrderByOrdenAsc().stream()
                 .map(FormularioCampoResponseDTO::new)
                 .toList();
-
-        camposCache.put(tenant, new CamposCacheEntry(lista, now + CACHE_TTL_MS));
-        return lista;
     }
 
     public FormularioCampoResponseDTO obtenerCampoPorId(String idStr) {
@@ -140,7 +116,6 @@ public class FormularioCampoService {
                 .map(FormularioCampoResponseDTO::new)
                 .toList();
 
-        invalidarCache();
         log.info("Se crearon {} campos desde la plantilla '{}'.", creados.size(), moduloNormalizado);
         return creados;
     }
@@ -166,7 +141,6 @@ public class FormularioCampoService {
         entity.setEsEsencial(Boolean.TRUE.equals(dto.esEsencial()));
 
         FormularioCampoEntity guardado = repository.save(entity);
-        invalidarCache();
         return new FormularioCampoResponseDTO(guardado);
     }
 
@@ -226,7 +200,6 @@ public class FormularioCampoService {
                 .map(FormularioCampoResponseDTO::new)
                 .toList();
 
-        invalidarCache();
         log.info("Se crearon {} campos en lote para el evento.", creados.size());
         return creados;
     }
@@ -282,7 +255,6 @@ public class FormularioCampoService {
         }
 
         FormularioCampoEntity actualizado = repository.save(entity);
-        invalidarCache();
         return new FormularioCampoResponseDTO(actualizado);
     }
 
@@ -359,7 +331,6 @@ public class FormularioCampoService {
                 .map(FormularioCampoResponseDTO::new)
                 .toList();
 
-        invalidarCache();
         log.info("Se actualizaron/guardaron {} campos en lote para el evento.", resultado.size());
         return resultado;
     }
@@ -396,7 +367,6 @@ public class FormularioCampoService {
         if (!camposAActualizar.isEmpty()) {
             repository.saveAll(camposAActualizar);
         }
-        invalidarCache();
     }
 
     public void eliminarCampo(UUID id) {
@@ -422,7 +392,6 @@ public class FormularioCampoService {
                 throw new BadRequestException("No se puede eliminar un campo esencial del formulario.");
             }
             repository.delete(entity);
-            invalidarCache();
             log.info("Campo dinámico '{}' eliminado.", entity.getLlave());
         } else {
             log.info("Campo con id/llave '{}' no encontrado en BD para eliminar; operación idempotente completada.",

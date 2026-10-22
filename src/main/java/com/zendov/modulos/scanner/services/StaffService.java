@@ -140,9 +140,6 @@ public class StaffService {
         }
 
         if (identifier == null) {
-            if (rateLimitingService != null) {
-                rateLimitingService.recordFailure(rateLimitKey);
-            }
             throw new BadRequestException("Se requiere el identificador o slug del evento para iniciar sesión");
         }
 
@@ -150,9 +147,6 @@ public class StaffService {
         final EventoEntity evento = eventoRepository.findByTenantIdAndActivoTrue(lookupId)
                 .or(() -> eventoRepository.findBySlugAndActivoTrue(lookupId))
                 .orElseThrow(() -> {
-                    if (rateLimitingService != null) {
-                        rateLimitingService.recordFailure(rateLimitKey);
-                    }
                     return new BadRequestException("Evento no encontrado o inactivo");
                 });
 
@@ -163,9 +157,6 @@ public class StaffService {
                     .orElse(null);
 
             if (staff == null || !passwordEncoder.matches(request.pinAcceso(), staff.getPinAcceso())) {
-                if (rateLimitingService != null) {
-                    rateLimitingService.recordFailure(rateLimitKey);
-                }
                 throw new BadRequestException("Credenciales inválidas");
             }
 

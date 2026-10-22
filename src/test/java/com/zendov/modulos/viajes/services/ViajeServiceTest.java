@@ -72,6 +72,8 @@ class ViajeServiceTest {
         UUID partId = UUID.randomUUID();
         ParticipantsEntity participant = new ParticipantsEntity();
         participant.setId(partId);
+        participant.setCodigoViaje("VIAJE123");
+        participant.getRespuestasDinamicas().put("nroDocumento", "12345678");
         participant.getRespuestasDinamicas().put("nombres", "Fernando");
         participant.getRespuestasDinamicas().put("nroDocumento", "12345678");
         participant.setCodigoViaje("VIAJE123");
@@ -117,14 +119,15 @@ class ViajeServiceTest {
         when(travelInformationRepository.save(any(TravelInformationEntity.class))).thenReturn(savedEntity);
 
         ActualizarViajeDTO request = new ActualizarViajeDTO(
-                null,
+                "12345678",
+                "VIAJE123",
                 MedTransporteEnum.AEREO,
                 "Latam",
                 "LA123",
-                "Lima",
                 LocalDateTime.now().plusDays(1),
                 LocalDateTime.now().plusDays(5),
-                "http://boleto.pdf");
+                "https://res.cloudinary.com/test/boleto.pdf",
+                "Lima");
 
         ActualizarViajeDTO result = viajeService.actualizarViajeParticipante(request, partId);
 
