@@ -1,6 +1,7 @@
 package com.zendov.modulos.pagos.services;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -20,6 +21,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
 import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.core.exceptions.UnprocessableEntityException;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.pagos.dtos.AbonoRequestDTO;
@@ -162,5 +164,41 @@ class PayServiceTest {
         payService.registrarNuevoAbono(abono(cuenta.getId(), 50.0));
 
         verify(applicationEventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void primerAbonoCongelaTarifaEstimadaYActualizaResumen() {
+        TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(UUID.randomUUID());
+        AccountPayEntity cuenta = new AccountPayEntity();
+        cuenta.setId(UUID.randomUUID());
+        cuenta.setTarifaEstimada(BigDecimal.valueOf(100));
+        cuenta.setTotalAbonado(BigDecimal.ZERO);
+        cuenta.setCodigoMoneda(MonedasEnum.PEN);
+        cuenta.setEstado(EstadoPagoEnum.PENDIENTE);
+        cuenta.setParticipante(participante);
+
+        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+
+        payService.registrarNuevoAbono(abono(cuenta.getId(), 40.0));
+
+        assertEquals(BigDecimal.valueOf(100), cuenta.getTarifaCongelada());
+        assertEquals(0, BigDecimal.valueOf(40).compareTo(cuenta.getTotalAbonado()));
+        assertEquals(EstadoPagoEnum.PARCIAL, cuenta.getEstado());
+        verify(transaccionRepository).save(any());
+    }
+
+    @Test
+    void abonoQueSuperaLimiteFisicoSeRechazaAntesDePersistir() {
+        TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+        ParticipantsEntity participante = new ParticipantsEntity();
+        AccountPayEntity cuenta = cuentaConTarifaCongelada(100.0, 100.0, participante);
+
+        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+
+        assertThrows(UnprocessableEntityException.class,
+                () -> payService.registrarNuevoAbono(abono(cuenta.getId(), 2.0)));
+        verify(transaccionRepository, never()).save(any());
     }
 }

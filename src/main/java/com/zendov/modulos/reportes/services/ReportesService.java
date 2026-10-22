@@ -149,6 +149,7 @@ public class ReportesService {
         if (eventoId == null) {
             return;
         }
+
         long now = System.currentTimeMillis();
         DashboardResumen resumen = new DashboardResumen(0, 0, 0, 0.0, 0.0);
         DashboardEstados estados = new DashboardEstados(Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
@@ -166,6 +167,14 @@ public class ReportesService {
         dashboardCache.put(eventoId, new DashboardCacheEntry(emptyDashboard, now + RESUMEN_CACHE_TTL_MILLIS));
         resumenCache.put(eventoId, new CacheEntry(resumen, now + RESUMEN_CACHE_TTL_MILLIS));
         log.info("[ReportesService] Pre-calentamiento de caché exitoso para evento nuevo: {}", eventoId);
+    }
+
+    public void invalidarCacheEvento(UUID eventoId) {
+        if (eventoId == null) {
+            return;
+        }
+        resumenCache.remove(eventoId);
+        dashboardCache.remove(eventoId);
     }
 
     private DashboardResumen calcularResumen(UUID eventoId) {

@@ -14,6 +14,8 @@ import java.util.List;
 
 import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.shared.enums.ModuloEnum;
+import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.core.security.guards.TenantOwnershipGuard;
 
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/tarifas")
@@ -22,16 +24,23 @@ import com.zendov.shared.enums.ModuloEnum;
 public class TarifaConfigController {
 
     private final TarifaConfigService service;
+    private final TenantOwnershipGuard tenantOwnershipGuard;
 
     @PostMapping
     public ResponseEntity<TarifaResponseDTO> crearTarifa(@RequestBody @Valid TarifaRequestDTO dto) {
+        assertOwnership();
         TarifaResponseDTO response = service.crearTarifa(dto);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
     @GetMapping
     public ResponseEntity<List<TarifaResponseDTO>> listarTodas() {
+        assertOwnership();
         List<TarifaResponseDTO> response = service.listarTodas();
         return ResponseEntity.ok(response);
+    }
+
+    private void assertOwnership() {
+        tenantOwnershipGuard.assertCurrentUserOwnsTenant(TenantContext.getCurrentTenant());
     }
 }

@@ -2,7 +2,6 @@ package com.zendov.modulos.participantes.dtos;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -47,19 +46,7 @@ public record ParticipanteAdminDTO(
                         String cuentaMoneda,
                         String estadoPago,
                         String tarifaNombre,
-                        Map<String, BigDecimal> preciosEstimados,
-                        List<TransaccionResumenDTO> transacciones) {
-        }
-
-        @JsonInclude(JsonInclude.Include.NON_NULL)
-        public record TransaccionResumenDTO(
-                        UUID id,
-                        BigDecimal monto,
-                        String codigoMoneda,
-                        String metodoPago,
-                        String entidadFinanciera,
-                        String numeroOperacion,
-                        LocalDateTime fechaRegistro) {
+                        Map<String, BigDecimal> preciosEstimados) {
         }
 
         @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -244,20 +231,6 @@ public record ParticipanteAdminDTO(
                                 : (entity.getEstadoPago() != null ? entity.getEstadoPago().name() : "PENDIENTE");
                 BigDecimal saldoPendiente = account.getSaldoPendiente();
 
-                List<TransaccionResumenDTO> transacciones = java.util.Collections.emptyList();
-                if (account.getTransacciones() != null) {
-                        transacciones = account.getTransacciones().stream()
-                                        .map(t -> new TransaccionResumenDTO(
-                                                        t.getId(),
-                                                        t.getMonto(),
-                                                        t.getCodigoMoneda(),
-                                                        t.getMetodoPago() != null ? t.getMetodoPago().name() : null,
-                                                        t.getEntidadFinanciera(),
-                                                        t.getNumeroOperacion(),
-                                                        t.getFechaRegistro()))
-                                        .toList();
-                }
-
                 return new PagoResumenDTO(
                                 cuentaId,
                                 totalAbonado,
@@ -267,8 +240,7 @@ public record ParticipanteAdminDTO(
                                 cuentaMoneda,
                                 estadoPago,
                                 null,
-                                null,
-                                transacciones);
+                                null);
         }
 
         private static GrupoResumenDTO construirGrupoDTO(ParticipantsEntity entity) {

@@ -3,12 +3,24 @@ package com.zendov.modulos.pagos.controllers;
 import com.zendov.core.config.ApiRoutes;
 import com.zendov.modulos.pagos.dtos.AbonoRequestDTO;
 import com.zendov.modulos.pagos.dtos.AbonoResponseDTO;
+import com.zendov.modulos.pagos.dtos.CuentaCobroResumenDTO;
+import com.zendov.modulos.pagos.dtos.TransaccionDTO;
 import com.zendov.modulos.pagos.services.PayService;
+import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.core.security.guards.TenantOwnershipGuard;
+import com.zendov.shared.enums.EstadoPagoEnum;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -23,10 +35,47 @@ import com.zendov.shared.enums.ModuloEnum;
 public class AccountPayController {
 
     private final PayService payService;
+    private final TenantOwnershipGuard tenantOwnershipGuard;
 
     @PostMapping
     public ResponseEntity<AbonoResponseDTO> agregarAbono(@RequestBody @Valid AbonoRequestDTO dto) {
+        assertOwnership();
         AbonoResponseDTO abono = payService.registrarNuevoAbono(dto);
         return ResponseEntity.status(HttpStatus.OK).body(abono);
+    }
+
+    @GetMapping("/cuentas")
+    public ResponseEntity<Page<CuentaCobroResumenDTO>> listarCuentas(
+            @RequestParam(required = false) EstadoPagoEnum estadoPago,
+            @RequestParam(required = false) String search,
+            @PageableDefault(size = 20) Pageable pageable) {
+        assertOwnership();
+        if (pageable.getPageSize() > 100) {
+            throw new com.zendov.core.exceptions.BadRequestException("El tamaño máximo de página es 100");
+        }
+        return ResponseEntity.ok(payService.listarCuentas(estadoPago, search,
+                PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), pageable.getSort())));
+    }
+
+    @GetMapping("/cuentas/{cuentaPagoId}/transacciones")
+    public ResponseEntity<java.util.List<TransaccionDTO>> listarTransacciones(
+            @PathVariable java.util.UUID cuentaPagoId) {
+        assertOwnership();
+        return ResponseEntity.ok(payService.listarTransacciones(cuentaPagoId));
+    }
+
+    @PostMapping("/cuentas/{cuentaPagoId}/abonos")
+    public ResponseEntity<AbonoResponseDTO> registrarAbono(
+            @PathVariable java.util.UUID cuentaPagoId,
+            @RequestBody @Valid AbonoRequestDTO dto) {
+        assertOwnership();
+        if (!cuentaPagoId.equals(dto.cuentaId())) {
+            throw new com.zendov.core.exceptions.BadRequestException("El ID de cuenta no coincide con la solicitud");
+        }
+        return ResponseEntity.ok(payService.registrarNuevoAbono(dto));
+    }
+
+    private void assertOwnership() {
+        tenantOwnershipGuard.assertCurrentUserOwnsTenant(TenantContext.getCurrentTenant());
     }
 }

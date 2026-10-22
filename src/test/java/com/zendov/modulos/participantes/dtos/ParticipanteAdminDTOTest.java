@@ -1,6 +1,9 @@
 package com.zendov.modulos.participantes.dtos;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -146,5 +149,19 @@ class ParticipanteAdminDTOTest {
         assertEquals("Grand Hotel", root.get("hospedaje").get("hotelNombre").asText());
         assertEquals("Juan Perez", root.get("grupo").get("maestroNombre").asText());
         assertEquals(150.00, root.get("pago").get("saldoPendiente").asDouble());
+    }
+
+    @Test
+    void noAccedeAlHistorialDeTransaccionesAlConstruirResumen() {
+        AccountPayEntity cuenta = spy(new AccountPayEntity());
+        cuenta.setTotalAbonado(BigDecimal.ZERO);
+        cuenta.setTarifaEstimada(BigDecimal.valueOf(100));
+
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setAccountPay(cuenta);
+
+        new ParticipanteAdminDTO(participante);
+
+        verify(cuenta, never()).getTransacciones();
     }
 }

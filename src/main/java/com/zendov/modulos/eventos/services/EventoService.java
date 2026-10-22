@@ -20,6 +20,7 @@ import com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.zendov.modulos.formularios.entities.FormularioCampoEntity;
 import com.zendov.modulos.formularios.enums.TipoCampoEnum;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
+import com.zendov.modulos.formularios.services.FormularioCampoService;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.reportes.dtos.DashboardResumen;
@@ -60,6 +61,7 @@ public class EventoService {
     private final EventConfigurationRepository eventConfigurationRepository;
     private final TenantMigrationService tenantMigrationService;
     private final FormularioCampoRepository formularioCampoRepository;
+    private final FormularioCampoService formularioCampoService;
     private final ParticipantRepository participantRepository;
     private final ParticipantStateContextService participantStateContextService;
     private final ReportesService reportesService;
