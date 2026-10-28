@@ -3,6 +3,7 @@ package com.zendov.modulos.eventos.controllers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zendov.core.config.ApiRoutes;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
+import com.zendov.modulos.eventos.dtos.ActualizarBannerRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoResponseDTO;
 import com.zendov.modulos.eventos.dtos.FormularioPublicoResponseDTO;
@@ -132,5 +133,17 @@ public class EventoController {
             eventoService.actualizarFormConfig(id, request);
         }
         return ResponseEntity.ok().build();
+    }
+
+    // ==========================================================
+    // 11. ENDPOINT : Actualizar o eliminar banner del evento
+    // ==========================================================
+    @PatchMapping("/{id}/banner")
+    public ResponseEntity<EventoResponseDTO> actualizarBanner(
+            @PathVariable UUID id,
+            @Valid @RequestBody ActualizarBannerRequestDTO request) {
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
+        EventoResponseDTO eventoActualizado = eventoService.actualizarBanner(id, request.getBannerUrl());
+        return ResponseEntity.ok(eventoActualizado);
     }
 }

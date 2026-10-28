@@ -42,10 +42,10 @@ public class EventoEntity {
     @Column(nullable = false, length = 100)
     private String nombre;
 
-    @Column(name = "fecha_inicio", nullable = false)
+    @Column(name = "fecha_inicio")
     private LocalDate fechaInicio;
 
-    @Column(name = "fecha_fin", nullable = false)
+    @Column(name = "fecha_fin")
     private LocalDate fechaFin;
 
     @Column(name = "tenant_id", nullable = false, unique = true, length = 100)
@@ -57,6 +57,9 @@ public class EventoEntity {
 
     @Column(name = "organizador_id")
     private UUID organizadorId;
+
+    @Column(name = "banner_url", length = 1000)
+    private String bannerUrl;
 
     @OneToOne(mappedBy = "evento", cascade = CascadeType.ALL, fetch = FetchType.LAZY, orphanRemoval = true)
     private EventConfiguration configuration;

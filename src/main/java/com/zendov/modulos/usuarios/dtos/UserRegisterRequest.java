@@ -8,15 +8,10 @@ import java.time.LocalDate;
 
 public record UserRegisterRequest(
         @NotBlank(message = "El nombre es obligatorio") String nombre,
-
         @NotBlank(message = "Los apellidos son obligatorios") String apellidos,
-
         LocalDate fechaNacimiento,
-
         String genero,
-
         @NotBlank(message = "El email es obligatorio") @Email(message = "Email inválido") String email,
-
         @NotBlank(message = "La contraseña es obligatoria")
         @Size(min = 12, max = 128, message = "La contraseña debe tener entre 12 y 128 caracteres")
         @Pattern(

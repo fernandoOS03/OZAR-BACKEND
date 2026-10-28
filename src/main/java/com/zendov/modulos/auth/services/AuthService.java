@@ -2,6 +2,7 @@ package com.zendov.modulos.auth.services;
 
 import com.zendov.core.security.RateLimitingService;
 import com.zendov.modulos.auth.dtos.AuthResultDTO;
+import com.zendov.modulos.auth.dtos.ChangePasswordRequest;
 import com.zendov.modulos.auth.dtos.LoginAdminRequestDTO;
 import com.zendov.modulos.auth.dtos.UserResponse;
 import com.zendov.modulos.usuarios.entities.UsersEntity;
@@ -12,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -58,6 +60,28 @@ public class AuthService {
         String token = jwtUtil.generarToken(usuario.getEmail(), datosExtra);
 
         return new AuthResultDTO(token, datosUsuario);
+    }
+
+    @Transactional
+    public void cambiarPassword(UUID userId, ChangePasswordRequest request) {
+        if (userId == null) {
+            throw new BadRequestException("ID de usuario no proporcionado");
+        }
+
+        UsersEntity usuario = userRepository.findById(userId)
+                .orElseThrow(() -> new BadRequestException("Usuario no encontrado"));
+
+        if (!passwordEncoder.matches(request.currentPassword(), usuario.getPassword())) {
+            log.warn("[AuthService] Cambio de contraseña rechazado para userId={}: contraseña actual inválida", userId);
+            throw new BadRequestException("La contraseña actual es incorrecta");
+        }
+
+        if (passwordEncoder.matches(request.newPassword(), usuario.getPassword())) {
+            throw new BadRequestException("La nueva contraseña debe ser diferente a la actual");
+        }
+
+        usuario.setPassword(passwordEncoder.encode(request.newPassword()));
+        userRepository.save(usuario);
     }
 
     public UserResponse getUserById(UUID userId) {

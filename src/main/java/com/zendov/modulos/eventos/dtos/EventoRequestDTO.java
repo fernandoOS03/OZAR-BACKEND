@@ -3,7 +3,6 @@ package com.zendov.modulos.eventos.dtos;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 import java.time.LocalDate;
 
@@ -16,11 +15,11 @@ public class EventoRequestDTO {
     @NotBlank(message = "El slug es obligatorio")
     private String slug;
 
-    @NotNull(message = "La fecha de inicio es obligatoria")
     private LocalDate fechaInicio;
 
-    @NotNull(message = "La fecha de fin es obligatoria")
     private LocalDate fechaFin;
+
+    private String bannerUrl;
 
     private boolean requierePagos = true;
     private boolean requiereViajes = true;
