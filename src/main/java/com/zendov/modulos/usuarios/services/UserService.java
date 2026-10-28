@@ -45,6 +45,7 @@ public class UserService {
                 .email(email)
                 .password(passwordEncoder.encode(dto.password()))
                 .estado(EstadoUsuario.ACTIVO.getCodigo())
+                .rol("ORGANIZADOR")
                 .build();
 
         UsersEntity savedUser = userRepository.save(newUser);

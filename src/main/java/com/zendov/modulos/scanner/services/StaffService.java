@@ -150,30 +150,17 @@ public class StaffService {
                     .ifPresent(candidatos::add);
         }
 
-        if (identifier == null) {
-            throw new BadRequestException("Se requiere el identificador o slug del evento para iniciar sesión");
+        StaffEntity staff = candidatos.stream()
+                .filter(s -> passwordEncoder.matches(request.pinAcceso().trim(), s.getPinAcceso()))
+                .findFirst()
+                .orElse(null);
+
+        if (staff == null) {
+            throw new BadRequestException("Credenciales inválidas");
         }
 
-        final String lookupId = identifier;
-        final EventoEntity evento = eventoRepository.findByTenantIdAndActivoTrue(lookupId)
-                .or(() -> eventoRepository.findBySlugAndActivoTrue(lookupId))
-                .orElseThrow(() -> {
-                    return new BadRequestException("Evento no encontrado o inactivo");
-                });
-
-        final EventoEntity finalEvento = evento;
-        return tenantRunner.runInTenant(finalEvento.getTenantId(), () -> {
-            StaffEntity staff = staffRepository
-                    .findByDocumentoIdentidadAndActivo(request.documentoIdentidad())
-                    .orElse(null);
-
-            if (staff == null || !passwordEncoder.matches(request.pinAcceso(), staff.getPinAcceso())) {
-                throw new BadRequestException("Credenciales inválidas");
-            }
-
-            if (rateLimitingService != null) {
-                rateLimitingService.recordFailure(rateLimitKey);
-            }
+        final EventoEntity finalEvento = staff.getEvento();
+        if (finalEvento == null || !finalEvento.isActivo()) {
             throw new BadRequestException("El evento asignado se encuentra inactivo o no existe");
         }
 

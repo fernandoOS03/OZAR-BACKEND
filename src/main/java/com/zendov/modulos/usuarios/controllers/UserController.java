@@ -107,7 +107,7 @@ public class UserController {
     }
 
     // ==========================================================
-    // 5. ENDPOINT PERFIL/USUARIO : Subir logo de empresa (Owner-Only)
+    // 5. ENDPOINT PERFIL/USUARIO : Subir logo de empresa
     // ==========================================================
     @PostMapping(value = { "/{id}/logo", "/{id}/logo-empresa" }, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<RespuestaSubidaRecurso> subirLogoEmpresa(

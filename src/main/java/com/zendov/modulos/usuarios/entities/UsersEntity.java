@@ -59,6 +59,10 @@ public class UsersEntity {
     @Column(name = "estado", length = 10)
     private Integer estado;
 
+    @Column(name = "rol", length = 30, nullable = false)
+    @Builder.Default
+    private String rol = "ORGANIZADOR";
+
     @Column(name = "logo_url", length = 500)
     private String logoUrl;
 

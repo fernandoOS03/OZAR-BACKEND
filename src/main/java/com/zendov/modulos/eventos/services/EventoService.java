@@ -71,7 +71,6 @@ public class EventoService {
     private final EventModuleCapabilityService eventModuleCapabilityService;
     private final TenantOwnershipGuard tenantOwnershipGuard;
     private final SecurityHelper securityHelper;
-    private final com.zendov.modulos.formularios.services.FormularioCampoService formularioCampoService;
     private final TenantFilter tenantFilter;
 
     @Transactional(readOnly = true)
@@ -124,6 +123,7 @@ public class EventoService {
         entidad.setFechaInicio(requestDTO.getFechaInicio());
         entidad.setFechaFin(requestDTO.getFechaFin());
         entidad.setTenantId(tenantId);
+        entidad.setBannerUrl(requestDTO.getBannerUrl());
 
         CustomUserDetails currentUser = securityHelper != null ? securityHelper.getCurrentUserOrNull() : null;
         if (currentUser != null && currentUser.getUserId() != null) {
@@ -194,6 +194,9 @@ public class EventoService {
         entidad.setNombre(requestDTO.getNombre());
         entidad.setFechaInicio(requestDTO.getFechaInicio());
         entidad.setFechaFin(requestDTO.getFechaFin());
+        if (requestDTO.getBannerUrl() != null) {
+            entidad.setBannerUrl(requestDTO.getBannerUrl());
+        }
 
         config.setPagosActivo(requestDTO.isRequierePagos());
         config.setGruposActivo(requestDTO.isRequiereGrupos());
@@ -330,7 +333,7 @@ public class EventoService {
     }
 
     private void validarFechas(LocalDate fechaInicio, LocalDate fechaFin) {
-        if (fechaFin.isBefore(fechaInicio)) {
+        if (fechaInicio != null && fechaFin != null && fechaFin.isBefore(fechaInicio)) {
             throw new BadRequestException("La fecha de fin no puede ser anterior a la fecha de inicio.");
         }
     }
@@ -415,6 +418,7 @@ public class EventoService {
         dto.setModulosHabilitados(modulos);
 
         dto.setFormConfig(entidad.getFormConfig());
+        dto.setBannerUrl(entidad.getBannerUrl());
 
         return dto;
     }
@@ -472,16 +476,30 @@ public class EventoService {
         if (tenantId == null || tenantId.isBlank()) {
             log.warn("[Formulario] El evento '{}' (slug: '{}') no tiene tenant_id: se devuelve sin campos",
                     evento.getId(), cleanSlug);
-            return new FormularioPublicoResponseDTO(evento.getId(), evento.getSlug(), List.of(), evento.getFormConfig());
+            return new FormularioPublicoResponseDTO(
+                    evento.getId(),
+                    evento.getSlug(),
+                    List.of(),
+                    evento.getFormConfig(),
+                    evento.getBannerUrl(),
+                    evento.getNombre(),
+                    evento.getFechaInicio(),
+                    evento.getFechaFin());
         }
 
         List<FormularioCampoResponseDTO> campos = tenantRunner.runInTenantContext(
                 tenantId,
-                () -> formularioCampoRepository.findAllByOrderByOrdenAsc().stream()
-                        .map(FormularioCampoResponseDTO::new)
-                        .toList());
+                () -> formularioCampoService.listarCampos());
 
-        FormularioPublicoResponseDTO dto = new FormularioPublicoResponseDTO(evento.getId(), evento.getSlug(), campos, evento.getFormConfig());
+        FormularioPublicoResponseDTO dto = new FormularioPublicoResponseDTO(
+                evento.getId(),
+                evento.getSlug(),
+                campos,
+                evento.getFormConfig(),
+                evento.getBannerUrl(),
+                evento.getNombre(),
+                evento.getFechaInicio(),
+                evento.getFechaFin());
         return dto;
     }
 
@@ -509,5 +527,16 @@ public class EventoService {
 
         evento.setFormConfig(configFinal);
         eventoRepository.save(evento);
+    }
+
+    @Transactional
+    public EventoResponseDTO actualizarBanner(UUID id, String bannerUrl) {
+        EventoEntity entidad = eventoRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
+
+        entidad.setBannerUrl(bannerUrl);
+        EventoEntity actualizado = eventoRepository.save(entidad);
+        log.info("Banner del evento '{}' actualizado", actualizado.getNombre());
+        return mapToDTO(actualizado);
     }
 }

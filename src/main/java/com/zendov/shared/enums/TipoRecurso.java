@@ -13,13 +13,13 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public enum TipoRecurso {
 
-    LOGO_EMPRESA("empresas/logos", Set.of("png", "jpg", "jpeg", "webp")),
-    PERFIL_LOGO("empresas/logos", Set.of("png", "jpg", "jpeg", "webp")), // Alias de compatibilidad
-    EVENTO_BANNER("eventos/banners", Set.of("png", "jpg", "jpeg", "webp")),
-    LOGO_EVENTO("eventos/logos", Set.of("png", "jpg", "jpeg", "webp")),
-    FOTOCHECK_BACKGROUND("eventos/fotochecks", Set.of("png", "jpg", "jpeg", "webp")),
-    COMPROBANTE_PAGO("pagos/comprobantes", Set.of("pdf")),
-    GUIA_PDF("guias/documentos", Set.of("pdf"));
+    LOGO_EMPRESA("logo", Set.of("png", "jpg", "jpeg", "webp")),
+    PERFIL_LOGO("logo", Set.of("png", "jpg", "jpeg", "webp")), // Alias de compatibilidad
+    EVENTO_BANNER("banners", Set.of("png", "jpg", "jpeg", "webp")),
+    LOGO_EVENTO("logo", Set.of("png", "jpg", "jpeg", "webp")),
+    FOTOCHECK_BACKGROUND("fotochecks", Set.of("png", "jpg", "jpeg", "webp")),
+    COMPROBANTE_PAGO("comprobantes", Set.of("pdf")),
+    GUIA_PDF("guias", Set.of("pdf"));
 
     private final String directorioDestino;
     private final Set<String> extensionesPermitidas;

@@ -10,6 +10,7 @@ import com.zendov.core.security.jwt.JwtDenylistService;
 import com.zendov.core.security.jwt.JwtFilter;
 import com.zendov.core.security.jwt.JwtUtil;
 import com.zendov.modulos.auth.controllers.AuthController;
+import com.zendov.modulos.auth.dtos.ChangePasswordRequest;
 import com.zendov.modulos.auth.dtos.LoginAdminRequestDTO;
 import com.zendov.modulos.auth.services.AuthService;
 import com.zendov.modulos.usuarios.controllers.UserController;
@@ -31,7 +32,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -254,6 +257,53 @@ class SecurityAppSecIntegrationTest {
         // Al estar revocado, JwtFilter no debe autenticar el SecurityContext
         assertNull(SecurityContextHolder.getContext().getAuthentication(),
                 "JwtFilter no debe establecer autenticación para un token revocado");
+    }
+
+    @Test
+    @DisplayName("3b. Cambio de contraseña actualiza el hash, revoca el token actual y limpia la cookie")
+    void testPasswordChangeUpdatesHashAndRevokesCurrentToken() {
+        UUID userId = UUID.randomUUID();
+        String contrasenaActual = "Actual123456!";
+        String contrasenaNueva = "Nueva123456!";
+        String hashActual = "hash-actual";
+
+        UsersEntity usuario = UsersEntity.builder()
+                .userId(userId)
+                .email("user@test.com")
+                .password(hashActual)
+                .build();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(usuario));
+        when(passwordEncoder.matches(contrasenaActual, hashActual)).thenReturn(true);
+        when(passwordEncoder.matches(contrasenaNueva, hashActual)).thenReturn(false);
+        when(passwordEncoder.encode(contrasenaNueva)).thenReturn("hash-nuevo");
+
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("userId", userId.toString());
+        claims.put("token_type", "USER");
+        String token = jwtUtil.generarToken("user@test.com", claims);
+        String jti = jwtUtil.obtenerDatos(token).getId();
+
+        CustomUserDetails userDetails = new CustomUserDetails(userId, "user@test.com", CustomUserDetails.TOKEN_TYPE_USER);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities()));
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer " + token);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        ResponseEntity<Void> resultado = authController.cambiarPassword(
+                userDetails,
+                new ChangePasswordRequest(contrasenaActual, contrasenaNueva),
+                request,
+                response);
+
+        assertEquals(HttpStatus.NO_CONTENT, resultado.getStatusCode());
+        assertEquals("hash-nuevo", usuario.getPassword());
+        verify(userRepository).save(usuario);
+        assertTrue(jwtDenylistService.isRevoked(jti), "El token usado para el cambio debe quedar revocado");
+        String cookie = response.getHeader(HttpHeaders.SET_COOKIE);
+        assertNotNull(cookie, "Debe enviarse Set-Cookie para limpiar la sesión");
+        assertTrue(cookie.contains("Max-Age=0"), "La cookie debe expirar inmediatamente");
     }
 
     // =========================================================================

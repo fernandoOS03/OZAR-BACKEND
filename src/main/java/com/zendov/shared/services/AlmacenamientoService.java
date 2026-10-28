@@ -2,6 +2,7 @@ package com.zendov.shared.services;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.text.Normalizer;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -88,20 +89,21 @@ public class AlmacenamientoService {
         // 3. Verificar coherencia entre tipo detectado y extensión declarada
         validarCoherenciaTipoYExtension(tipoDetectado, extensionDeclarada, tipoRecurso);
 
-        // 4. Determinar prefijo seguro en el bucket (Aislamiento Multi-inquilino / Usuario)
-        String prefijo;
-        if (tipoRecurso.esRecursoEvento()) {
-            TenantOwnershipGuard.EventMetadata evento = tenantOwnershipGuard.assertUserOwnsEvento(eventoId, userId);
-            prefijo = evento.tenantId();
-        } else {
-            if (userId == null) {
-                throw new BadRequestException("El identificador del usuario es obligatorio para almacenar este recurso");
-            }
-            prefijo = userId.toString();
+        // 4. Determinar prefijo seguro en el bucket (Aislamiento por Usuario en la raíz: {nombre-apellido-shortUuid})
+        if (userId == null) {
+            throw new BadRequestException("El identificador del usuario es obligatorio para almacenar este recurso");
         }
 
+        if (tipoRecurso.esRecursoEvento()) {
+            tenantOwnershipGuard.assertUserOwnsEvento(eventoId, userId);
+        }
+
+        UsersEntity usuario = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
+
+        String prefijoUsuario = generarDirectorioUsuario(usuario);
         String nombreUnico = UUID.randomUUID() + "." + extensionDeclarada;
-        String claveDestino = prefijo + "/" + tipoRecurso.getDirectorioDestino() + "/" + nombreUnico;
+        String claveDestino = prefijoUsuario + "/" + tipoRecurso.getDirectorioDestino() + "/" + nombreUnico;
         String tipoContenido = tipoDetectado.getMimeType();
 
         try {
@@ -347,5 +349,30 @@ public class AlmacenamientoService {
         }
 
         return url;
+    }
+
+    /**
+     * Genera el slug normalizado de directorio para un usuario combinando su nombre, apellido
+     * y un sufijo corto derivado de su identificador único (ej: 'jose-perez-8e1b6f04').
+     */
+    public String generarDirectorioUsuario(UsersEntity usuario) {
+        if (usuario == null) {
+            return "usuario-desconocido";
+        }
+
+        String nombre = usuario.getNombre() != null ? usuario.getNombre().trim() : "";
+        String apellidos = usuario.getApellidos() != null ? usuario.getApellidos().trim() : "";
+        String nombreCompleto = (nombre + " " + apellidos).trim();
+
+        String slug = Normalizer.normalize(nombreCompleto, Normalizer.Form.NFD)
+                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
+                .toLowerCase()
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-+|-+$", "");
+
+        String idStr = usuario.getUserId() != null ? usuario.getUserId().toString() : "";
+        String shortId = idStr.length() >= 8 ? idStr.substring(0, 8) : (!idStr.isBlank() ? idStr : "user");
+
+        return slug.isBlank() ? "usuario-" + shortId : slug + "-" + shortId;
     }
 }

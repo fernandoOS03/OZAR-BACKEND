@@ -17,6 +17,7 @@ public class EventoResponseDTO {
     private String slug;
     private LocalDate fechaInicio;
     private LocalDate fechaFin;
+    private String bannerUrl;
     private boolean requierePagos;
     private boolean requiereViajes;
     private boolean requiereHoteles;

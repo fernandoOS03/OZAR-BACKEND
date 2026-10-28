@@ -16,7 +16,12 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 import software.amazon.awssdk.services.s3.S3Client;
 
+import java.util.Optional;
 import java.util.UUID;
+import org.mockito.ArgumentCaptor;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import com.zendov.modulos.usuarios.entities.UsersEntity;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -143,5 +148,87 @@ class AlmacenamientoServiceSecurityTest {
         BadRequestException exPdf = assertThrows(BadRequestException.class, () ->
                 service.subirArchivoSeguro(pdfFile, TipoRecurso.LOGO_EMPRESA, testUserId, null));
         assertTrue(exPdf.getMessage().contains("no está permitida para LOGO_EMPRESA"));
+    }
+
+    @Test
+    @DisplayName("Debe generar slug sanitizado con nombre, apellido y sufijo corto de UUID")
+    void testGenerarDirectorioUsuario() {
+        UsersEntity usuario = UsersEntity.builder()
+                .userId(UUID.fromString("8e1b6f04-8b62-4217-b649-6e3e1cb16010"))
+                .nombre("José María")
+                .apellidos("Pérez López")
+                .build();
+
+        String directorio = service.generarDirectorioUsuario(usuario);
+        assertEquals("jose-maria-perez-lopez-8e1b6f04", directorio);
+
+        // Sin apellidos
+        UsersEntity usuarioSinApellido = UsersEntity.builder()
+                .userId(UUID.fromString("8e1b6f04-8b62-4217-b649-6e3e1cb16010"))
+                .nombre("Fernando")
+                .apellidos(null)
+                .build();
+        assertEquals("fernando-8e1b6f04", service.generarDirectorioUsuario(usuarioSinApellido));
+    }
+
+    @Test
+    @DisplayName("Debe subir logo y banner en la estructura solicitada: {usuario}/logo y {usuario}/banners")
+    void testSubirEnEstructuraCorrecta() {
+        UsersEntity usuario = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Carlos")
+                .apellidos("García")
+                .build();
+
+        when(userRepository.findById(testUserId)).thenReturn(Optional.of(usuario));
+
+        byte[] validPngBytes = new byte[] {
+                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D
+        };
+        MockMultipartFile validPng = new MockMultipartFile("archivo", "logo.png", "image/png", validPngBytes);
+
+        String urlRetornada = service.subirArchivoSeguro(validPng, TipoRecurso.LOGO_EMPRESA, testUserId, null);
+
+        ArgumentCaptor<PutObjectRequest> captor = ArgumentCaptor.forClass(PutObjectRequest.class);
+        verify(s3Client).putObject(captor.capture(), any(RequestBody.class));
+
+        PutObjectRequest putRequest = captor.getValue();
+        assertEquals("test-bucket", putRequest.bucket());
+        String expectedPrefix = "carlos-garcia-" + testUserId.toString().substring(0, 8) + "/logo/";
+        assertTrue(putRequest.key().startsWith(expectedPrefix));
+        assertTrue(putRequest.key().endsWith(".png"));
+        assertTrue(urlRetornada.contains(expectedPrefix));
+    }
+
+    @Test
+    @DisplayName("Debe subir banner de evento validando pertenencia y generando ruta {usuario}/banners/{uuid}.{ext}")
+    void testSubirEventoBannerConValidacionPertenencia() {
+        UUID eventoId = UUID.randomUUID();
+        UsersEntity usuario = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Ana")
+                .apellidos("Torres")
+                .build();
+
+        when(userRepository.findById(testUserId)).thenReturn(Optional.of(usuario));
+
+        byte[] validWebpBytes = new byte[] {
+                0x52, 0x49, 0x46, 0x46, 0x20, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50
+        };
+        MockMultipartFile bannerFile = new MockMultipartFile("archivo", "banner.webp", "image/webp", validWebpBytes);
+
+        String urlRetornada = service.subirArchivoSeguro(bannerFile, TipoRecurso.EVENTO_BANNER, testUserId, eventoId);
+
+        verify(tenantOwnershipGuard).assertUserOwnsEvento(eventoId, testUserId);
+
+        ArgumentCaptor<PutObjectRequest> captor = ArgumentCaptor.forClass(PutObjectRequest.class);
+        verify(s3Client).putObject(captor.capture(), any(RequestBody.class));
+
+        PutObjectRequest putRequest = captor.getValue();
+        assertEquals("test-bucket", putRequest.bucket());
+        String expectedPrefix = "ana-torres-" + testUserId.toString().substring(0, 8) + "/banners/";
+        assertTrue(putRequest.key().startsWith(expectedPrefix));
+        assertTrue(putRequest.key().endsWith(".webp"));
+        assertTrue(urlRetornada.contains(expectedPrefix));
     }
 }
