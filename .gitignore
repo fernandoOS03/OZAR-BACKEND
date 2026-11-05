@@ -18,7 +18,6 @@ target/
 *.iml
 *.iws
 *.ipr
-.vscode/
 .junie/
 .settings/
 .classpath
@@ -33,7 +32,6 @@ target/
 # Environment & Sensitive Configs
 # ==========================================
 env
-.env
 *.env
 *.env.local
 *.env.*.local
@@ -45,3 +43,5 @@ env
 .DS_Store
 Thumbs.db
 Desktop.ini
+config.bat
+node_modules
