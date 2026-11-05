@@ -2,10 +2,7 @@ version: '3.8'
 
 services:
   zendov-eventos-api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: ${DOCKER_IMAGE:-backend:latest}
+    image: ${DOCKER_IMAGE:-jgcamiloaga/zendov-backend:latest}
     container_name: zendov-eventos-api
     restart: unless-stopped
     networks:
