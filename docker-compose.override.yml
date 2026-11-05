@@ -1,0 +1,8 @@
+version: '3.8'
+
+services:
+  zendov-eventos-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: backend:latest
