@@ -1,7 +1,6 @@
 package com.zendov.modulos.reportes.services;
 
 import com.zendov.core.exceptions.ResourceNotFoundException;
-import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantRunner;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
@@ -16,7 +15,6 @@ import com.zendov.modulos.reportes.dtos.RegistroPorDiaDTO;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.Query;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,7 +50,7 @@ import com.zendov.modulos.reportes.dtos.ReporteModulosDTO;
 @Transactional(readOnly = true)
 public class ReportesService {
 
-    private static final Pattern LLAVE_PATTERN = Pattern.compile("^[a-zA-Z0-9_]{1,50}$");
+    private static final Pattern LLAVE_PATTERN = Pattern.compile("^[a-zA-Z0-9_\\-]{1,100}$");
 
     private final EventoRepository eventoRepository;
     private final FormularioCampoRepository formularioCampoRepository;
@@ -110,16 +108,19 @@ public class ReportesService {
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
         DashboardResponse response = tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-            DashboardResumen resumen = agregarResumen();
-            DashboardEstados estados = agregarEstados();
+            ResumenYEstados resumenYEstados = agregarResumenYEstados();
+            DashboardResumen resumen = resumenYEstados.resumen();
+            DashboardEstados estados = resumenYEstados.estados();
             List<RegistroPorDiaDTO> registrosPorDia = agregarRegistrosPorDia();
 
             List<FormularioCampoEntity> campos = formularioCampoRepository.findAllByOrderByOrdenAsc();
-            Map<String, List<DataPointDTO>> cachedDataPoints = precalcularDataPoints(campos);
+            PrecalculoAnaliticaDTO precalculo = precalcularDataPoints(campos);
+            Map<String, List<DataPointDTO>> cachedDataPoints = precalculo.dataPoints();
+            Map<String, Long> totalParticipantesPorLlave = precalculo.totalParticipantesPorLlave();
 
             DashboardDemografia demografia = agregarDemografia(cachedDataPoints);
             List<CampoAnaliticaDTO> camposDinamicos = agregarCamposDinamicos(campos, cachedDataPoints);
-            List<GraficoDinamicoDTO> graficos = agregarGraficosDinamicos(campos, cachedDataPoints);
+            List<GraficoDinamicoDTO> graficos = agregarGraficosDinamicos(campos, cachedDataPoints, totalParticipantesPorLlave);
             ReporteModulosDTO modulos = agregarModulos(evento);
 
             return new DashboardResponse(resumen, estados, registrosPorDia, demografia, camposDinamicos, graficos,
@@ -177,6 +178,18 @@ public class ReportesService {
         dashboardCache.remove(eventoId);
     }
 
+    public void invalidarCacheTenant(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return;
+        }
+        try {
+            eventoRepository.findByTenantId(tenantId)
+                    .ifPresent(e -> invalidarCacheEvento(e.getId()));
+        } catch (Exception e) {
+            log.warn("Error invalidando cache para tenantId {}: {}", tenantId, e.getMessage());
+        }
+    }
+
     private DashboardResumen calcularResumen(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
@@ -189,15 +202,37 @@ public class ReportesService {
         return resumen != null ? resumen : new DashboardResumen(0, 0, 0, 0.0, 0.0);
     }
 
-    private DashboardResumen agregarResumen() {
+    private record ResumenYEstados(DashboardResumen resumen, DashboardEstados estados) {
+    }
+
+    private ResumenYEstados agregarResumenYEstados() {
         try {
             Query query = entityManager.createNativeQuery(
                     """
                             SELECT
                               CAST(COUNT(*) AS INTEGER) AS total,
-                              CAST(COUNT(*) FILTER (WHERE estado_general IN ('CONFIRMADO', 'COMPLETADO')) AS INTEGER) AS completados,
-                              CAST(COUNT(*) FILTER (WHERE estado_general = 'INSCRITO') AS INTEGER) AS pendientes,
-                              COALESCE(CAST(SUM(cp.total_abonado) AS DOUBLE PRECISION), 0.0) AS ingresos
+                              CAST(COUNT(*) FILTER (WHERE p.estado_general IN ('CONFIRMADO', 'COMPLETADO')) AS INTEGER) AS completados,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_general = 'INSCRITO') AS INTEGER) AS pendientes,
+                              COALESCE(CAST(SUM(cp.total_abonado) AS DOUBLE PRECISION), 0.0) AS ingresos,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_general = 'CONFIRMADO') AS BIGINT) AS gen_confirmado,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_general = 'COMPLETADO') AS BIGINT) AS gen_completado,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_general = 'INSCRITO') AS BIGINT) AS gen_inscrito,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_general = 'CANCELADO') AS BIGINT) AS gen_cancelado,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_pago = 'SIN_TARIFA') AS BIGINT) AS pago_sintarifa,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_pago = 'PENDIENTE') AS BIGINT) AS pago_pendiente,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_pago = 'PARCIAL') AS BIGINT) AS pago_parcial,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_pago = 'COMPLETADO') AS BIGINT) AS pago_completado,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_pago = 'EXONERADO') AS BIGINT) AS pago_exonerado,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_transporte = 'ASIGNADO') AS BIGINT) AS trans_asignado,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_transporte = 'PENDIENTE') AS BIGINT) AS trans_pendiente,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_transporte = 'CONFIRMADO') AS BIGINT) AS trans_confirmado,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_transporte = 'CANCELADO') AS BIGINT) AS trans_cancelado,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_transporte = 'NO_REQUERIDO') AS BIGINT) AS trans_norequerido,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_grupo = 'ASIGNADO') AS BIGINT) AS grupo_asignado,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_grupo = 'SIN_GRUPO') AS BIGINT) AS grupo_singrupo,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_hospedaje = 'ASIGNADO') AS BIGINT) AS hosp_asignado,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_hospedaje = 'SIN_HABITACION') AS BIGINT) AS hosp_sinhab,
+                              CAST(COUNT(*) FILTER (WHERE p.estado_hospedaje = 'NO_REQUERIDO') AS BIGINT) AS hosp_norequerido
                             FROM participantes p
                             LEFT JOIN cuenta_pago cp ON cp.participante_id = p.id
                             WHERE p.deleted_at IS NULL
@@ -212,54 +247,55 @@ public class ReportesService {
                     ? Math.round((double) completados / total * 1000.0) / 10.0
                     : 0.0;
 
-            return new DashboardResumen(total, completados, pendientes, ingresos, tasaConversion);
+            DashboardResumen resumen = new DashboardResumen(total, completados, pendientes, ingresos, tasaConversion);
+
+            Map<String, Long> general = new LinkedHashMap<>();
+            putIfPositive(general, "confirmado", toLong(row[4]));
+            putIfPositive(general, "completado", toLong(row[5]));
+            putIfPositive(general, "inscrito", toLong(row[6]));
+            putIfPositive(general, "cancelado", toLong(row[7]));
+
+            Map<String, Long> pago = new LinkedHashMap<>();
+            putIfPositive(pago, "sin_tarifa", toLong(row[8]));
+            putIfPositive(pago, "pendiente", toLong(row[9]));
+            putIfPositive(pago, "parcial", toLong(row[10]));
+            putIfPositive(pago, "completado", toLong(row[11]));
+            putIfPositive(pago, "exonerado", toLong(row[12]));
+
+            Map<String, Long> transporte = new LinkedHashMap<>();
+            putIfPositive(transporte, "asignado", toLong(row[13]));
+            putIfPositive(transporte, "pendiente", toLong(row[14]));
+            putIfPositive(transporte, "confirmado", toLong(row[15]));
+            putIfPositive(transporte, "cancelado", toLong(row[16]));
+            putIfPositive(transporte, "no_requerido", toLong(row[17]));
+
+            Map<String, Long> grupo = new LinkedHashMap<>();
+            putIfPositive(grupo, "asignado", toLong(row[18]));
+            putIfPositive(grupo, "sin_grupo", toLong(row[19]));
+
+            Map<String, Long> hospedaje = new LinkedHashMap<>();
+            putIfPositive(hospedaje, "asignado", toLong(row[20]));
+            putIfPositive(hospedaje, "sin_habitacion", toLong(row[21]));
+            putIfPositive(hospedaje, "no_requerido", toLong(row[22]));
+
+            return new ResumenYEstados(resumen, new DashboardEstados(general, pago, transporte, grupo, hospedaje));
         } catch (Exception e) {
-            log.warn("Error calculando resumen del evento: {}", e.getMessage());
-            return new DashboardResumen(0, 0, 0, 0.0, 0.0);
+            log.warn("Error consolidando resumen y estados del evento: {}", e.getMessage());
+            return new ResumenYEstados(
+                    new DashboardResumen(0, 0, 0, 0.0, 0.0),
+                    new DashboardEstados(Map.of(), Map.of(), Map.of(), Map.of(), Map.of())
+            );
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private DashboardEstados agregarEstados() {
-        try {
-            Query query = entityManager.createNativeQuery(
-                    """
-                            SELECT 'general' AS cat, COALESCE(estado_general, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes WHERE deleted_at IS NULL GROUP BY estado_general
-                            UNION ALL
-                            SELECT 'pago' AS cat, COALESCE(estado_pago, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes WHERE deleted_at IS NULL GROUP BY estado_pago
-                            UNION ALL
-                            SELECT 'transporte' AS cat, COALESCE(estado_transporte, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes WHERE deleted_at IS NULL GROUP BY estado_transporte
-                            UNION ALL
-                            SELECT 'grupo' AS cat, COALESCE(estado_grupo, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes WHERE deleted_at IS NULL GROUP BY estado_grupo
-                            UNION ALL
-                            SELECT 'hospedaje' AS cat, COALESCE(estado_hospedaje, 'DESCONOCIDO') AS key, CAST(COUNT(*) AS BIGINT) AS val FROM participantes WHERE deleted_at IS NULL GROUP BY estado_hospedaje
-                            """);
-            List<Object[]> rows = query.getResultList();
-            Map<String, Long> general = new LinkedHashMap<>();
-            Map<String, Long> pago = new LinkedHashMap<>();
-            Map<String, Long> transporte = new LinkedHashMap<>();
-            Map<String, Long> grupo = new LinkedHashMap<>();
-            Map<String, Long> hospedaje = new LinkedHashMap<>();
-
-            for (Object[] row : rows) {
-                String cat = row[0] != null ? row[0].toString() : "";
-                String key = row[1] != null ? row[1].toString().toLowerCase() : "desconocido";
-                long val = toLong(row[2]);
-
-                switch (cat) {
-                    case "general" -> general.put(key, val);
-                    case "pago" -> pago.put(key, val);
-                    case "transporte" -> transporte.put(key, val);
-                    case "grupo" -> grupo.put(key, val);
-                    case "hospedaje" -> hospedaje.put(key, val);
-                }
-            }
-
-            return new DashboardEstados(general, pago, transporte, grupo, hospedaje);
-        } catch (Exception e) {
-            log.warn("Error calculando estados del evento: {}", e.getMessage());
-            return new DashboardEstados(Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+    private void putIfPositive(Map<String, Long> map, String key, long val) {
+        if (val > 0) {
+            map.put(key, val);
         }
+    }
+
+    private DashboardResumen agregarResumen() {
+        return agregarResumenYEstados().resumen();
     }
 
     @SuppressWarnings("unchecked")
@@ -349,10 +385,15 @@ public class ReportesService {
         return list;
     }
 
+    private record PrecalculoAnaliticaDTO(
+            Map<String, List<DataPointDTO>> dataPoints,
+            Map<String, Long> totalParticipantesPorLlave) {
+    }
+
     @SuppressWarnings("unchecked")
-    private Map<String, List<DataPointDTO>> precalcularDataPoints(List<FormularioCampoEntity> campos) {
+    private PrecalculoAnaliticaDTO precalcularDataPoints(List<FormularioCampoEntity> campos) {
         if (campos == null || campos.isEmpty()) {
-            return Collections.emptyMap();
+            return new PrecalculoAnaliticaDTO(Collections.emptyMap(), Collections.emptyMap());
         }
 
         List<String> llavesAnaliticas = new ArrayList<>();
@@ -383,10 +424,11 @@ public class ReportesService {
         }
 
         if (llavesAnaliticas.isEmpty()) {
-            return Collections.emptyMap();
+            return new PrecalculoAnaliticaDTO(Collections.emptyMap(), Collections.emptyMap());
         }
 
         Map<String, Map<String, Long>> acumuladosPorLlave = new HashMap<>();
+        Map<String, Long> encuestadosPorLlave = new HashMap<>();
 
         try {
             Query query = entityManager.createNativeQuery(
@@ -413,6 +455,7 @@ public class ReportesService {
 
                 String raw = valor.trim();
                 if (checkboxKeys.contains(llave)) {
+                    encuestadosPorLlave.merge(llave, count, Long::sum);
                     if (raw.startsWith("[") && raw.endsWith("]")) {
                         String inner = raw.substring(1, raw.length() - 1);
                         for (String elem : inner.split(",")) {
@@ -441,7 +484,7 @@ public class ReportesService {
             }
         } catch (Exception e) {
             log.warn("Error precalculando data points agregados: {}", e.getMessage());
-            return Collections.emptyMap();
+            return new PrecalculoAnaliticaDTO(Collections.emptyMap(), Collections.emptyMap());
         }
 
         Map<String, List<DataPointDTO>> resultado = new HashMap<>();
@@ -453,19 +496,37 @@ public class ReportesService {
             resultado.put(entry.getKey(), points);
         }
 
-        return resultado;
+        return new PrecalculoAnaliticaDTO(resultado, encuestadosPorLlave);
     }
 
-    private List<GraficoDinamicoDTO> agregarGraficosDinamicos(List<FormularioCampoEntity> campos,
-            Map<String, List<DataPointDTO>> cachedDataPoints) {
+    private List<GraficoDinamicoDTO> agregarGraficosDinamicos(
+            List<FormularioCampoEntity> campos,
+            Map<String, List<DataPointDTO>> cachedDataPoints,
+            Map<String, Long> totalParticipantesPorLlave) {
         List<GraficoDinamicoDTO> graficos = new ArrayList<>();
         for (FormularioCampoEntity campo : campos) {
             String llave = campo.getLlave();
+            if (llave == null || llave.isBlank())
+                continue;
+            TipoCampoEnum tipo = campo.getTipo();
+            if (tipo == null || tipo == TipoCampoEnum.DOCUMENTO)
+                continue;
+
             List<DataPointDTO> dataPoints = cachedDataPoints.get(llave);
             if (dataPoints == null || dataPoints.isEmpty())
                 continue;
 
-            long totalRespuestas = dataPoints.stream().mapToLong(DataPointDTO::value).sum();
+            long totalRespuestas;
+            if (campo.getTipo() == TipoCampoEnum.CHECKBOX || campo.getTipo() == TipoCampoEnum.GRID_CHECKBOX) {
+                Long precalculado = totalParticipantesPorLlave.get(llave);
+                if (precalculado != null && precalculado > 0) {
+                    totalRespuestas = precalculado;
+                } else {
+                    totalRespuestas = dataPoints.stream().mapToLong(DataPointDTO::value).max().orElse(1L);
+                }
+            } else {
+                totalRespuestas = dataPoints.stream().mapToLong(DataPointDTO::value).sum();
+            }
             String chartType = (campo.getTipo() == TipoCampoEnum.CHECKBOX ||
                     campo.getTipo() == TipoCampoEnum.GRID_CHECKBOX ||
                     dataPoints.size() > 5)
@@ -480,7 +541,7 @@ public class ReportesService {
                     llave,
                     titulo,
                     chartType,
-                    campo.getTipo().name(),
+                    tipo.name(),
                     totalRespuestas,
                     dataPoints));
         }
@@ -490,7 +551,7 @@ public class ReportesService {
     private boolean esCampoIgnorado(String llave, TipoCampoEnum tipo) {
         if (tipo == TipoCampoEnum.TEXT || tipo == TipoCampoEnum.PARAGRAPH || tipo == TipoCampoEnum.EMAIL ||
                 tipo == TipoCampoEnum.TEL || tipo == TipoCampoEnum.FILE || tipo == TipoCampoEnum.DATE ||
-                tipo == TipoCampoEnum.TIME || tipo == TipoCampoEnum.DATETIME) {
+                tipo == TipoCampoEnum.TIME || tipo == TipoCampoEnum.DATETIME || tipo == TipoCampoEnum.DATE_RANGE) {
             return true;
         }
         String l = llave.toLowerCase().trim();
@@ -502,11 +563,27 @@ public class ReportesService {
         return tipo == TipoCampoEnum.SELECT ||
                 tipo == TipoCampoEnum.RADIO ||
                 tipo == TipoCampoEnum.CHECKBOX ||
-                tipo == TipoCampoEnum.DOCUMENTO ||
                 tipo == TipoCampoEnum.SCALE ||
                 tipo == TipoCampoEnum.GRID_RADIO ||
                 tipo == TipoCampoEnum.GRID_CHECKBOX ||
                 tipo == TipoCampoEnum.NUMBER;
+    }
+
+    private long contarParticipantesConRespuesta(String llave) {
+        if (llave == null || !LLAVE_PATTERN.matcher(llave.trim()).matches()) {
+            return 0L;
+        }
+        try {
+            Query q = entityManager.createNativeQuery(
+                    "SELECT COUNT(DISTINCT p.id) FROM participantes p WHERE p.deleted_at IS NULL AND jsonb_extract_path_text(p.respuestas_dinamicas, :llave) IS NOT NULL AND jsonb_extract_path_text(p.respuestas_dinamicas, :llave) <> ''"
+            );
+            q.setParameter("llave", llave.trim());
+            Object res = q.getSingleResult();
+            return toLong(res);
+        } catch (Exception e) {
+            log.warn("Error contando participantes únicos para checkbox llave {}: {}", llave, e.getMessage());
+            return 0L;
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -626,15 +703,17 @@ public class ReportesService {
                                     h.nombre AS hotel_nombre,
                                     CAST(COUNT(DISTINCT hab.id) AS INTEGER) AS total_habitaciones,
                                     CAST(COALESCE(SUM(hab.capacidad_max), 0) AS INTEGER) AS capacidad_total,
-                                    CAST(COALESCE((
-                                        SELECT COUNT(*)
-                                        FROM participantes p
-                                        WHERE p.habitacion_id IN (SELECT id FROM habitaciones WHERE hotel_id = h.id)
-                                          AND p.deleted_at IS NULL
-                                    ), 0) AS INTEGER) AS ocupacion_actual
+                                    CAST(COALESCE(SUM(p_count.ocupados), 0) AS INTEGER) AS ocupacion_actual
                                 FROM hoteles h
                                 LEFT JOIN habitaciones hab ON hab.hotel_id = h.id
+                                LEFT JOIN (
+                                    SELECT habitacion_id, COUNT(*) AS ocupados
+                                    FROM participantes
+                                    WHERE deleted_at IS NULL AND habitacion_id IS NOT NULL
+                                    GROUP BY habitacion_id
+                                ) p_count ON p_count.habitacion_id = hab.id
                                 GROUP BY h.id, h.nombre
+                                ORDER BY h.nombre ASC
                                 """);
                 List<Object[]> rows = qHoteles.getResultList();
                 for (Object[] row : rows) {
@@ -660,11 +739,13 @@ public class ReportesService {
                                     CAST(g.id AS VARCHAR) AS grupo_id,
                                     g.nombre AS grupo_nombre,
                                     g.genero,
-                                    CAST(COALESCE((SELECT COUNT(*) FROM participantes p WHERE p.grupo_id = g.id AND p.deleted_at IS NULL), 0) AS INTEGER) AS total_miembros,
+                                    CAST(COUNT(p.id) AS INTEGER) AS total_miembros,
                                     COALESCE(g.capacidad_max, 0) AS capacidad_maxima,
                                     COALESCE(g.edad_minima, 0) AS edad_minima,
                                     COALESCE(g.edad_maxima, 0) AS edad_maxima
                                 FROM grupos g
+                                LEFT JOIN participantes p ON p.grupo_id = g.id AND p.deleted_at IS NULL
+                                GROUP BY g.id, g.nombre, g.genero, g.capacidad_max, g.edad_minima, g.edad_maxima
                                 ORDER BY g.nombre ASC
                                 """);
                 List<Object[]> rows = qGrupos.getResultList();
@@ -689,23 +770,23 @@ public class ReportesService {
                 Query qPagos = entityManager.createNativeQuery(
                         """
                                 SELECT
-                                    COALESCE(t.metodo_pago, 'OTROS') AS metodo,
+                                    COALESCE(t.codigo_moneda, 'PEN') AS moneda,
                                     CAST(COUNT(*) AS BIGINT) AS cantidad,
                                     CAST(COALESCE(SUM(t.monto), 0.0) AS DOUBLE PRECISION) AS total
                                 FROM transacciones t
                                 WHERE t.tipo = 'ABONO'
-                                GROUP BY t.metodo_pago
-                                ORDER BY total DESC
+                                GROUP BY COALESCE(t.codigo_moneda, 'PEN')
+                                ORDER BY cantidad DESC
                                 """);
                 List<Object[]> rows = qPagos.getResultList();
                 for (Object[] row : rows) {
-                    String metodo = row[0] != null ? row[0].toString() : "OTROS";
+                    String moneda = row[0] != null ? row[0].toString() : "PEN";
                     long cant = toLong(row[1]);
                     double total = toDouble(row[2]);
-                    metodosPago.add(new MetodoPagoDTO(metodo, cant, total));
+                    metodosPago.add(new MetodoPagoDTO(moneda, cant, total));
                 }
             } catch (Exception e) {
-                log.warn("No se pudo calcular reporte de pagos: {}", e.getMessage());
+                log.warn("No se pudo calcular reporte de pagos por moneda: {}", e.getMessage());
             }
         }
 

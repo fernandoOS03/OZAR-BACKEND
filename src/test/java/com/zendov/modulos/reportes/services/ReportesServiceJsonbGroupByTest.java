@@ -4,7 +4,6 @@ import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantMigrationService;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
-import com.zendov.modulos.reportes.dtos.CampoAnaliticaDTO;
 import com.zendov.modulos.reportes.dtos.DashboardResponse;
 import com.zendov.modulos.reportes.dtos.DataPointDTO;
 import com.zendov.modulos.reportes.dtos.GraficoDinamicoDTO;
@@ -17,9 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
-import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
