@@ -17,5 +17,6 @@ public enum TipoCampoEnum {
     GRID_RADIO,
     GRID_CHECKBOX,
     VIAJE_MODULE,
-    DOCUMENTO
+    DOCUMENTO,
+    DATE_RANGE
 }

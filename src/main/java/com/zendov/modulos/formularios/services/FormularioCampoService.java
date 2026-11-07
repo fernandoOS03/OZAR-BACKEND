@@ -418,6 +418,10 @@ public class FormularioCampoService {
 
     private void validarOpcionesSegunTipo(TipoCampoEnum tipo, JsonNode opciones,
             JsonNode reglasValidacion) {
+        if (tipo == TipoCampoEnum.FILE || tipo == TipoCampoEnum.SCALE) {
+            throw new BadRequestException("El tipo de campo '" + tipo + "' no está disponible actualmente.");
+        }
+
         if (reglasValidacion != null && reglasValidacion.has("dataSource")) {
             String dataSource = reglasValidacion.get("dataSource").asText();
             String dsNormalizado = dataSource == null ? "" : dataSource.trim().toUpperCase();
