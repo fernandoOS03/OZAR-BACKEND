@@ -182,8 +182,8 @@ public class NotificacionDispatcherService {
         String cuerpoHtmlFinal = reemplazarPlaceholders(cuerpoBase, vars);
         String asuntoFinal = reemplazarPlaceholders(plantilla.getAsunto() != null ? plantilla.getAsunto() : "", vars);
 
-        boolean eventoBoletosActivo = (evento.isRequiereBoletos()
-                || moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS));
+        boolean eventoBoletosActivo = evento != null
+                && moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS);
 
         boolean disparadorBoleto = (disparador == TipoDisparadorEnum.CONFIRMACION_FINAL
                 || disparador == TipoDisparadorEnum.ENTREGA_BOLETO);
@@ -319,7 +319,7 @@ public class NotificacionDispatcherService {
         String nombres = escape(participante.getNombres());
         String apellidos = escape(participante.getApellidos());
         String nombreEvento = evento != null ? escape(evento.getNombre()) : "";
-        boolean requiereViajes = evento == null || evento.isRequiereViajes();
+        boolean requiereViajes = evento != null && moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES);
         String codigoViaje = requiereViajes ? escape(participante.getCodigoViaje()) : "";
         String estadoGeneral = participante.getEstadoGeneral() != null ? escape(participante.getEstadoGeneral().name()) : "";
 
@@ -360,7 +360,7 @@ public class NotificacionDispatcherService {
         vars.put("fecha_registro", escape(fechaReg));
 
         String boletoLink = "";
-        if (evento != null && (evento.isRequiereBoletos() || moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS))) {
+        if (evento != null && moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS)) {
             boletoLink = (urlBoleto != null && !urlBoleto.isBlank())
                     ? urlBoleto + "/" + participante.getId()
                     : "/api/v1/boletos/preview/" + participante.getId();

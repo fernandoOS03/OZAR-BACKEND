@@ -95,9 +95,9 @@ public class NotificacionEventListener {
                         event.getParticipanteId());
 
                 // Si hay plantilla activa para ENTREGA_BOLETO y el evento requiere boletos, despacha ENTREGA_BOLETO
-                boolean requiereBoletos = (evento != null
-                        && moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS))
-                        || event.isRequiereBoletos();
+                boolean requiereBoletos = evento != null
+                        ? moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS)
+                        : event.isRequiereBoletos();
                 if (requiereBoletos) {
                     List<PlantillaNotificacionEntity> plantillasBoleto = plantillaNotificacionRepository
                             .findByTipoDisparador(TipoDisparadorEnum.ENTREGA_BOLETO);
