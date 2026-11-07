@@ -21,11 +21,11 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Entity
@@ -73,7 +73,7 @@ public class GrupoEntity {
 
     @OneToMany(mappedBy = "grupo", fetch = FetchType.LAZY)
     @Builder.Default
-    private List<ParticipantsEntity> participantes = new ArrayList<>();
+    private Set<ParticipantsEntity> participantes = new LinkedHashSet<>();
 
     @Override
     public boolean equals(Object o) {

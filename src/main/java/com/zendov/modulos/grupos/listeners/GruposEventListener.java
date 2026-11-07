@@ -10,6 +10,7 @@ import com.zendov.shared.events.ParticipanteRegistradoEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,6 +19,7 @@ import com.zendov.shared.enums.ModuloEnum;
 
 @Slf4j
 @Component
+@Order(50)
 @RequiredArgsConstructor
 public class GruposEventListener {
 

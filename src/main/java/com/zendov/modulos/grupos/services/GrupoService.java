@@ -101,6 +101,7 @@ public class GrupoService {
         return new GrupoResponseDTO(guardado);
     }
 
+    @Transactional(readOnly = true)
     public List<GrupoResponseDTO> listarGrupos() {
         assertOwnership();
         return grupoRepository.findAllWithMaestroAndParticipantes()
@@ -109,6 +110,7 @@ public class GrupoService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
     public GrupoResponseDTO obtenerGrupoPorId(UUID id) {
         assertOwnership();
         GrupoEntity grupo = encontrarGrupo(id);
