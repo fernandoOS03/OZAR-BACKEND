@@ -20,7 +20,7 @@ public interface HotelRepository extends JpaRepository<HotelEntity, UUID> {
             LEFT JOIN hab.participantes p
             GROUP BY h.id, h.nombre, h.direccion, hab.id, hab.numero,
                      hab.capacidadMax, hab.genero, hab.edadMinima,
-                     hab.edadMaxima, hab.criteriosDinamicos,
+                     hab.edadMaxima,
                      h.createdAt, hab.createdAt
             ORDER BY h.createdAt, hab.createdAt
             """)
