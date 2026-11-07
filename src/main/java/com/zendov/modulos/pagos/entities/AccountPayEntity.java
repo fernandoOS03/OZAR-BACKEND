@@ -44,7 +44,7 @@ public class AccountPayEntity {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "codigo_moneda", length = 3)
-    private MonedasEnum codigoMoneda = MonedasEnum.USD;
+    private MonedasEnum codigoMoneda = MonedasEnum.PEN;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "estado_pago", length = 30)
@@ -71,7 +71,7 @@ public class AccountPayEntity {
             this.totalAbonado = BigDecimal.ZERO;
         }
         if (this.codigoMoneda == null) {
-            this.codigoMoneda = MonedasEnum.USD;
+            this.codigoMoneda = MonedasEnum.PEN;
         }
     }
 

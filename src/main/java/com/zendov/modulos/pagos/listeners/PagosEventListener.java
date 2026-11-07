@@ -18,6 +18,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import org.springframework.core.annotation.Order;
+
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -28,6 +30,7 @@ import com.zendov.shared.enums.ModuloEnum;
 
 @Slf4j
 @Component
+@Order(30)
 public class PagosEventListener {
 
     private final AccountPayRepository accountPayRepository;
@@ -91,46 +94,78 @@ public class PagosEventListener {
         boolean cuentaNueva = accountPay.getId() == null;
         if (cuentaNueva) {
             accountPay.setTotalAbonado(BigDecimal.ZERO);
-            accountPay.setEstado(EstadoPagoEnum.PENDIENTE);
-        }
 
-        if (cuentaNueva) {
+            List<TarifaConfigEntity> tarifasVigentes = tarifaConfigRepository.buscarTarifasVigentes(LocalDate.now());
+            TarifaConfigEntity tarifaBase = tarifaConfigRepository.findFirstByEsTarifaBaseTrue().orElse(null);
             TarifaConfigEntity tarifa = null;
-            try {
-                List<TarifaConfigEntity> tarifasVigentes = tarifaConfigRepository
-                        .buscarTarifasVigentes(LocalDate.now());
-                if (tarifasVigentes != null && !tarifasVigentes.isEmpty()) {
+
+            boolean tieneTarifasPersonalizadas = tarifasVigentes != null && tarifasVigentes.stream().anyMatch(t -> !t.isEsTarifaBase());
+
+            if (tieneTarifasPersonalizadas) {
+                // Modo Tarifas Personalizadas: evalúa las reglas condicionales (sin fallback)
+                try {
                     tarifa = tarifaEvaluatorService.evaluarTarifa(participante, tarifasVigentes);
+                } catch (Exception ex) {
+                    log.warn("Error al evaluar tarifas vigentes para el participante {}: {}.",
+                            participante.getId(), ex.getMessage());
                 }
-            } catch (Exception ex) {
-                log.warn("No se pudo evaluar la tarifa para el participante {}: {}. Se continuará con tarifa 0.",
-                        participante.getId(), ex.getMessage());
+            } else if (tarifaBase != null) {
+                // Modo Tarifa Única General: aplica el precio fijo para todos los participantes
+                tarifa = tarifaBase;
             }
 
-            MonedasEnum monedaSeleccionada = MonedasEnum.USD;
-            if (tarifa != null && tarifa.getPrecios() != null && !tarifa.getPrecios().isEmpty()) {
-                BigDecimal precioUsd = tarifa.getPrecios().get(MonedasEnum.USD);
-                if (precioUsd != null) {
-                    accountPay.setTarifaEstimada(precioUsd);
-                    accountPay.setCodigoMoneda(MonedasEnum.USD);
-                } else {
-                    Map.Entry<MonedasEnum, BigDecimal> firstEntry = tarifa.getPrecios().entrySet().iterator().next();
-                    accountPay.setTarifaEstimada(firstEntry.getValue());
-                    accountPay.setCodigoMoneda(firstEntry.getKey());
-                    monedaSeleccionada = firstEntry.getKey();
-                }
+            MonedasEnum monedaSeleccionada = MonedasEnum.PEN;
+            BigDecimal precioFinal = BigDecimal.ZERO;
+
+            if (tarifa == null) {
+                participante.setCategoriaTarifa(null);
+                participante.setEstadoPago(EstadoPagoEnum.PENDIENTE);
+                accountPay.setCodigoMoneda(MonedasEnum.PEN);
+                accountPay.setTarifaEstimada(null);
+                accountPay.setTarifaCongelada(null);
+                accountPay.setTotalAbonado(BigDecimal.ZERO);
+                accountPay.setEstado(EstadoPagoEnum.PENDIENTE);
             } else {
+                if (tarifa.getPrecios() != null && !tarifa.getPrecios().isEmpty()) {
+                    MonedasEnum monedaCuenta = accountPay.getCodigoMoneda();
+                    if (monedaCuenta != null && tarifa.getPrecios().containsKey(monedaCuenta)) {
+                        monedaSeleccionada = monedaCuenta;
+                        precioFinal = tarifa.getPrecios().get(monedaCuenta);
+                    } else if (tarifa.getPrecios().containsKey(MonedasEnum.PEN)) {
+                        monedaSeleccionada = MonedasEnum.PEN;
+                        precioFinal = tarifa.getPrecios().get(MonedasEnum.PEN);
+                    } else {
+                        Map.Entry<MonedasEnum, BigDecimal> firstEntry = tarifa.getPrecios().entrySet().iterator().next();
+                        monedaSeleccionada = firstEntry.getKey();
+                        precioFinal = firstEntry.getValue();
+                    }
+                }
+
+                if (tarifa.getNombre() != null && !tarifa.getNombre().isBlank()) {
+                    participante.setCategoriaTarifa(tarifa.getNombre());
+                }
+
                 accountPay.setCodigoMoneda(monedaSeleccionada);
-                accountPay.setTarifaEstimada(BigDecimal.ZERO);
+                if (precioFinal == null || precioFinal.compareTo(BigDecimal.ZERO) == 0) {
+                    accountPay.setTarifaEstimada(BigDecimal.ZERO);
+                    accountPay.setTarifaCongelada(BigDecimal.ZERO);
+                    accountPay.setEstado(EstadoPagoEnum.EXONERADO);
+                    participante.setEstadoPago(EstadoPagoEnum.EXONERADO);
+                } else {
+                    accountPay.setTarifaEstimada(precioFinal);
+                    accountPay.setTarifaCongelada(null);
+                    accountPay.setEstado(EstadoPagoEnum.PENDIENTE);
+                    participante.setEstadoPago(EstadoPagoEnum.PENDIENTE);
+                }
             }
         }
 
-        accountPay = accountPayRepository.save(accountPay);
+        AccountPayEntity guardada = accountPayRepository.save(accountPay);
+        if (guardada != null) {
+            accountPay = guardada;
+        }
 
         participante.setAccountPay(accountPay);
-        if (cuentaNueva) {
-            participante.setEstadoPago(EstadoPagoEnum.PENDIENTE);
-        }
         if (evento != null) {
             participantStateContextService.recalcularEstado(participante, evento);
         }

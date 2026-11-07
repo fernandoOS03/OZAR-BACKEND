@@ -40,6 +40,22 @@ public class TarifaConfigController {
         return ResponseEntity.ok(response);
     }
 
+    @PutMapping("/{id}")
+    public ResponseEntity<TarifaResponseDTO> actualizarTarifa(
+            @PathVariable java.util.UUID id,
+            @RequestBody @Valid TarifaRequestDTO dto) {
+        assertOwnership();
+        TarifaResponseDTO response = service.actualizarTarifa(id, dto);
+        return ResponseEntity.ok(response);
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> eliminarTarifa(@PathVariable java.util.UUID id) {
+        assertOwnership();
+        service.eliminarTarifa(id);
+        return ResponseEntity.noContent().build();
+    }
+
     private void assertOwnership() {
         tenantOwnershipGuard.assertCurrentUserOwnsTenant(TenantContext.getCurrentTenant());
     }

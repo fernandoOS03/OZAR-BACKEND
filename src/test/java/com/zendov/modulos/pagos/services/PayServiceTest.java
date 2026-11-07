@@ -1,13 +1,24 @@
 package com.zendov.modulos.pagos.services;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -19,20 +30,42 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import com.zendov.modulos.pagos.dtos.CuentaCobroResumenDTO;
 
 import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.ConflictException;
+import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.exceptions.UnprocessableEntityException;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.pagos.dtos.AbonoRequestDTO;
+import com.zendov.modulos.pagos.dtos.AnularAbonoRequestDTO;
+import com.zendov.modulos.pagos.dtos.KpiCuentaCobroDTO;
+import com.zendov.modulos.pagos.dtos.PaginaMovimientosArqueoDTO;
+import com.zendov.modulos.pagos.dtos.TransaccionDTO;
 import com.zendov.modulos.pagos.entities.AccountPayEntity;
+import com.zendov.modulos.pagos.entities.CanalPagoEntity;
+import com.zendov.modulos.pagos.entities.TarifaConfigEntity;
+import com.zendov.modulos.pagos.entities.TransaccionEntity;
+import com.zendov.modulos.pagos.enums.EstadoTransaccionEnum;
+import com.zendov.modulos.pagos.enums.TipoTransaccionEnum;
 import com.zendov.modulos.pagos.repositories.AccountPayRepository;
+import com.zendov.modulos.pagos.repositories.CuentaCobroProjection;
+import com.zendov.modulos.pagos.repositories.KpiCuentaCobroProjection;
 import com.zendov.modulos.pagos.repositories.TarifaConfigRepository;
 import com.zendov.modulos.pagos.repositories.TransaccionRepository;
+import com.zendov.modulos.pagos.services.CanalPagoService;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.participantes.services.ParticipantStateContextService;
+import com.zendov.modulos.reportes.services.ReportesService;
 import com.zendov.shared.enums.EstadoPagoEnum;
+import com.zendov.shared.enums.MetodoPagoEnum;
 import com.zendov.shared.enums.MonedasEnum;
 import com.zendov.shared.enums.TipoDisparadorEnum;
 import com.zendov.shared.events.CorreoDisparadorEvent;
@@ -68,6 +101,12 @@ class PayServiceTest {
 
     @Mock
     private TarifaEvaluatorService tarifaEvaluatorService;
+
+    @Mock
+    private ReportesService reportesService;
+
+    @Mock
+    private CanalPagoService canalPagoService;
 
     @InjectMocks
     private PayService payService;
@@ -190,6 +229,112 @@ class PayServiceTest {
     }
 
     @Test
+    void primerAbonoPermiteSeleccionarMonedaYCongelaTarifaSegunMoneda() {
+        TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(UUID.randomUUID());
+        AccountPayEntity cuenta = new AccountPayEntity();
+        cuenta.setId(UUID.randomUUID());
+        cuenta.setTarifaEstimada(BigDecimal.valueOf(300));
+        cuenta.setTotalAbonado(BigDecimal.ZERO);
+        cuenta.setCodigoMoneda(MonedasEnum.PEN);
+        cuenta.setEstado(EstadoPagoEnum.PENDIENTE);
+        cuenta.setParticipante(participante);
+
+        TarifaConfigEntity tarifa = new TarifaConfigEntity();
+        tarifa.setPrecios(Map.of(
+                MonedasEnum.PEN, BigDecimal.valueOf(300),
+                MonedasEnum.USD, BigDecimal.valueOf(100)));
+
+        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(tarifaConfigRepository.buscarTarifasVigentes(any())).thenReturn(List.of(tarifa));
+        when(tarifaEvaluatorService.evaluarTarifa(eq(participante), anyList())).thenReturn(tarifa);
+
+        AbonoRequestDTO abonoUsd = new AbonoRequestDTO(
+                cuenta.getId(),
+                BigDecimal.valueOf(50.0),
+                "USD",
+                null,
+                null,
+                null,
+                null);
+
+        payService.registrarNuevoAbono(abonoUsd);
+
+        assertEquals(MonedasEnum.USD, cuenta.getCodigoMoneda());
+        assertEquals(BigDecimal.valueOf(100), cuenta.getTarifaCongelada());
+        assertEquals(BigDecimal.valueOf(100), cuenta.getTarifaEstimada());
+        assertEquals(0, BigDecimal.valueOf(50).compareTo(cuenta.getTotalAbonado()));
+    }
+
+    @Test
+    void abonoPosteriorEnMonedaDistintaEsRechazado() {
+        TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(UUID.randomUUID());
+        AccountPayEntity cuenta = new AccountPayEntity();
+        cuenta.setId(UUID.randomUUID());
+        cuenta.setTarifaCongelada(BigDecimal.valueOf(100));
+        cuenta.setTarifaEstimada(BigDecimal.valueOf(100));
+        cuenta.setTotalAbonado(BigDecimal.valueOf(50));
+        cuenta.setCodigoMoneda(MonedasEnum.USD);
+        cuenta.setEstado(EstadoPagoEnum.PARCIAL);
+        cuenta.setParticipante(participante);
+
+        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+
+        AbonoRequestDTO abonoPen = new AbonoRequestDTO(
+                cuenta.getId(),
+                BigDecimal.valueOf(20.0),
+                "PEN",
+                null,
+                null,
+                null,
+                null);
+
+        assertThrows(BadRequestException.class, () -> payService.registrarNuevoAbono(abonoPen));
+    }
+
+    @Test
+    void abonoConNumeroOperacionDuplicadoEnCanalNoEfectivoEsRechazado() {
+        TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+        AccountPayEntity cuenta = new AccountPayEntity();
+        cuenta.setId(UUID.randomUUID());
+        cuenta.setTarifaCongelada(BigDecimal.valueOf(100));
+        cuenta.setTarifaEstimada(BigDecimal.valueOf(100));
+        cuenta.setTotalAbonado(BigDecimal.valueOf(0));
+        cuenta.setCodigoMoneda(MonedasEnum.PEN);
+        cuenta.setEstado(EstadoPagoEnum.PENDIENTE);
+
+        UUID canalId = UUID.randomUUID();
+        CanalPagoEntity canal = CanalPagoEntity.builder()
+                .id(canalId)
+                .tipo(com.zendov.modulos.pagos.enums.TipoMetodoPago.TRANSFERENCIA_BANCARIA)
+                .nombre("BCP")
+                .activo(true)
+                .build();
+
+        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(canalPagoService.resolverCanalActivo(canalId)).thenReturn(canal);
+        when(transaccionRepository.existsByCanalPagoIdAndNroOperacionIgnoreCaseAndEstado(
+                canalId, "OP-123456", EstadoTransaccionEnum.ACTIVA)).thenReturn(true);
+
+        AbonoRequestDTO abono = new AbonoRequestDTO(
+                cuenta.getId(),
+                BigDecimal.valueOf(50.0),
+                "PEN",
+                null,
+                null,
+                "OP-123456",
+                canalId);
+
+        ConflictException ex = assertThrows(
+                ConflictException.class,
+                () -> payService.registrarNuevoAbono(abono));
+        assertEquals("El número de operación OP-123456 ya fue registrado previamente en este canal de pago.", ex.getMessage());
+    }
+
+    @Test
     void abonoQueSuperaLimiteFisicoSeRechazaAntesDePersistir() {
         TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
         ParticipantsEntity participante = new ParticipantsEntity();
@@ -200,5 +345,335 @@ class PayServiceTest {
         assertThrows(UnprocessableEntityException.class,
                 () -> payService.registrarNuevoAbono(abono(cuenta.getId(), 2.0)));
         verify(transaccionRepository, never()).save(any());
+    }
+
+    @Test
+    void obtenerKpisGlobalesMapeaCorrectamenteLosDatos() {
+        KpiCuentaCobroProjection kpi = org.mockito.Mockito.mock(KpiCuentaCobroProjection.class);
+        when(kpi.getCodigoMoneda()).thenReturn("USD");
+        when(kpi.getTotalAsignado()).thenReturn(new BigDecimal("1500.00"));
+        when(kpi.getTotalAbonado()).thenReturn(new BigDecimal("500.00"));
+        when(kpi.getSaldoPendiente()).thenReturn(new BigDecimal("1000.00"));
+        when(kpi.getTotalCuentas()).thenReturn(10L);
+        when(kpi.getSinTarifa()).thenReturn(2L);
+
+        when(accountPayRepository.obtenerKpisGlobales()).thenReturn(List.of(kpi));
+
+        List<KpiCuentaCobroDTO> resultado = payService.obtenerKpisGlobales();
+
+        assertEquals(1, resultado.size());
+        KpiCuentaCobroDTO dto = resultado.get(0);
+        assertEquals("USD", dto.codigoMoneda());
+        assertEquals(new BigDecimal("1500.00"), dto.totalAsignado());
+        assertEquals(new BigDecimal("500.00"), dto.totalAbonado());
+        assertEquals(new BigDecimal("1000.00"), dto.saldoPendiente());
+        assertEquals(10L, dto.totalCuentas());
+        assertEquals(2L, dto.sinTarifa());
+    }
+
+    @Test
+    void anularAbonoConOtrosAbonosRestantesVuelveAParcialYMantieneTarifaCongelada() {
+        TenantContext.setCurrentTenant(TENANT);
+        EventoEntity evento = new EventoEntity();
+        evento.setId(UUID.randomUUID());
+        when(eventoRepository.findByTenantId(TENANT)).thenReturn(Optional.of(evento));
+
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(UUID.randomUUID());
+
+        AccountPayEntity cuenta = new AccountPayEntity();
+        cuenta.setId(UUID.randomUUID());
+        cuenta.setTarifaCongelada(BigDecimal.valueOf(100.0));
+        cuenta.setTotalAbonado(BigDecimal.valueOf(100.0));
+        cuenta.setCodigoMoneda(MonedasEnum.PEN);
+        cuenta.setEstado(EstadoPagoEnum.COMPLETADO);
+        cuenta.setParticipante(participante);
+
+        TransaccionEntity t1 = new TransaccionEntity();
+        t1.setId(UUID.randomUUID());
+        t1.setMonto(BigDecimal.valueOf(40.0));
+        t1.setEstado(EstadoTransaccionEnum.ACTIVA);
+        t1.setNotas("Abono 1");
+        t1.setAccountPay(cuenta);
+
+        TransaccionEntity t2 = new TransaccionEntity();
+        t2.setId(UUID.randomUUID());
+        t2.setMonto(BigDecimal.valueOf(60.0));
+        t2.setEstado(EstadoTransaccionEnum.ACTIVA);
+        t2.setNotas("Abono 2");
+        t2.setAccountPay(cuenta);
+
+        when(transaccionRepository.findById(t1.getId())).thenReturn(Optional.of(t1));
+        when(transaccionRepository.save(any(TransaccionEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(transaccionRepository.findByAccountPayIdAndEstado(cuenta.getId(), EstadoTransaccionEnum.ACTIVA))
+                .thenReturn(List.of(t2));
+        when(accountPayRepository.save(any(AccountPayEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AnularAbonoRequestDTO dto = new AnularAbonoRequestDTO("Error de digitación");
+        UUID operadorId = UUID.randomUUID();
+
+        TransaccionDTO resultado = payService.anularAbono(t1.getId(), dto, operadorId);
+
+        assertEquals(EstadoTransaccionEnum.ANULADA, resultado.estado());
+        assertEquals(EstadoTransaccionEnum.ANULADA, t1.getEstado());
+        assertEquals("ANULADA: Error de digitación | Abono 1", t1.getNotas());
+        assertEquals(BigDecimal.valueOf(60.0), cuenta.getTotalAbonado());
+        assertEquals(BigDecimal.valueOf(100.0), cuenta.getTarifaCongelada());
+        assertEquals(EstadoPagoEnum.PARCIAL, cuenta.getEstado());
+        assertEquals(EstadoPagoEnum.PARCIAL, participante.getEstadoPago());
+
+        verify(participantStateContextService).recalcularEstado(participante, evento);
+        verify(participantRepository).save(participante);
+        verify(accountPayRepository).save(cuenta);
+        verify(reportesService).invalidarCacheEvento(evento.getId());
+    }
+
+    @Test
+    void anularUnicoAbonoVuelveAPendienteDesbloqueaTarifaCongeladaYTotalCero() {
+        TenantContext.setCurrentTenant(TENANT);
+        EventoEntity evento = new EventoEntity();
+        evento.setId(UUID.randomUUID());
+        when(eventoRepository.findByTenantId(TENANT)).thenReturn(Optional.of(evento));
+
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(UUID.randomUUID());
+
+        AccountPayEntity cuenta = new AccountPayEntity();
+        cuenta.setId(UUID.randomUUID());
+        cuenta.setTarifaCongelada(BigDecimal.valueOf(150.0));
+        cuenta.setTotalAbonado(BigDecimal.valueOf(150.0));
+        cuenta.setCodigoMoneda(MonedasEnum.PEN);
+        cuenta.setEstado(EstadoPagoEnum.COMPLETADO);
+        cuenta.setParticipante(participante);
+
+        TransaccionEntity t1 = new TransaccionEntity();
+        t1.setId(UUID.randomUUID());
+        t1.setMonto(BigDecimal.valueOf(150.0));
+        t1.setEstado(EstadoTransaccionEnum.ACTIVA);
+        t1.setNotas(null);
+        t1.setAccountPay(cuenta);
+
+        when(transaccionRepository.findById(t1.getId())).thenReturn(Optional.of(t1));
+        when(transaccionRepository.save(any(TransaccionEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(transaccionRepository.findByAccountPayIdAndEstado(cuenta.getId(), EstadoTransaccionEnum.ACTIVA))
+                .thenReturn(List.of());
+        when(accountPayRepository.save(any(AccountPayEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AnularAbonoRequestDTO dto = new AnularAbonoRequestDTO("Cliente canceló registro");
+        UUID operadorId = UUID.randomUUID();
+
+        TransaccionDTO resultado = payService.anularAbono(t1.getId(), dto, operadorId);
+
+        assertEquals(EstadoTransaccionEnum.ANULADA, resultado.estado());
+        assertEquals(EstadoTransaccionEnum.ANULADA, t1.getEstado());
+        assertEquals("ANULADA: Cliente canceló registro", t1.getNotas());
+        assertEquals(BigDecimal.ZERO, cuenta.getTotalAbonado());
+        assertNull(cuenta.getTarifaCongelada());
+        assertEquals(EstadoPagoEnum.PENDIENTE, cuenta.getEstado());
+        assertEquals(EstadoPagoEnum.PENDIENTE, participante.getEstadoPago());
+
+        verify(participantStateContextService).recalcularEstado(participante, evento);
+        verify(participantRepository).save(participante);
+        verify(accountPayRepository).save(cuenta);
+        verify(reportesService).invalidarCacheEvento(evento.getId());
+    }
+
+    @Test
+    void anularTransaccionYaAnuladaLanzaBadRequestException() {
+        UUID transaccionId = UUID.randomUUID();
+        TransaccionEntity t = new TransaccionEntity();
+        t.setId(transaccionId);
+        t.setEstado(EstadoTransaccionEnum.ANULADA);
+
+        when(transaccionRepository.findById(transaccionId)).thenReturn(Optional.of(t));
+
+        AnularAbonoRequestDTO dto = new AnularAbonoRequestDTO("Intento duplicado");
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> payService.anularAbono(transaccionId, dto, UUID.randomUUID()));
+
+        assertEquals("La transacción ya se encuentra anulada.", ex.getMessage());
+        verify(transaccionRepository, never()).save(any());
+        verify(accountPayRepository, never()).save(any());
+    }
+
+    @Test
+    void anularTransaccionInexistenteLanzaResourceNotFoundException() {
+        UUID transaccionId = UUID.randomUUID();
+        when(transaccionRepository.findById(transaccionId)).thenReturn(Optional.empty());
+
+        AnularAbonoRequestDTO dto = new AnularAbonoRequestDTO("No existe");
+        assertThrows(ResourceNotFoundException.class,
+                () -> payService.anularAbono(transaccionId, dto, UUID.randomUUID()));
+    }
+
+    @Test
+    void obtenerMovimientosArqueo_calculaResumenCorrectamente() {
+        CanalPagoEntity canalBcp = CanalPagoEntity.builder()
+                .id(UUID.randomUUID())
+                .nombre("BCP Soles")
+                .build();
+
+        TransaccionEntity t1 = new TransaccionEntity();
+        t1.setId(UUID.randomUUID());
+        t1.setMonto(new BigDecimal("100.00"));
+        t1.setCodigoMoneda("PEN");
+        t1.setTipo(TipoTransaccionEnum.ABONO);
+        t1.setEstado(EstadoTransaccionEnum.ACTIVA);
+        t1.setCanalPago(canalBcp);
+        t1.setFechaRegistro(LocalDateTime.now());
+
+        TransaccionEntity t2 = new TransaccionEntity();
+        t2.setId(UUID.randomUUID());
+        t2.setMonto(new BigDecimal("50.00"));
+        t2.setCodigoMoneda("USD");
+        t2.setTipo(TipoTransaccionEnum.ABONO);
+        t2.setEstado(EstadoTransaccionEnum.ACTIVA);
+        t2.setFechaRegistro(LocalDateTime.now());
+
+        TransaccionEntity t3 = new TransaccionEntity();
+        t3.setId(UUID.randomUUID());
+        t3.setMonto(new BigDecimal("30.00"));
+        t3.setCodigoMoneda("PEN");
+        t3.setTipo(TipoTransaccionEnum.ABONO);
+        t3.setEstado(EstadoTransaccionEnum.ANULADA);
+        t3.setFechaRegistro(LocalDateTime.now());
+
+        List<TransaccionEntity> todos = List.of(t1, t2, t3);
+        List<TransaccionEntity> pageContent = List.of(t1, t2);
+
+        when(transaccionRepository.buscarMovimientos(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new PageImpl<>(pageContent, PageRequest.of(0, 20), 2));
+        when(transaccionRepository.buscarTodosMovimientos(any(), any(), any(), any(), any(), any()))
+                .thenReturn(todos);
+
+        PaginaMovimientosArqueoDTO resultado = payService.obtenerMovimientosArqueo(
+                null, null, LocalDate.now().minusDays(1), LocalDate.now(), null, PageRequest.of(0, 20));
+
+        assertNotNull(resultado);
+        assertEquals(2, resultado.contenido().size());
+        assertEquals(3, resultado.resumen().totalTransacciones());
+        assertEquals(2, resultado.resumen().totalAbonosActivos());
+        assertEquals(1, resultado.resumen().totalAnuladas());
+        assertEquals(new BigDecimal("100.00"), resultado.resumen().totalNetoPorMoneda().get("PEN"));
+        assertEquals(new BigDecimal("50.00"), resultado.resumen().totalNetoPorMoneda().get("USD"));
+        assertEquals(new BigDecimal("100.00"), resultado.resumen().totalPorCanal().get("BCP Soles"));
+        assertEquals(new BigDecimal("50.00"), resultado.resumen().totalPorCanal().get("Sin canal"));
+    }
+
+    @Test
+    void exportarCuentasCSV_generaCsvValidoConBOM() {
+        CuentaCobroProjection row = mock(CuentaCobroProjection.class);
+        when(row.getDocumento()).thenReturn("77889900");
+        when(row.getNombreCompleto()).thenReturn("Maria Garcia");
+        when(row.getCategoriaTarifa()).thenReturn("General");
+        when(row.getCodigoMoneda()).thenReturn("PEN");
+        when(row.getMontoObjetivo()).thenReturn(new BigDecimal("300.00"));
+        when(row.getTotalAbonado()).thenReturn(new BigDecimal("100.00"));
+        when(row.getSaldoPendiente()).thenReturn(new BigDecimal("200.00"));
+        when(row.getEstadoPago()).thenReturn(EstadoPagoEnum.PARCIAL);
+        when(row.getFechaUltimoMovimiento()).thenReturn(LocalDateTime.of(2026, 3, 1, 14, 30, 0));
+
+        when(accountPayRepository.buscarTodosResumenes(any(), any(), any())).thenReturn(List.of(row));
+
+        byte[] csvBytes = payService.exportarCuentasCSV(null, null);
+
+        assertNotNull(csvBytes);
+        String csvString = new String(csvBytes, StandardCharsets.UTF_8);
+
+        assertTrue(csvString.startsWith("\uFEFF"));
+        assertTrue(csvString.contains("\"Documento\",\"Participante\",\"Categoría Tarifa\",\"Moneda\",\"Monto Objetivo\",\"Total Abonado\",\"Saldo Pendiente\",\"Estado Pago\",\"Último Movimiento\""));
+        assertTrue(csvString.contains("\"77889900\",\"Maria Garcia\",\"General\",\"PEN\",\"300.00\",\"100.00\",\"200.00\",\"PARCIAL\",\"2026-03-01 14:30:00\""));
+    }
+
+    @Test
+    void exportarMovimientosCSV_generaCsvValidoConBOM() {
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setRespuestasDinamicas(Map.of(
+                "nroDocumento", "44556677",
+                "nombres", "Carlos",
+                "apellidos", "Lopez"
+        ));
+
+        AccountPayEntity cuenta = new AccountPayEntity();
+        cuenta.setParticipante(participante);
+
+        CanalPagoEntity canal = CanalPagoEntity.builder()
+                .nombre("BCP Dolares")
+                .build();
+
+        TransaccionEntity t = new TransaccionEntity();
+        t.setId(UUID.randomUUID());
+        t.setAccountPay(cuenta);
+        t.setCanalPago(canal);
+        t.setFechaRegistro(LocalDateTime.of(2026, 3, 2, 9, 15, 0));
+        t.setMetodoPago(MetodoPagoEnum.TRANSFERENCIA_BANCARIA);
+        t.setNumeroOperacion("OP-998877");
+        t.setCodigoMoneda("USD");
+        t.setMonto(new BigDecimal("75.50"));
+        t.setTipo(TipoTransaccionEnum.ABONO);
+        t.setEstado(EstadoTransaccionEnum.ACTIVA);
+        t.setNotas("Depósito confirmado");
+
+        when(transaccionRepository.buscarTodosMovimientos(any(), any(), any(), any(), any(), any()))
+                .thenReturn(List.of(t));
+
+        byte[] csvBytes = payService.exportarMovimientosCSV(null, null, null, null, null);
+
+        assertNotNull(csvBytes);
+        String csvString = new String(csvBytes, StandardCharsets.UTF_8);
+
+        assertTrue(csvString.startsWith("\uFEFF"));
+        assertTrue(csvString.contains("\"Fecha Registro\",\"Participante\",\"Documento\",\"Método de Pago\",\"Canal / Banco\",\"Nro. Operación\",\"Moneda\",\"Monto\",\"Tipo\",\"Estado\",\"Notas\""));
+        assertTrue(csvString.contains("\"2026-03-02 09:15:00\",\"Carlos Lopez\",\"44556677\",\"TRANSFERENCIA_BANCARIA\",\"BCP Dolares\",\"OP-998877\",\"USD\",\"75.50\",\"ABONO\",\"ACTIVA\",\"Depósito confirmado\""));
+    }
+
+    @Test
+    void listarCuentas_conSinTarifaTrue_consultaRepositorioConParametrosCorrectos() {
+        CuentaCobroProjection row = mock(CuentaCobroProjection.class);
+        when(row.getDocumento()).thenReturn("12345678");
+        when(row.getNombreCompleto()).thenReturn("Juan Perez");
+        when(row.getCategoriaTarifa()).thenReturn(null);
+        when(row.getCodigoMoneda()).thenReturn("USD");
+        when(row.getMontoObjetivo()).thenReturn(null);
+        when(row.getTotalAbonado()).thenReturn(BigDecimal.ZERO);
+        when(row.getSaldoPendiente()).thenReturn(BigDecimal.ZERO);
+        when(row.getEstadoPago()).thenReturn(EstadoPagoEnum.PENDIENTE);
+        when(row.getFechaUltimoMovimiento()).thenReturn(null);
+
+        Page<CuentaCobroProjection> pageMock = new PageImpl<>(List.of(row));
+        when(accountPayRepository.buscarResumenes(eq(null), eq(true), eq(null), any(Pageable.class)))
+                .thenReturn(pageMock);
+
+        Page<CuentaCobroResumenDTO> result = payService.listarCuentas(null, true, null, PageRequest.of(0, 10));
+
+        assertNotNull(result);
+        assertEquals(1, result.getTotalElements());
+        assertEquals("Juan Perez", result.getContent().get(0).nombreCompleto());
+        verify(accountPayRepository).buscarResumenes(eq(null), eq(true), eq(null), any(Pageable.class));
+    }
+
+    @Test
+    void listarCuentas_conEstadoPago_consultaRepositorioConParametrosCorrectos() {
+        CuentaCobroProjection row = mock(CuentaCobroProjection.class);
+        when(row.getDocumento()).thenReturn("87654321");
+        when(row.getNombreCompleto()).thenReturn("Ana Gomez");
+        when(row.getCategoriaTarifa()).thenReturn("General");
+        when(row.getCodigoMoneda()).thenReturn("PEN");
+        when(row.getMontoObjetivo()).thenReturn(new BigDecimal("100.00"));
+        when(row.getTotalAbonado()).thenReturn(new BigDecimal("100.00"));
+        when(row.getSaldoPendiente()).thenReturn(BigDecimal.ZERO);
+        when(row.getEstadoPago()).thenReturn(EstadoPagoEnum.COMPLETADO);
+        when(row.getFechaUltimoMovimiento()).thenReturn(null);
+
+        Page<CuentaCobroProjection> pageMock = new PageImpl<>(List.of(row));
+        when(accountPayRepository.buscarResumenes(eq("COMPLETADO"), eq(null), eq("Ana"), any(Pageable.class)))
+                .thenReturn(pageMock);
+
+        Page<CuentaCobroResumenDTO> result = payService.listarCuentas(EstadoPagoEnum.COMPLETADO, null, "Ana", PageRequest.of(0, 10));
+
+        assertNotNull(result);
+        assertEquals(1, result.getTotalElements());
+        assertEquals("Ana Gomez", result.getContent().get(0).nombreCompleto());
+        verify(accountPayRepository).buscarResumenes(eq("COMPLETADO"), eq(null), eq("Ana"), any(Pageable.class));
     }
 }

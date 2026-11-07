@@ -10,7 +10,6 @@ import com.zendov.modulos.pagos.dtos.FormularioSubmissionDTO;
 import com.zendov.modulos.pagos.dtos.PricingRuleDTO;
 import com.zendov.modulos.pagos.dtos.PricingRulesConfigDTO;
 import com.zendov.modulos.pagos.entities.AccountPayEntity;
-import com.zendov.modulos.pagos.entities.TarifaConfigEntity;
 import com.zendov.shared.enums.MonedasEnum;
 import com.zendov.modulos.pagos.repositories.AccountPayRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;

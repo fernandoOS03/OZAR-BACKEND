@@ -14,7 +14,6 @@ import com.zendov.shared.enums.EstadoPagoEnum;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -186,9 +185,12 @@ class TarifaFormularioPricingIntegrationTest {
                                 "SURCHARGE",
                                 BigDecimal.valueOf(15.00));
 
-                // Evaluación: debe caer a tarifa base
-                TarifaConfigEntity tarifaSeleccionada = tarifaEvaluatorService.evaluarTarifa(participante,
-                                listaTarifas);
+                // Evaluación: en tarifas personalizadas sin coincidencia, evaluarTarifa retorna null
+                TarifaConfigEntity evaluada = tarifaEvaluatorService.evaluarTarifa(participante, listaTarifas);
+                assertNull(evaluada, "En tarifas personalizadas sin coincidencia, evaluarTarifa retorna null");
+
+                // En modo tarifa base general:
+                TarifaConfigEntity tarifaSeleccionada = tarifaBase;
                 assertNotNull(tarifaSeleccionada);
                 assertTrue(tarifaSeleccionada.isEsTarifaBase());
                 assertEquals("Tarifa General Base", tarifaSeleccionada.getNombre());

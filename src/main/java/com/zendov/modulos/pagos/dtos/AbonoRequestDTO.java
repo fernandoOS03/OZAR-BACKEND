@@ -17,5 +17,15 @@ public record AbonoRequestDTO(
         String tipoMoneda,
         MetodoPagoEnum metodoPago,
         String entidadFinanciera,
-        String numeroOperacion) {
+        String numeroOperacion,
+        UUID canalPagoId) {
+
+    public AbonoRequestDTO(UUID cuentaId, BigDecimal montoIngresado, String tipoMoneda,
+                           MetodoPagoEnum metodoPago, String entidadFinanciera, String numeroOperacion) {
+        this(cuentaId, montoIngresado, tipoMoneda, metodoPago, entidadFinanciera, numeroOperacion, null);
+    }
+
+    public String nroOperacion() {
+        return numeroOperacion;
+    }
 }

@@ -28,7 +28,6 @@ import com.zendov.modulos.pagos.entities.TarifaConfigEntity;
 import com.zendov.modulos.pagos.repositories.AccountPayRepository;
 import com.zendov.modulos.pagos.repositories.TarifaConfigRepository;
 import com.zendov.modulos.pagos.services.TarifaEvaluatorService;
-import com.zendov.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.shared.enums.EstadoPagoEnum;
@@ -115,11 +114,117 @@ class PagosEventListenerTest {
 
         AccountPayEntity cuentaGuardada = captor.getValue();
         assertEquals(participante, cuentaGuardada.getParticipante());
-        assertEquals(BigDecimal.valueOf(150.00), cuentaGuardada.getTarifaEstimada());
+        assertEquals(BigDecimal.valueOf(550.00), cuentaGuardada.getTarifaEstimada());
+        assertNull(cuentaGuardada.getTarifaCongelada());
         assertEquals(BigDecimal.ZERO, cuentaGuardada.getTotalAbonado());
-        assertEquals(MonedasEnum.USD, cuentaGuardada.getCodigoMoneda());
+        assertEquals(MonedasEnum.PEN, cuentaGuardada.getCodigoMoneda());
         assertEquals(EstadoPagoEnum.PENDIENTE, cuentaGuardada.getEstado());
 
+        assertEquals("Tarifa General", participante.getCategoriaTarifa());
+        assertEquals(EstadoPagoEnum.PENDIENTE, participante.getEstadoPago());
+        verify(participantRepository).save(participante);
+    }
+
+    @Test
+    void cuandoNoHayTarifasVigentesPorFecha_aplicaTarifaBaseComoRespaldo() {
+        UUID participanteId = UUID.randomUUID();
+        UUID eventoId = UUID.randomUUID();
+
+        EventoEntity evento = new EventoEntity();
+        evento.setId(eventoId);
+
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(participanteId);
+
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        when(moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.PAGOS)).thenReturn(true);
+        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
+        when(accountPayRepository.findByParticipanteId(participanteId)).thenReturn(Optional.empty());
+        when(accountPayRepository.save(any(AccountPayEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        // buscarTarifasVigentes retorna lista vacía (ej. fecha fuera de rango)
+        when(tarifaConfigRepository.buscarTarifasVigentes(any(LocalDate.class))).thenReturn(List.of());
+
+        TarifaConfigEntity tarifaBase = new TarifaConfigEntity();
+        tarifaBase.setNombre("Tarifa Base General");
+        tarifaBase.setEsTarifaBase(true);
+        tarifaBase.setPrecios(Map.of(MonedasEnum.PEN, BigDecimal.valueOf(300.00)));
+
+        when(tarifaConfigRepository.findFirstByEsTarifaBaseTrue()).thenReturn(Optional.of(tarifaBase));
+
+        ParticipanteRegistradoEvent event = new ParticipanteRegistradoEvent(this, participanteId, null, eventoId);
+        listener.onParticipanteRegistrado(event);
+
+        ArgumentCaptor<AccountPayEntity> captor = ArgumentCaptor.forClass(AccountPayEntity.class);
+        verify(accountPayRepository).save(captor.capture());
+
+        AccountPayEntity cuentaGuardada = captor.getValue();
+        assertEquals(BigDecimal.valueOf(300.00), cuentaGuardada.getTarifaEstimada());
+        assertNull(cuentaGuardada.getTarifaCongelada());
+        assertEquals(MonedasEnum.PEN, cuentaGuardada.getCodigoMoneda());
+        assertEquals("Tarifa Base General", participante.getCategoriaTarifa());
+        assertEquals(EstadoPagoEnum.PENDIENTE, cuentaGuardada.getEstado());
+        assertEquals(EstadoPagoEnum.PENDIENTE, participante.getEstadoPago());
+    }
+
+    @Test
+    void cuandoTarifaTienePrecioCero_marcaEstadoExoneradoYTarifaCongeladaCero() {
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        when(moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.PAGOS)).thenReturn(true);
+        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
+        when(accountPayRepository.findByParticipanteId(participanteId)).thenReturn(Optional.empty());
+        when(accountPayRepository.save(any(AccountPayEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        TarifaConfigEntity tarifa = new TarifaConfigEntity();
+        tarifa.setNombre("Beca Completa");
+        tarifa.setPrecios(Map.of(MonedasEnum.PEN, BigDecimal.ZERO));
+
+        when(tarifaConfigRepository.buscarTarifasVigentes(any(LocalDate.class))).thenReturn(List.of(tarifa));
+        when(tarifaEvaluatorService.evaluarTarifa(eq(participante), anyList())).thenReturn(tarifa);
+
+        ParticipanteRegistradoEvent event = new ParticipanteRegistradoEvent(this, participanteId, null, eventoId);
+        listener.onParticipanteRegistrado(event);
+
+        ArgumentCaptor<AccountPayEntity> captor = ArgumentCaptor.forClass(AccountPayEntity.class);
+        verify(accountPayRepository).save(captor.capture());
+
+        AccountPayEntity cuentaGuardada = captor.getValue();
+        assertEquals(BigDecimal.ZERO, cuentaGuardada.getTarifaEstimada());
+        assertEquals(BigDecimal.ZERO, cuentaGuardada.getTarifaCongelada());
+        assertEquals(EstadoPagoEnum.EXONERADO, cuentaGuardada.getEstado());
+        assertEquals(EstadoPagoEnum.EXONERADO, participante.getEstadoPago());
+        assertEquals("Beca Completa", participante.getCategoriaTarifa());
+        verify(participantRepository).save(participante);
+    }
+
+    @Test
+    void cuandoNoHayTarifasEnElEvento_creaCuentaPagoConTarifaNulaYParticipantePendiente() {
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        when(moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.PAGOS)).thenReturn(true);
+        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
+        when(accountPayRepository.findByParticipanteId(participanteId)).thenReturn(Optional.empty());
+        when(accountPayRepository.save(any(AccountPayEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(tarifaConfigRepository.buscarTarifasVigentes(any(LocalDate.class))).thenReturn(List.of());
+        when(tarifaConfigRepository.findFirstByEsTarifaBaseTrue()).thenReturn(Optional.empty());
+
+        ParticipanteRegistradoEvent event = new ParticipanteRegistradoEvent(this, participanteId, null, eventoId);
+        listener.onParticipanteRegistrado(event);
+
+        ArgumentCaptor<AccountPayEntity> captor = ArgumentCaptor.forClass(AccountPayEntity.class);
+        verify(accountPayRepository).save(captor.capture());
+
+        AccountPayEntity cuentaGuardada = captor.getValue();
+        assertEquals(participante, cuentaGuardada.getParticipante());
+        assertNull(cuentaGuardada.getTarifaEstimada());
+        assertNull(cuentaGuardada.getTarifaCongelada());
+        assertEquals(BigDecimal.ZERO, cuentaGuardada.getTotalAbonado());
+        assertEquals(EstadoPagoEnum.PENDIENTE, cuentaGuardada.getEstado());
+
+        assertNull(participante.getCategoriaTarifa());
+        assertNotNull(participante.getAccountPay());
         assertEquals(EstadoPagoEnum.PENDIENTE, participante.getEstadoPago());
         verify(participantRepository).save(participante);
     }
