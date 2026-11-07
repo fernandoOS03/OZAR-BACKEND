@@ -5,7 +5,6 @@ import com.zendov.core.exceptions.ModuleDisabledException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.core.security.services.EventModuleCapabilityService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.Aspect;
@@ -24,10 +23,22 @@ import java.lang.reflect.Method;
 @Slf4j
 @Aspect
 @Component
-@RequiredArgsConstructor
 public class ModuleGuardAspect {
 
+    private final com.zendov.core.multitenancy.TenantMetadataCacheService tenantMetadataCacheService;
     private final EventModuleCapabilityService moduleCapabilityService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ModuleGuardAspect(
+            @org.springframework.beans.factory.annotation.Autowired(required = false) com.zendov.core.multitenancy.TenantMetadataCacheService tenantMetadataCacheService,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) EventModuleCapabilityService moduleCapabilityService) {
+        this.tenantMetadataCacheService = tenantMetadataCacheService;
+        this.moduleCapabilityService = moduleCapabilityService;
+    }
+
+    public ModuleGuardAspect(EventModuleCapabilityService moduleCapabilityService) {
+        this(null, moduleCapabilityService);
+    }
 
     @Before("@annotation(com.zendov.core.security.annotations.RequiresModule) || @within(com.zendov.core.security.annotations.RequiresModule)")
     public void validateModuleAccess(JoinPoint joinPoint) {
@@ -43,7 +54,18 @@ public class ModuleGuardAspect {
             throw new BadRequestException("Se requiere un contexto de tenant válido para acceder a este módulo");
         }
 
-        if (!moduleCapabilityService.isCurrentTenantModuleEnabled(annotation.value())) {
+        boolean isEnabled;
+        if (tenantMetadataCacheService != null) {
+            isEnabled = tenantMetadataCacheService.getTenantMetadata(currentTenant)
+                    .map(metadata -> metadata.isModuleEnabled(annotation.value()))
+                    .orElse(false);
+        } else if (moduleCapabilityService != null) {
+            isEnabled = moduleCapabilityService.isCurrentTenantModuleEnabled(annotation.value());
+        } else {
+            isEnabled = false;
+        }
+
+        if (!isEnabled) {
             log.warn("[ModuleGuard] Acceso bloqueado en {}: El módulo '{}' está deshabilitado.",
                     joinPoint.getSignature().toShortString(), annotation.value());
             throw new ModuleDisabledException(annotation.value());

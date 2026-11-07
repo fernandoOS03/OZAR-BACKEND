@@ -10,9 +10,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Guard Centralizado de Ownership para sistemas Multi-Tenant (TENANT-01, TENANT-05, AUTH-11b-f).
@@ -22,11 +20,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component("tenantOwnershipGuard")
 public class TenantOwnershipGuard {
 
-    private static final long CACHE_TTL_MS = 2 * 60 * 1000L; // 2 minutos
-
     private final JdbcTemplate jdbcTemplate;
-    private final Map<String, EventMetadata> cacheByTenantId = new ConcurrentHashMap<>();
-    private final Map<UUID, EventMetadata> cacheByEventoId = new ConcurrentHashMap<>();
+    private final com.zendov.core.multitenancy.TenantMetadataCacheService tenantMetadataCacheService;
 
     public record EventMetadata(
             UUID id,
@@ -35,12 +30,19 @@ public class TenantOwnershipGuard {
             boolean activo,
             long timestamp) {
         public boolean isExpired() {
-            return System.currentTimeMillis() - timestamp > CACHE_TTL_MS;
+            return false;
         }
     }
 
-    public TenantOwnershipGuard(JdbcTemplate jdbcTemplate) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public TenantOwnershipGuard(JdbcTemplate jdbcTemplate,
+            @org.springframework.context.annotation.Lazy com.zendov.core.multitenancy.TenantMetadataCacheService tenantMetadataCacheService) {
         this.jdbcTemplate = jdbcTemplate;
+        this.tenantMetadataCacheService = tenantMetadataCacheService;
+    }
+
+    public TenantOwnershipGuard(JdbcTemplate jdbcTemplate) {
+        this(jdbcTemplate, null);
     }
 
     /**
@@ -153,10 +155,14 @@ public class TenantOwnershipGuard {
         if (tenantId == null || tenantId.isBlank()) {
             return null;
         }
-        String key = tenantId.trim().toLowerCase();
-        EventMetadata cached = cacheByTenantId.get(key);
-        if (cached != null && !cached.isExpired()) {
-            return cached;
+        if (tenantMetadataCacheService != null) {
+            try {
+                return tenantMetadataCacheService.getTenantMetadata(tenantId)
+                        .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo(), System.currentTimeMillis()))
+                        .orElse(null);
+            } catch (Exception e) {
+                log.warn("[TenantOwnershipGuard] Fallo al consultar TenantMetadataCacheService, usando fallback SQL: {}", e.getMessage());
+            }
         }
 
         String sql = """
@@ -168,7 +174,7 @@ public class TenantOwnershipGuard {
         """;
 
         try {
-            EventMetadata meta = jdbcTemplate.queryForObject(sql, (rs, rowNum) -> {
+            return jdbcTemplate.queryForObject(sql, (rs, rowNum) -> {
                 String idStr = rs.getString("id");
                 UUID id = idStr != null ? UUID.fromString(idStr) : null;
                 String tId = rs.getString("tenant_id");
@@ -177,11 +183,6 @@ public class TenantOwnershipGuard {
                 boolean act = rs.getBoolean("activo");
                 return new EventMetadata(id, tId, orgId, act, System.currentTimeMillis());
             }, tenantId, tenantId);
-
-            if (meta != null) {
-                cacheMetadata(meta);
-            }
-            return meta;
         } catch (EmptyResultDataAccessException e) {
             return null;
         }
@@ -191,9 +192,14 @@ public class TenantOwnershipGuard {
         if (eventoId == null) {
             return null;
         }
-        EventMetadata cached = cacheByEventoId.get(eventoId);
-        if (cached != null && !cached.isExpired()) {
-            return cached;
+        if (tenantMetadataCacheService != null) {
+            try {
+                return tenantMetadataCacheService.getTenantMetadata(eventoId.toString())
+                        .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo(), System.currentTimeMillis()))
+                        .orElse(null);
+            } catch (Exception e) {
+                log.warn("[TenantOwnershipGuard] Fallo al consultar TenantMetadataCacheService, usando fallback SQL: {}", e.getMessage());
+            }
         }
 
         String sql = """
@@ -204,7 +210,7 @@ public class TenantOwnershipGuard {
         """;
 
         try {
-            EventMetadata meta = jdbcTemplate.queryForObject(sql, (rs, rowNum) -> {
+            return jdbcTemplate.queryForObject(sql, (rs, rowNum) -> {
                 String idStr = rs.getString("id");
                 UUID id = idStr != null ? UUID.fromString(idStr) : null;
                 String tId = rs.getString("tenant_id");
@@ -213,50 +219,31 @@ public class TenantOwnershipGuard {
                 boolean act = rs.getBoolean("activo");
                 return new EventMetadata(id, tId, orgId, act, System.currentTimeMillis());
             }, eventoId);
-
-            if (meta != null) {
-                cacheMetadata(meta);
-            }
-            return meta;
         } catch (EmptyResultDataAccessException e) {
             return null;
         }
     }
 
-    private void cacheMetadata(EventMetadata meta) {
-        if (meta == null) return;
-        if (meta.id() != null) {
-            cacheByEventoId.put(meta.id(), meta);
-        }
-        if (meta.tenantId() != null) {
-            cacheByTenantId.put(meta.tenantId().toLowerCase(), meta);
-        }
-    }
-
     public void evict(UUID eventoId) {
         if (eventoId == null) return;
-        EventMetadata removed = cacheByEventoId.remove(eventoId);
-        if (removed != null && removed.tenantId() != null) {
-            cacheByTenantId.remove(removed.tenantId().toLowerCase());
-        } else {
-            cacheByTenantId.entrySet().removeIf(e -> eventoId.equals(e.getValue().id()));
+        if (tenantMetadataCacheService != null) {
+            tenantMetadataCacheService.evict(eventoId);
         }
         log.debug("[TenantOwnershipGuard] Caché invalidada para evento ID: {}", eventoId);
     }
 
     public void evictByTenant(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) return;
-        String key = tenantId.trim().toLowerCase();
-        EventMetadata removed = cacheByTenantId.remove(key);
-        if (removed != null && removed.id() != null) {
-            cacheByEventoId.remove(removed.id());
+        if (tenantMetadataCacheService != null) {
+            tenantMetadataCacheService.evictByTenant(tenantId);
         }
         log.debug("[TenantOwnershipGuard] Caché invalidada para tenant: {}", tenantId);
     }
 
     public void evictAll() {
-        cacheByTenantId.clear();
-        cacheByEventoId.clear();
+        if (tenantMetadataCacheService != null) {
+            tenantMetadataCacheService.evictAll();
+        }
         log.debug("[TenantOwnershipGuard] Toda la caché de ownership ha sido limpiada");
     }
 

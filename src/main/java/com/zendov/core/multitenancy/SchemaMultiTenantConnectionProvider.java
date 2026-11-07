@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 @Component
 public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectionProvider<String> {
 
-    private static final Pattern TENANT_PATTERN = Pattern.compile("^[a-zA-Z0-9_]+$");
+    private static final Pattern TENANT_PATTERN = Pattern.compile("^[a-z0-9_]{1,63}$");
 
     private final DataSource dataSource;
 
@@ -36,14 +36,20 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
     @Override
     public void releaseAnyConnection(Connection connection) throws SQLException {
         if (connection != null) {
-            connection.close();
+            try {
+                if (!connection.isClosed()) {
+                    connection.close();
+                }
+            } catch (SQLException e) {
+                log.warn("[MultiTenancy] Error cerrando any connection: {}", e.getMessage());
+            }
         }
     }
 
     @Override
     public Connection getConnection(String tenantIdentifier) throws SQLException {
         String safeTenant = (tenantIdentifier != null && !tenantIdentifier.isBlank())
-                ? tenantIdentifier.trim()
+                ? tenantIdentifier.trim().toLowerCase()
                 : TenantContext.DEFAULT_TENANT;
 
         if (!TENANT_PATTERN.matcher(safeTenant).matches()) {
@@ -56,9 +62,11 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
                 connection.setAutoCommit(false);
             }
 
-            if (!TenantContext.DEFAULT_TENANT.equalsIgnoreCase(safeTenant)) {
-                try (Statement statement = connection.createStatement()) {
+            try (Statement statement = connection.createStatement()) {
+                if (!TenantContext.DEFAULT_TENANT.equalsIgnoreCase(safeTenant)) {
                     statement.execute("SET search_path TO \"" + safeTenant + "\", public");
+                } else {
+                    statement.execute("SET search_path TO public");
                 }
             }
             return connection;
@@ -75,46 +83,12 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
     @Override
     public void releaseConnection(String tenantIdentifier, Connection connection) throws SQLException {
         if (connection != null) {
-            boolean errorOccurred = false;
             try {
                 if (!connection.isClosed()) {
-                    if (!connection.getAutoCommit()) {
-                        connection.rollback();
-                    }
-                    if (tenantIdentifier != null && !tenantIdentifier.isBlank()
-                            && !TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantIdentifier.trim())) {
-                        try (Statement statement = connection.createStatement()) {
-                            statement.execute("RESET search_path;");
-                        }
-                    }
+                    connection.close();
                 }
             } catch (SQLException e) {
-                errorOccurred = true;
-                log.warn("[MultiTenancy] Error durante rollback o RESET search_path al liberar conexión: {}", e.getMessage());
-                try {
-                    connection.abort(Runnable::run);
-                } catch (Throwable abortEx) {
-                    log.error("[MultiTenancy] Error al abortar/evictar conexión JDBC física: {}", abortEx.getMessage());
-                    try {
-                        if (dataSource instanceof com.zaxxer.hikari.HikariDataSource hikariDs) {
-                            if (hikariDs.getHikariPoolMXBean() != null) {
-                                hikariDs.getHikariPoolMXBean().softEvictConnections();
-                            }
-                        }
-                    } catch (Throwable t) {
-                        log.error("[MultiTenancy] Error al soft-evictar conexiones en Hikari: {}", t.getMessage());
-                    }
-                }
-            } finally {
-                if (!errorOccurred) {
-                    try {
-                        if (!connection.isClosed()) {
-                            connection.close();
-                        }
-                    } catch (SQLException e) {
-                        log.error("[MultiTenancy] Error al cerrar conexión JDBC: {}", e.getMessage());
-                    }
-                }
+                log.warn("[MultiTenancy] Error cerrando conexión JDBC: {}", e.getMessage());
             }
         }
     }

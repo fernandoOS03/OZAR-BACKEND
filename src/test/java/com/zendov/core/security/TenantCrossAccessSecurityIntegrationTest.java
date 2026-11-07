@@ -1,6 +1,5 @@
 package com.zendov.core.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zendov.core.exceptions.GlobalExceptionHandler;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantFilter;
@@ -15,7 +14,6 @@ import com.zendov.modulos.reportes.controllers.ReportesController;
 import com.zendov.modulos.reportes.dtos.DashboardResponse;
 import com.zendov.modulos.reportes.services.ReportesService;
 import com.zendov.modulos.scanner.controllers.SyncController;
-import com.zendov.modulos.scanner.dtos.SyncDownloadResponseDTO;
 import com.zendov.modulos.scanner.services.SyncService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

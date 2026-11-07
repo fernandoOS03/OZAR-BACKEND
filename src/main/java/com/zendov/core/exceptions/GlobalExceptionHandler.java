@@ -127,6 +127,17 @@ public class GlobalExceptionHandler {
 		return new ResponseEntity<>(error, HttpStatus.BAD_REQUEST);
 	}
 
+	// ========== ERROR 409 (CONFLICTO DE NEGOCIO) ==========
+	@ExceptionHandler(ConflictException.class)
+	public ResponseEntity<ErrorResponse> handleConflict(ConflictException ex) {
+		ErrorResponse error = new ErrorResponse(
+				HttpStatus.CONFLICT.value(),
+				"Conflict",
+				ex.getMessage(),
+				LocalDateTime.now());
+		return new ResponseEntity<>(error, HttpStatus.CONFLICT);
+	}
+
 	// ========== ERROR 409 (CONFLICTO DE INTEGRIDAD) ==========
 	@ExceptionHandler(DataIntegrityViolationException.class)
 	public ResponseEntity<ErrorResponse> handleDataIntegrityViolation(DataIntegrityViolationException ex) {
@@ -161,6 +172,60 @@ public class GlobalExceptionHandler {
 				"El formato o tipo de los parámetros enviados es inválido",
 				LocalDateTime.now());
 		return new ResponseEntity<>(error, HttpStatus.BAD_REQUEST);
+	}
+
+	// ========== ERROR 503 (CONEXIONES SATURADAS O INDISPONIBILIDAD TEMPORAL) ==========
+	@ExceptionHandler({
+			org.springframework.transaction.CannotCreateTransactionException.class,
+			java.sql.SQLTransientConnectionException.class
+	})
+	public ResponseEntity<ErrorResponse> handleConnectionPoolExhaustion(Exception ex) {
+		String traceId = UUID.randomUUID().toString().substring(0, 8);
+		MDC.put("traceId", traceId);
+		try {
+			log.error("[traceId={}] Saturación temporal de conexiones o indisponibilidad de base de datos: {}",
+					traceId, ex.getMessage(), ex);
+		} finally {
+			MDC.remove("traceId");
+		}
+		ErrorResponse error = new ErrorResponse(
+				HttpStatus.SERVICE_UNAVAILABLE.value(),
+				"Service Unavailable",
+				"El servidor se encuentra temporalmente ocupado procesando solicitudes. Por favor, reintente en unos instantes. Código de referencia: "
+						+ traceId,
+				LocalDateTime.now());
+		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+				.header(HttpHeaders.RETRY_AFTER, "3")
+				.body(error);
+	}
+
+	// ========== DESCONEXIÓN PREMATURA DEL CLIENTE (BROKEN PIPE / CLIENT ABORT) ==========
+	@ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestNotUsableException.class)
+	public void handleAsyncRequestNotUsable(org.springframework.web.context.request.async.AsyncRequestNotUsableException ex) {
+		log.debug("[ClientAbort] El cliente cerró la conexión HTTP asíncrona antes de completar la transferencia: {}", ex.getMessage());
+	}
+
+	@ExceptionHandler(java.io.IOException.class)
+	public ResponseEntity<ErrorResponse> handleIOException(java.io.IOException ex) {
+		String msg = ex.getMessage() != null ? ex.getMessage() : "";
+		Throwable rootCause = org.springframework.core.NestedExceptionUtils.getMostSpecificCause(ex);
+		String rootMsg = rootCause != null && rootCause.getMessage() != null ? rootCause.getMessage() : "";
+
+		if (msg.contains("Broken pipe") || rootMsg.contains("Broken pipe")
+				|| msg.contains("Connection reset") || rootMsg.contains("Connection reset")
+				|| msg.contains("connection was aborted") || rootMsg.contains("connection was aborted")) {
+			log.debug("[ClientAbort] El socket HTTP fue cerrado por el cliente: {}", rootMsg);
+			return null;
+		}
+
+		String traceId = UUID.randomUUID().toString().substring(0, 8);
+		log.error("[traceId={}] Error de E/S no controlado", traceId, ex);
+		ErrorResponse error = new ErrorResponse(
+				HttpStatus.INTERNAL_SERVER_ERROR.value(),
+				"Internal Server Error",
+				"Error de comunicación de datos. Código de referencia: " + traceId,
+				LocalDateTime.now());
+		return new ResponseEntity<>(error, HttpStatus.INTERNAL_SERVER_ERROR);
 	}
 
 	// ========== ERRORES INESPERADOS BUGS, 500 (LEAK-01) ==========

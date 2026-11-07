@@ -1,6 +1,7 @@
 package com.zendov.core.security.services;
 
 import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.core.multitenancy.TenantMetadataCacheService;
 import com.zendov.modulos.eventos.entities.EventConfiguration;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventConfigurationRepository;
@@ -8,45 +9,52 @@ import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.shared.enums.ModuloEnum;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Servicio centralizado de gobernanza que sirve como la única fuente de verdad
  * para validar si un módulo está habilitado para un evento/tenant determinado.
- * Mantiene una caché en memoria thread-safe de 5 minutos con invalidación
- * explícita (evict).
+ * Delega directamente en TenantMetadataCacheService como Fuente Única de Verdad (SSoT)
+ * con caché Caffeine. Mantiene fallback limpio a repositorios cuando se ejecuta fuera de contexto Spring.
  */
 @Slf4j
 @Service
 public class EventModuleCapabilityService {
 
-    private static final long CACHE_TTL_MS = 5 * 60 * 1000L; // 5 minutos
-
     private final EventConfigurationRepository eventConfigurationRepository;
     private final EventoRepository eventoRepository;
-
-    private final Map<UUID, CachedModuleConfig> cacheByEventoId = new ConcurrentHashMap<>();
-    private final Map<String, CachedModuleConfig> cacheByTenantId = new ConcurrentHashMap<>();
+    private final TenantMetadataCacheService tenantMetadataCacheService;
 
     @Autowired
     public EventModuleCapabilityService(
             @Autowired(required = false) EventConfigurationRepository eventConfigurationRepository,
-            @Autowired(required = false) EventoRepository eventoRepository) {
+            @Autowired(required = false) EventoRepository eventoRepository,
+            @Autowired(required = false) @Lazy TenantMetadataCacheService tenantMetadataCacheService) {
         this.eventConfigurationRepository = eventConfigurationRepository;
         this.eventoRepository = eventoRepository;
+        this.tenantMetadataCacheService = tenantMetadataCacheService;
+    }
+
+    public EventModuleCapabilityService(
+            EventConfigurationRepository eventConfigurationRepository,
+            EventoRepository eventoRepository) {
+        this(eventConfigurationRepository, eventoRepository, null);
     }
 
     public EventModuleCapabilityService(EventConfigurationRepository eventConfigurationRepository) {
-        this(eventConfigurationRepository, null);
+        this(eventConfigurationRepository, null, null);
     }
 
     public EventModuleCapabilityService(EventoRepository eventoRepository) {
-        this(null, eventoRepository);
+        this(null, eventoRepository, null);
+    }
+
+    public EventModuleCapabilityService(TenantMetadataCacheService tenantMetadataCacheService) {
+        this(null, null, tenantMetadataCacheService);
     }
 
     public record CachedModuleConfig(
@@ -61,7 +69,7 @@ public class EventModuleCapabilityService {
             boolean notificacionesActivo,
             long timestamp) {
         public boolean isExpired(long ttlMs) {
-            return System.currentTimeMillis() - timestamp > ttlMs;
+            return false;
         }
 
         public boolean isModuleEnabled(ModuloEnum modulo) {
@@ -80,41 +88,38 @@ public class EventModuleCapabilityService {
     }
 
     /**
-     * Invalida la caché asociada a un evento por su ID.
+     * Invalida la caché asociada a un evento por su ID delegando en TenantMetadataCacheService.
      */
     public void evict(UUID eventoId) {
         if (eventoId == null) {
             return;
         }
-        CachedModuleConfig removed = cacheByEventoId.remove(eventoId);
-        if (removed != null && removed.tenantId() != null) {
-            cacheByTenantId.remove(removed.tenantId());
-        } else {
-            cacheByTenantId.entrySet().removeIf(e -> eventoId.equals(e.getValue().eventoId()));
+        if (tenantMetadataCacheService != null) {
+            tenantMetadataCacheService.evict(eventoId);
         }
         log.debug("[EventModuleCapabilityService] Caché invalidada para evento ID: {}", eventoId);
     }
 
     /**
-     * Invalida la caché asociada a un tenant por su identificador.
+     * Invalida la caché asociada a un tenant por su identificador delegando en TenantMetadataCacheService.
      */
     public void evictByTenant(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
             return;
         }
-        CachedModuleConfig removed = cacheByTenantId.remove(tenantId);
-        if (removed != null && removed.eventoId() != null) {
-            cacheByEventoId.remove(removed.eventoId());
+        if (tenantMetadataCacheService != null) {
+            tenantMetadataCacheService.evictByTenant(tenantId);
         }
         log.debug("[EventModuleCapabilityService] Caché invalidada para tenant: {}", tenantId);
     }
 
     /**
-     * Invalida toda la caché de configuraciones de eventos.
+     * Invalida toda la caché delegando en TenantMetadataCacheService.
      */
     public void evictAll() {
-        cacheByEventoId.clear();
-        cacheByTenantId.clear();
+        if (tenantMetadataCacheService != null) {
+            tenantMetadataCacheService.evictAll();
+        }
         log.debug("[EventModuleCapabilityService] Toda la caché de módulos ha sido limpiada");
     }
 
@@ -140,18 +145,21 @@ public class EventModuleCapabilityService {
             return false;
         }
 
-        CachedModuleConfig cached = cacheByEventoId.get(eventoId);
-        if (cached != null && !cached.isExpired(CACHE_TTL_MS)) {
-            return cached.isModuleEnabled(modulo);
+        if (tenantMetadataCacheService != null) {
+            try {
+                return tenantMetadataCacheService.getTenantMetadata(eventoId.toString())
+                        .map(m -> m.isModuleEnabled(modulo))
+                        .orElse(false);
+            } catch (Exception e) {
+                log.warn("[EventModuleCapabilityService] Fallo al consultar TenantMetadataCacheService, usando fallback: {}", e.getMessage());
+            }
         }
 
-        // Consultar repositorio de configuraciones
+        // Fallback a repositorio de configuraciones
         if (eventConfigurationRepository != null) {
             Optional<EventConfiguration> optConfig = eventConfigurationRepository.findByEventoId(eventoId);
             if (optConfig.isPresent()) {
-                CachedModuleConfig newConfig = fromConfiguration(optConfig.get());
-                putInCache(newConfig);
-                return newConfig.isModuleEnabled(modulo);
+                return isEnabledInConfig(optConfig.get(), modulo);
             }
         }
 
@@ -161,13 +169,9 @@ public class EventModuleCapabilityService {
             if (evOpt.isPresent()) {
                 EventoEntity evento = evOpt.get();
                 if (evento.getConfiguration() != null) {
-                    CachedModuleConfig newConfig = fromConfiguration(evento.getConfiguration());
-                    putInCache(newConfig);
-                    return newConfig.isModuleEnabled(modulo);
+                    return isEnabledInConfig(evento.getConfiguration(), modulo);
                 }
-                CachedModuleConfig newConfig = fromEntity(evento);
-                putInCache(newConfig);
-                return newConfig.isModuleEnabled(modulo);
+                return isEnabledInEntity(evento, modulo);
             }
         }
 
@@ -182,18 +186,21 @@ public class EventModuleCapabilityService {
             return false;
         }
 
-        CachedModuleConfig cached = cacheByTenantId.get(tenantId);
-        if (cached != null && !cached.isExpired(CACHE_TTL_MS)) {
-            return cached.isModuleEnabled(modulo);
+        if (tenantMetadataCacheService != null) {
+            try {
+                return tenantMetadataCacheService.getTenantMetadata(tenantId)
+                        .map(m -> m.isModuleEnabled(modulo))
+                        .orElse(false);
+            } catch (Exception e) {
+                log.warn("[EventModuleCapabilityService] Fallo al consultar TenantMetadataCacheService, usando fallback: {}", e.getMessage());
+            }
         }
 
-        // Consultar repositorio de configuraciones
+        // Fallback a repositorio de configuraciones
         if (eventConfigurationRepository != null) {
             Optional<EventConfiguration> optConfig = eventConfigurationRepository.findByEventoTenantId(tenantId);
             if (optConfig.isPresent()) {
-                CachedModuleConfig newConfig = fromConfiguration(optConfig.get());
-                putInCache(newConfig);
-                return newConfig.isModuleEnabled(modulo);
+                return isEnabledInConfig(optConfig.get(), modulo);
             }
         }
 
@@ -203,13 +210,9 @@ public class EventModuleCapabilityService {
             if (evOpt.isPresent()) {
                 EventoEntity evento = evOpt.get();
                 if (evento.getConfiguration() != null) {
-                    CachedModuleConfig newConfig = fromConfiguration(evento.getConfiguration());
-                    putInCache(newConfig);
-                    return newConfig.isModuleEnabled(modulo);
+                    return isEnabledInConfig(evento.getConfiguration(), modulo);
                 }
-                CachedModuleConfig newConfig = fromEntity(evento);
-                putInCache(newConfig);
-                return newConfig.isModuleEnabled(modulo);
+                return isEnabledInEntity(evento, modulo);
             }
         }
 
@@ -225,19 +228,32 @@ public class EventModuleCapabilityService {
             return false;
         }
 
-        if (evento.getId() != null) {
-            CachedModuleConfig cached = cacheByEventoId.get(evento.getId());
-            if (cached != null && !cached.isExpired(CACHE_TTL_MS)) {
-                return cached.isModuleEnabled(modulo);
-            }
-        }
-
         if (evento.getConfiguration() != null) {
-            CachedModuleConfig config = fromConfiguration(evento.getConfiguration());
-            putInCache(config);
-            return config.isModuleEnabled(modulo);
+            return isEnabledInConfig(evento.getConfiguration(), modulo);
         }
 
+        if (evento.getId() != null) {
+            return isModuleEnabled(evento.getId(), modulo);
+        }
+
+        return isEnabledInEntity(evento, modulo);
+    }
+
+    private boolean isEnabledInConfig(EventConfiguration config, ModuloEnum modulo) {
+        if (config == null || modulo == null) return false;
+        return switch (modulo) {
+            case PAGOS -> config.isPagosActivo();
+            case GRUPOS -> config.isGruposActivo();
+            case HOSPEDAJE -> config.isHotelesActivo();
+            case VIAJES -> config.isViajesActivo();
+            case BOLETOS -> config.isBoletosActivo();
+            case CORREOS, NOTIFICACIONES -> config.isNotificacionesActivo();
+            case FOTOCHECKS -> config.isFotochecksActivo();
+        };
+    }
+
+    private boolean isEnabledInEntity(EventoEntity evento, ModuloEnum modulo) {
+        if (evento == null || modulo == null) return false;
         return switch (modulo) {
             case PAGOS -> evento.isRequierePagos();
             case GRUPOS -> evento.isRequiereGrupos();
@@ -247,50 +263,5 @@ public class EventModuleCapabilityService {
             case CORREOS, NOTIFICACIONES -> evento.isRequiereNotificaciones();
             case FOTOCHECKS -> evento.isRequiereFotochecks();
         };
-    }
-
-    private void putInCache(CachedModuleConfig config) {
-        if (config == null)
-            return;
-        if (config.eventoId() != null) {
-            cacheByEventoId.put(config.eventoId(), config);
-        }
-        if (config.tenantId() != null) {
-            cacheByTenantId.put(config.tenantId(), config);
-        }
-    }
-
-    private CachedModuleConfig fromConfiguration(EventConfiguration config) {
-        if (config == null)
-            return null;
-        UUID evId = config.getEvento() != null ? config.getEvento().getId() : null;
-        String tId = config.getEvento() != null ? config.getEvento().getTenantId() : null;
-        return new CachedModuleConfig(
-                evId,
-                tId,
-                config.isPagosActivo(),
-                config.isViajesActivo(),
-                config.isHotelesActivo(),
-                config.isGruposActivo(),
-                config.isFotochecksActivo(),
-                config.isBoletosActivo(),
-                config.isNotificacionesActivo(),
-                System.currentTimeMillis());
-    }
-
-    private CachedModuleConfig fromEntity(EventoEntity evento) {
-        if (evento == null)
-            return null;
-        return new CachedModuleConfig(
-                evento.getId(),
-                evento.getTenantId(),
-                evento.isRequierePagos(),
-                evento.isRequiereViajes(),
-                evento.isRequiereHoteles(),
-                evento.isRequiereGrupos(),
-                evento.isRequiereFotochecks(),
-                evento.isRequiereBoletos(),
-                evento.isRequiereNotificaciones(),
-                System.currentTimeMillis());
     }
 }

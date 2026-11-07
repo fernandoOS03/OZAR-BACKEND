@@ -32,9 +32,12 @@ public class TenantRunner {
         String tenantAnterior = TenantContext.getCurrentTenant();
         boolean mismoTenant = Objects.equals(tenantAnterior, tenantId);
         boolean transaccionActiva = org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive();
-        int propagation = (mismoTenant && transaccionActiva)
-                ? TransactionDefinition.PROPAGATION_REQUIRED
-                : TransactionDefinition.PROPAGATION_REQUIRES_NEW;
+        boolean esTenantAislado = tenantId != null && !tenantId.isBlank() && !TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId);
+        boolean cambiandoDeEsquema = !mismoTenant && esTenantAislado;
+
+        int propagation = (cambiandoDeEsquema || !transaccionActiva)
+                ? TransactionDefinition.PROPAGATION_REQUIRES_NEW
+                : TransactionDefinition.PROPAGATION_REQUIRED;
 
         try {
             TenantContext.setCurrentTenant(tenantId);

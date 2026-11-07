@@ -34,7 +34,7 @@ public class TenantMigrationService {
     private final PathMatchingResourcePatternResolver resourceResolver = new PathMatchingResourcePatternResolver();
 
     @Value("${multitenancy.tenant.migration-locations:classpath:db/migration/tenants}")
-    private String tenantMigrationLocations;
+    private String tenantMigrationLocations = "classpath:db/migration/tenants";
 
     private static record MigrationInfo(int rank, String version, String description, String scriptName,
             String content, int checksum) {
@@ -42,7 +42,7 @@ public class TenantMigrationService {
 
     private static final Pattern PATTERN_VERSION_DESC = Pattern.compile("^V(\\d+(?:[_.]\\d+)*)__(.*)\\.sql$");
 
-    private final java.util.concurrent.ConcurrentHashMap<String, Object> tenantLocks = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.locks.ReentrantLock> tenantLocks = new java.util.concurrent.ConcurrentHashMap<>();
     private final Set<String> migratedTenants = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private List<MigrationInfo> cachedMigrations = new java.util.ArrayList<>();
@@ -77,10 +77,16 @@ public class TenantMigrationService {
     }
 
     /**
-     * Garantiza que el esquema del tenant esté creado y migrado de forma thread-safe.
+     * Garantiza que el esquema del tenant esté creado y migrado de forma thread-safe
+     * utilizando un ReentrantLock por esquema con single-flight lazy migration (double-checked locking).
      */
     public void ensureTenantMigrated(String tenantId) {
         if (tenantId == null || tenantId.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
+            return;
+        }
+
+        // Fast-check en memoria O(1)
+        if (migratedTenants.contains(tenantId)) {
             return;
         }
 
@@ -88,12 +94,38 @@ public class TenantMigrationService {
             throw new IllegalArgumentException("Identificador de tenant inválido: " + tenantId);
         }
 
-        Object lock = tenantLocks.computeIfAbsent(tenantId, k -> new Object());
-        synchronized (lock) {
+        // Comprobación ultraligera en BD antes del lock y antes de invocar a Flyway
+        if (esUltimaVersionMigrada(tenantId)) {
+            migratedTenants.add(tenantId);
+            log.debug("[TenantMigration] Fast-check: esquema '{}' ya se encuentra migrado en la versión '{}'.", tenantId, cachedMaxVersion);
+            return;
+        }
+
+        java.util.concurrent.locks.ReentrantLock lock = tenantLocks.computeIfAbsent(tenantId, k -> new java.util.concurrent.locks.ReentrantLock());
+        lock.lock();
+        try {
             if (!migratedTenants.contains(tenantId)) {
+                if (esUltimaVersionMigrada(tenantId)) {
+                    migratedTenants.add(tenantId);
+                    log.debug("[TenantMigration] Fast-check: esquema '{}' ya se encuentra en la última versión.", tenantId);
+                    return;
+                }
                 initDatabaseForTenant(tenantId);
                 migratedTenants.add(tenantId);
             }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private boolean esUltimaVersionMigrada(String tenantId) {
+        String targetVersion = (cachedMaxVersion != null && !cachedMaxVersion.equals("0")) ? cachedMaxVersion : "21";
+        String sql = String.format("SELECT success FROM \"%s\".flyway_schema_history WHERE version = ? LIMIT 1", tenantId);
+        try {
+            Boolean success = jdbcTemplate.queryForObject(sql, Boolean.class, targetVersion);
+            return Boolean.TRUE.equals(success);
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -110,30 +142,17 @@ public class TenantMigrationService {
      * </p>
      */
     public void initDatabaseForTenant(String tenantId) {
-        if (tenantId == null || tenantId.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
-            return;
-        }
-        if (!VALID_TENANT_ID.matcher(tenantId).matches()) {
-            throw new IllegalArgumentException("Identificador de tenant inválido: " + tenantId);
-        }
+        ejecutarMigracion(tenantId);
+    }
 
-        if (migratedTenants.contains(tenantId)) {
-            return;
-        }
-        Object lock = tenantLocks.computeIfAbsent(tenantId, k -> new Object());
-        synchronized (lock) {
-            if (migratedTenants.contains(tenantId)) {
-                return;
-            }
-            long inicio = System.currentTimeMillis();
-            if (!esTenantInicializado(tenantId)) {
-                provisionarEsquemaNuevo(tenantId);
-                log.info("[TenantMigration] Fast-path: esquema '{}' creado y registrado en {} ms (1 solo roundtrip JDBC)",
-                        tenantId, System.currentTimeMillis() - inicio);
-            } else {
-                migrarEsquemaExistente(tenantId);
-            }
-            migratedTenants.add(tenantId);
+    private void ejecutarMigracion(String tenantId) {
+        long inicio = System.currentTimeMillis();
+        if (!esTenantInicializado(tenantId)) {
+            provisionarEsquemaNuevo(tenantId);
+            log.info("[TenantMigration] Fast-path: esquema '{}' creado y registrado en {} ms (1 solo roundtrip JDBC)",
+                    tenantId, System.currentTimeMillis() - inicio);
+        } else {
+            migrarEsquemaExistente(tenantId);
         }
     }
 
@@ -175,7 +194,14 @@ public class TenantMigrationService {
         jdbcTemplate.execute("CREATE SCHEMA IF NOT EXISTS \"" + tenantId + "\"");
         asegurarEsquemaValido(tenantId);
         Flyway flyway = crearFlyway(tenantId);
-        flyway.migrate();
+        try {
+            flyway.migrate();
+        } catch (org.flywaydb.core.api.exception.FlywayValidateException e) {
+            log.warn("[TenantMigration] Checksum mismatch detectado en tenant '{}': {}. Ejecutando flyway.repair() automático para alinear el historial...",
+                    tenantId, e.getMessage());
+            flyway.repair();
+            flyway.migrate();
+        }
         log.info("[TenantMigration] Esquema del tenant '{}' migrado exitosamente.", tenantId);
     }
 
@@ -310,7 +336,7 @@ public class TenantMigrationService {
     }
 
     private String rutaBase() {
-        String location = tenantMigrationLocations;
+        String location = tenantMigrationLocations != null ? tenantMigrationLocations : "classpath:db/migration/tenants";
         if (location.endsWith("/")) {
             location = location.substring(0, location.length() - 1);
         }

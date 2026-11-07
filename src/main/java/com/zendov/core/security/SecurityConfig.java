@@ -71,9 +71,18 @@ public class SecurityConfig {
 					auth.requestMatchers(HttpMethod.GET, "/api/v1/formularios/campos").permitAll();
 					auth.requestMatchers(HttpMethod.POST, "/api/v1/participantes").permitAll();
 					auth.requestMatchers(HttpMethod.POST, "/api/v1/usuarios").permitAll();
-					auth.requestMatchers(HttpMethod.POST, "/api/v1/participantes/viaje/verificar").permitAll();
-					auth.requestMatchers(HttpMethod.PATCH, "/api/v1/participantes/viaje/**").permitAll();
+					auth.requestMatchers(HttpMethod.POST,
+							"/api/v1/participantes/viaje/verificar",
+							"/api/v1/viajes/verificar",
+							"/api/v1/viaje/verificar"
+					).permitAll();
+					auth.requestMatchers(HttpMethod.PATCH,
+							"/api/v1/participantes/viaje/**",
+							"/api/v1/viajes/**",
+							"/api/v1/viaje/**"
+					).permitAll();
 					auth.requestMatchers(HttpMethod.GET, "/api/v1/eventos/slug/**").permitAll();
+					auth.requestMatchers("/api/v1/catalogos/**").permitAll();
 
 					// 5. Migraciones de infraestructura (AUTH-08, TENANT-04)
 					auth.requestMatchers("/api/v1/admin/migrations/**").permitAll();
@@ -87,6 +96,7 @@ public class SecurityConfig {
 					auth.requestMatchers("/api/v1/usuarios/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/eventos/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/participantes/**").hasAuthority("SCOPE_USER");
+					auth.requestMatchers("/api/v1/viajes/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/reportes/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/scanner/staff/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/scanner/beneficios/**").hasAuthority("SCOPE_USER");
@@ -97,6 +107,18 @@ public class SecurityConfig {
 					// 8. Cualquier otra petición autenticada requiere SCOPE_USER
 					auth.anyRequest().hasAuthority("SCOPE_USER");
 				})
+				.exceptionHandling(ex -> ex
+						.authenticationEntryPoint((request, response, authException) -> {
+							response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_UNAUTHORIZED);
+							response.setContentType("application/json;charset=UTF-8");
+							response.getWriter().write("{\"status\":401,\"code\":\"SESSION_EXPIRED\",\"message\":\"Tu sesión ha expirado o es inválida. Inicia sesión nuevamente.\"}");
+						})
+						.accessDeniedHandler((request, response, accessDeniedException) -> {
+							response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN);
+							response.setContentType("application/json;charset=UTF-8");
+							response.getWriter().write("{\"status\":403,\"code\":\"FORBIDDEN\",\"message\":\"No tienes permisos suficientes para realizar esta acción.\"}");
+						})
+				)
 				.sessionManagement(sess -> sess.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
 				.addFilterAfter(tenantFilter, JwtFilter.class);

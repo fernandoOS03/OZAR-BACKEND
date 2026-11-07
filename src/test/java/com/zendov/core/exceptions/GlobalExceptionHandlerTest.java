@@ -93,4 +93,56 @@ class GlobalExceptionHandlerTest {
         assertFalse(json.contains("secret_table"), "No debe filtrar nombres de tablas o constraints internas");
         assertFalse(json.contains("duplicate key value"), "No debe filtrar errores nativos de PostgreSQL");
     }
+
+    @Test
+    @DisplayName("handleConnectionPoolExhaustion debe devolver 503 Service Unavailable y cabecera Retry-After: 3")
+    void testHandleConnectionPoolExhaustion_Returns503WithRetryAfter() {
+        org.springframework.transaction.CannotCreateTransactionException ex =
+                new org.springframework.transaction.CannotCreateTransactionException("Could not open JPA EntityManager for transaction",
+                        new java.sql.SQLTransientConnectionException("HikariPool-1 - Connection is not available, request timed out after 30000ms."));
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleConnectionPoolExhaustion(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertEquals("3", response.getHeaders().getFirst(org.springframework.http.HttpHeaders.RETRY_AFTER));
+
+        ErrorResponse body = response.getBody();
+        assertNotNull(body);
+        assertEquals(503, body.status());
+        assertEquals("Service Unavailable", body.error());
+        assertTrue(body.mensaje().contains("El servidor se encuentra temporalmente ocupado procesando solicitudes"));
+        assertTrue(body.mensaje().contains("Código de referencia: "));
+    }
+
+    @Test
+    @DisplayName("handleAsyncRequestNotUsable no debe lanzar error ni intentar escribir respuesta cuando el cliente aborta")
+    void testHandleAsyncRequestNotUsable_SilencesGracefully() {
+        org.springframework.web.context.request.async.AsyncRequestNotUsableException ex =
+                new org.springframework.web.context.request.async.AsyncRequestNotUsableException("ServletOutputStream failed to flush: java.io.IOException: Broken pipe");
+
+        assertDoesNotThrow(() -> exceptionHandler.handleAsyncRequestNotUsable(ex));
+    }
+
+    @Test
+    @DisplayName("handleIOException debe ignorar silenciosamente Broken pipe retornando null")
+    void testHandleIOException_BrokenPipeReturnsNull() {
+        java.io.IOException ex = new java.io.IOException("Broken pipe");
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleIOException(ex);
+
+        assertNull(response, "Broken pipe no debe generar cuerpo de respuesta porque el socket está cerrado");
+    }
+
+    @Test
+    @DisplayName("handleIOException debe retornar 500 para IOExceptions reales no relacionadas con desconexión")
+    void testHandleIOException_GenericReturns500() {
+        java.io.IOException ex = new java.io.IOException("Disk read error");
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleIOException(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        assertEquals(500, response.getBody().status());
+    }
 }

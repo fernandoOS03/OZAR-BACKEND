@@ -6,7 +6,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
@@ -19,8 +18,6 @@ import com.zendov.core.security.guards.TenantOwnershipGuard;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Filtro HTTP que resuelve y valida el tenant del request (TENANT-01, TENANT-03, TENANT-08).
@@ -37,22 +34,23 @@ public class TenantFilter extends OncePerRequestFilter {
     private final JdbcTemplate jdbcTemplate;
     private final TenantMigrationService tenantMigrationService;
     private final TenantOwnershipGuard tenantOwnershipGuard;
+    private final TenantMetadataCacheService tenantMetadataCacheService;
 
-    private static final long CACHE_TTL_MS = 2 * 60 * 1000L; // 2 minutos alineado con el guard
-    private final Map<String, CachedTenantResolution> tenantCache = new ConcurrentHashMap<>();
-
-    private record CachedTenantResolution(String tenantId, long timestamp) {
-        boolean isExpired() {
-            return System.currentTimeMillis() - timestamp > CACHE_TTL_MS;
-        }
-    }
-
+    @org.springframework.beans.factory.annotation.Autowired
     public TenantFilter(JdbcTemplate jdbcTemplate,
             @Lazy TenantMigrationService tenantMigrationService,
-            @Lazy TenantOwnershipGuard tenantOwnershipGuard) {
+            @Lazy TenantOwnershipGuard tenantOwnershipGuard,
+            @Lazy TenantMetadataCacheService tenantMetadataCacheService) {
         this.jdbcTemplate = jdbcTemplate;
         this.tenantMigrationService = tenantMigrationService;
         this.tenantOwnershipGuard = tenantOwnershipGuard;
+        this.tenantMetadataCacheService = tenantMetadataCacheService;
+    }
+
+    public TenantFilter(JdbcTemplate jdbcTemplate,
+            TenantMigrationService tenantMigrationService,
+            TenantOwnershipGuard tenantOwnershipGuard) {
+        this(jdbcTemplate, tenantMigrationService, tenantOwnershipGuard, null);
     }
 
     @Override
@@ -93,7 +91,9 @@ public class TenantFilter extends OncePerRequestFilter {
             // El alta pública no pasa por TenantOwnershipGuard. Reconsultamos el estado
             // activo para impedir que el cache admita registros tras desactivar el evento.
             if (isPublicRegistrationOrFormPath(uri, method)) {
-                tenantCache.remove(rawTenant.trim());
+                if (tenantMetadataCacheService != null) {
+                    tenantMetadataCacheService.evictByTenant(rawTenant.trim());
+                }
             }
             resolvedTenantId = resolveTenantWithoutJpa(rawTenant);
         }
@@ -198,6 +198,18 @@ public class TenantFilter extends OncePerRequestFilter {
         if (tenantHeader != null && !tenantHeader.isBlank()) {
             return tenantHeader.trim();
         }
+        String paramEvento = request.getParameter("evento");
+        if (paramEvento != null && !paramEvento.isBlank()) {
+            return paramEvento.trim();
+        }
+        String paramSlug = request.getParameter("slug");
+        if (paramSlug != null && !paramSlug.isBlank()) {
+            return paramSlug.trim();
+        }
+        String paramTenant = request.getParameter("tenant");
+        if (paramTenant != null && !paramTenant.isBlank()) {
+            return paramTenant.trim();
+        }
         if (currentUser != null && currentUser.isStaff() && currentUser.getTenantId() != null) {
             return currentUser.getTenantId().trim();
         }
@@ -207,15 +219,18 @@ public class TenantFilter extends OncePerRequestFilter {
     public void evict(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) return;
         String key = tenantId.trim();
-        tenantCache.entrySet().removeIf(entry -> entry.getKey().equalsIgnoreCase(key)
-                || entry.getValue().tenantId().equalsIgnoreCase(key));
+        if (tenantMetadataCacheService != null) {
+            tenantMetadataCacheService.evictByTenant(key);
+        }
         if (tenantOwnershipGuard != null) {
             tenantOwnershipGuard.evictByTenant(key);
         }
     }
 
     public void evictAll() {
-        tenantCache.clear();
+        if (tenantMetadataCacheService != null) {
+            tenantMetadataCacheService.evictAll();
+        }
         if (tenantOwnershipGuard != null) {
             tenantOwnershipGuard.evictAll();
         }
@@ -225,10 +240,14 @@ public class TenantFilter extends OncePerRequestFilter {
         if (tenantHeader == null || tenantHeader.isBlank()) {
             return null;
         }
+
         String cleanHeader = tenantHeader.trim();
-        CachedTenantResolution cached = tenantCache.get(cleanHeader);
-        if (cached != null && !cached.isExpired()) {
-            return cached.tenantId();
+
+        if (tenantMetadataCacheService != null) {
+            return tenantMetadataCacheService.getTenantMetadata(cleanHeader)
+                    .filter(TenantMetadataCacheService.TenantMetadata::activo)
+                    .map(TenantMetadataCacheService.TenantMetadata::schemaName)
+                    .orElse(null);
         }
 
         String slugFallback = null;
@@ -249,11 +268,7 @@ public class TenantFilter extends OncePerRequestFilter {
                 (rs, rowNum) -> rs.getString("tenant_id"),
                 cleanHeader, cleanHeader, cleanHeader, slugFallback != null ? slugFallback : cleanHeader);
 
-        String resolved = !results.isEmpty() ? results.get(0) : null;
-        if (resolved != null) {
-            tenantCache.put(cleanHeader, new CachedTenantResolution(resolved, System.currentTimeMillis()));
-        }
-        return resolved;
+        return !results.isEmpty() ? results.get(0) : null;
     }
 
     private boolean isPublicRegistrationOrFormPath(String uri, String method) {
@@ -268,6 +283,12 @@ public class TenantFilter extends OncePerRequestFilter {
             return true;
         }
         if (uri.startsWith("/api/v1/eventos/slug/") && uri.endsWith("/formulario")) {
+            return true;
+        }
+        if (uri.startsWith("/api/v1/participantes/viaje") || uri.startsWith("/api/v1/viajes/verificar") || uri.startsWith("/api/v1/viaje/verificar")) {
+            return true;
+        }
+        if ((uri.startsWith("/api/v1/viajes/") || uri.startsWith("/api/v1/viaje/")) && "PATCH".equalsIgnoreCase(method)) {
             return true;
         }
         return false;
@@ -290,9 +311,8 @@ public class TenantFilter extends OncePerRequestFilter {
                 || uri.startsWith("/sync/download")
                 || uri.startsWith("/api/v1/almacenamiento")
                 || uri.startsWith("/api/v1/plantillas-campo")
-                || uri.startsWith("/api/v1/correos/plantillas")
                 || uri.startsWith("/api/v1/catalogos")
                 || uri.equals("/api/v1/scanner/auth")
-                || (uri.startsWith("/api/v1/scanner/eventos/") && uri.endsWith("/staff"));
+                || (uri.startsWith("/api/v1/scanner/eventos/") && (uri.endsWith("/staff") || uri.endsWith("/beneficios") || uri.endsWith("/beneficios/activos")));
     }
 }

@@ -1,9 +1,11 @@
 package com.zendov.core.security.jwt;
 
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -50,99 +52,143 @@ public class JwtFilter extends OncePerRequestFilter {
             }
         }
 
-        if (token != null && !token.isBlank()) {
-            try {
-                Claims datos = jwtUtil.obtenerDatos(token);
-                String jti = datos.getId();
+        if (token == null || token.isBlank()) {
+            filterChain.doFilter(request, response);
+            return;
+        }
 
-                // 1. Verificación de revocación en denylist (AUTH-06)
-                if (jti != null && jwtDenylistService.isRevoked(jti)) {
-                    log.warn("[JwtFilter] Acceso denegado: Token revocado jti={}", jti);
-                    SecurityContextHolder.clearContext();
-                    filterChain.doFilter(request, response);
-                    return;
-                }
+        try {
+            Claims datos = jwtUtil.obtenerDatos(token);
+            String jti = datos.getId();
 
-                String sub = datos.getSubject();
-                String tokenType = datos.get("token_type", String.class);
-                if (tokenType == null || tokenType.isBlank()) {
-                    String rol = datos.get("rol", String.class);
-                    tokenType = ("STAFF_SCANNER".equalsIgnoreCase(rol) || "SCANNER".equalsIgnoreCase(rol))
-                            ? CustomUserDetails.TOKEN_TYPE_STAFF
-                            : CustomUserDetails.TOKEN_TYPE_USER;
-                }
+            // 1. Verificación de revocación en denylist (AUTH-06)
+            if (jti != null && jwtDenylistService.isRevoked(jti)) {
+                log.warn("[JwtFilter] Acceso denegado: Token revocado jti={}", jti);
+                SecurityContextHolder.clearContext();
+                sendUnauthorizedResponse(response);
+                return;
+            }
 
-                String tenantId = datos.get("tenant_id", String.class);
-                if (tenantId == null || tenantId.isBlank()) {
-                    tenantId = datos.get("tenantId", String.class);
-                }
+            String sub = datos.getSubject();
+            String tokenType = datos.get("token_type", String.class);
+            if (tokenType == null || tokenType.isBlank()) {
+                String rol = datos.get("rol", String.class);
+                tokenType = ("STAFF_SCANNER".equalsIgnoreCase(rol) || "SCANNER".equalsIgnoreCase(rol))
+                        ? CustomUserDetails.TOKEN_TYPE_STAFF
+                        : CustomUserDetails.TOKEN_TYPE_USER;
+            }
 
-                String eventoIdStr = datos.get("evento_id", String.class);
-                if (eventoIdStr == null || eventoIdStr.isBlank()) {
-                    eventoIdStr = datos.get("eventoId", String.class);
+            String tenantId = datos.get("tenant_id", String.class);
+            if (tenantId == null || tenantId.isBlank()) {
+                tenantId = datos.get("tenantId", String.class);
+            }
+
+            String eventoIdStr = datos.get("evento_id", String.class);
+            if (eventoIdStr == null || eventoIdStr.isBlank()) {
+                eventoIdStr = datos.get("eventoId", String.class);
+            }
+            UUID eventoId = null;
+            if (eventoIdStr != null && !eventoIdStr.isBlank()) {
+                try {
+                    eventoId = UUID.fromString(eventoIdStr.trim());
+                } catch (Exception ignored) {
                 }
-                UUID eventoId = null;
-                if (eventoIdStr != null && !eventoIdStr.isBlank()) {
+            }
+
+            if (sub != null) {
+                if (CustomUserDetails.TOKEN_TYPE_STAFF.equalsIgnoreCase(tokenType)) {
+                    UUID staffId = null;
                     try {
-                        eventoId = UUID.fromString(eventoIdStr.trim());
+                        staffId = UUID.fromString(sub);
                     } catch (Exception ignored) {
                     }
-                }
 
-                if (sub != null) {
-                    if (CustomUserDetails.TOKEN_TYPE_STAFF.equalsIgnoreCase(tokenType)) {
-                        UUID staffId = null;
+                    CustomUserDetails userDetails = new CustomUserDetails(
+                            staffId,
+                            sub,
+                            CustomUserDetails.TOKEN_TYPE_STAFF,
+                            eventoId,
+                            tenantId != null ? tenantId.trim() : null);
+
+                    UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
+                            userDetails, null, userDetails.getAuthorities());
+                    SecurityContextHolder.getContext().setAuthentication(auth);
+                } else {
+                    String usuarioIdTexto = datos.get("userId", String.class);
+                    if (usuarioIdTexto == null && sub != null) {
                         try {
-                            staffId = UUID.fromString(sub);
+                            UUID.fromString(sub.trim());
+                            usuarioIdTexto = sub.trim();
                         } catch (Exception ignored) {
                         }
-
-                        CustomUserDetails userDetails = new CustomUserDetails(
-                                staffId,
-                                sub,
-                                CustomUserDetails.TOKEN_TYPE_STAFF,
-                                eventoId,
-                                tenantId != null ? tenantId.trim() : null);
-
-                        UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
-                                userDetails, null, userDetails.getAuthorities());
-                        SecurityContextHolder.getContext().setAuthentication(auth);
-                    } else {
-                        String usuarioIdTexto = datos.get("userId", String.class);
-                        if (usuarioIdTexto == null && sub != null) {
-                            try {
-                                UUID.fromString(sub.trim());
-                                usuarioIdTexto = sub.trim();
-                            } catch (Exception ignored) {
-                            }
-                        }
-                        UUID usuarioId = null;
-                        if (usuarioIdTexto != null && !usuarioIdTexto.isBlank()) {
-                            try {
-                                usuarioId = UUID.fromString(usuarioIdTexto.trim());
-                            } catch (Exception ignored) {
-                            }
-                        }
-
-                        CustomUserDetails detallesUsuario = new CustomUserDetails(
-                                usuarioId,
-                                sub,
-                                CustomUserDetails.TOKEN_TYPE_USER);
-
-                        UsernamePasswordAuthenticationToken autenticacion = new UsernamePasswordAuthenticationToken(
-                                detallesUsuario, null, detallesUsuario.getAuthorities());
-                        SecurityContextHolder.getContext().setAuthentication(autenticacion);
                     }
+                    UUID usuarioId = null;
+                    if (usuarioIdTexto != null && !usuarioIdTexto.isBlank()) {
+                        try {
+                            usuarioId = UUID.fromString(usuarioIdTexto.trim());
+                        } catch (Exception ignored) {
+                        }
+                    }
+
+                    CustomUserDetails detallesUsuario = new CustomUserDetails(
+                            usuarioId,
+                            sub,
+                            CustomUserDetails.TOKEN_TYPE_USER);
+
+                    UsernamePasswordAuthenticationToken autenticacion = new UsernamePasswordAuthenticationToken(
+                            detallesUsuario, null, detallesUsuario.getAuthorities());
+                    SecurityContextHolder.getContext().setAuthentication(autenticacion);
                 }
-            } catch (JwtException e) {
-                // Registro WARN sin imprimir el token recibido (AUTH-09)
-                log.warn("[JwtFilter] Fallo en la validación o firma del token JWT: {}", e.getMessage());
+            }
+        } catch (DataAccessException e) {
+            log.error("[JwtFilter] Fallo de conexión JDBC al validar token: {}", e.getMessage(), e);
+            SecurityContextHolder.clearContext();
+            sendServiceUnavailableResponse(response);
+            return;
+        } catch (JwtException e) {
+            // Registro WARN sin imprimir el token recibido (AUTH-09)
+            log.warn("[JwtFilter] Fallo en la validación o firma del token JWT: {}", e.getMessage());
+            SecurityContextHolder.clearContext();
+            sendUnauthorizedResponse(response);
+            return;
+        } catch (Exception e) {
+            if (isDatabaseException(e)) {
+                log.error("[JwtFilter] Fallo de conexión JDBC al validar token: {}", e.getMessage(), e);
                 SecurityContextHolder.clearContext();
-            } catch (Exception e) {
+                sendServiceUnavailableResponse(response);
+                return;
+            } else {
                 log.warn("[JwtFilter] Error no esperado procesando el token JWT: {}", e.getMessage());
                 SecurityContextHolder.clearContext();
+                sendUnauthorizedResponse(response);
+                return;
             }
         }
+
         filterChain.doFilter(request, response);
+    }
+
+    private void sendUnauthorizedResponse(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().write("{\"status\":401,\"code\":\"SESSION_EXPIRED\",\"message\":\"Tu sesión ha expirado o es inválida. Inicia sesión nuevamente.\"}");
+    }
+
+    private void sendServiceUnavailableResponse(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+        response.setHeader("Retry-After", "3");
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().write("{\"status\":503,\"code\":\"DATABASE_UNAVAILABLE\",\"message\":\"El servidor está experimentando alta carga temporal. Intenta nuevamente en unos segundos.\"}");
+    }
+
+    private boolean isDatabaseException(Throwable t) {
+        Throwable current = t;
+        while (current != null) {
+            if (current instanceof DataAccessException || current instanceof SQLException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }

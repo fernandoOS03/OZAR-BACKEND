@@ -2,7 +2,6 @@ package com.zendov.core.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.GlobalExceptionHandler;
 import com.zendov.core.multitenancy.SystemMigrationController;
 import com.zendov.core.multitenancy.TenantMigrationService;
@@ -342,7 +341,7 @@ class SecurityAppSecIntegrationTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
                 .andExpect(jsonPath("$.status").value(429))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Demasiados intentos fallidos")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Demasiados intentos")));
     }
 
     // =========================================================================

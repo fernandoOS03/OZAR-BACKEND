@@ -1,7 +1,10 @@
 package com.zendov.core.security.jwt;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -9,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.sql.Timestamp;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /** Shared persistent denylist for JWTs revoked before their natural expiry. */
 @Slf4j
@@ -18,6 +22,11 @@ public class JwtDenylistService {
     private final JdbcTemplate jdbcTemplate;
     // Used only by the no-arg constructor in isolated unit tests.
     private final Map<String, Long> localFallback = new ConcurrentHashMap<>();
+
+    private final Cache<String, Boolean> denylistCache = Caffeine.newBuilder()
+            .maximumSize(10_000)
+            .expireAfterWrite(10, TimeUnit.MINUTES)
+            .build();
 
     @Autowired
     public JwtDenylistService(JdbcTemplate jdbcTemplate) {
@@ -32,6 +41,7 @@ public class JwtDenylistService {
         if (jti == null || jti.isBlank() || expiresAtMillis <= System.currentTimeMillis()) return;
         if (jdbcTemplate == null) {
             localFallback.put(jti, expiresAtMillis);
+            denylistCache.put(jti, Boolean.TRUE);
             return;
         }
         jdbcTemplate.update("""
@@ -39,23 +49,33 @@ public class JwtDenylistService {
                 VALUES (?, ?)
                 ON CONFLICT (jti) DO UPDATE SET expires_at = EXCLUDED.expires_at
                 """, jti, new Timestamp(expiresAtMillis));
+        denylistCache.put(jti, Boolean.TRUE);
     }
 
     public boolean isRevoked(String jti) {
         if (jti == null || jti.isBlank()) return false;
-        if (jdbcTemplate == null) {
-            Long expiry = localFallback.get(jti);
-            if (expiry == null) return false;
-            if (expiry <= System.currentTimeMillis()) {
-                localFallback.remove(jti, expiry);
-                return false;
-            }
-            return true;
-        }
-        Boolean revoked = jdbcTemplate.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM public.jwt_revoked_tokens WHERE jti = ? AND expires_at > CURRENT_TIMESTAMP)",
-                Boolean.class, jti);
+        Boolean revoked = denylistCache.get(jti, this::consultarEnBaseDeDatos);
         return Boolean.TRUE.equals(revoked);
+    }
+
+    private Boolean consultarEnBaseDeDatos(String key) {
+        if (jdbcTemplate == null) {
+            Long expiry = localFallback.get(key);
+            if (expiry == null) return Boolean.FALSE;
+            if (expiry <= System.currentTimeMillis()) {
+                localFallback.remove(key, expiry);
+                return Boolean.FALSE;
+            }
+            return Boolean.TRUE;
+        }
+        try {
+            Boolean revoked = jdbcTemplate.queryForObject(
+                    "SELECT EXISTS (SELECT 1 FROM public.jwt_revoked_tokens WHERE jti = ? AND expires_at > CURRENT_TIMESTAMP)",
+                    Boolean.class, key);
+            return Boolean.TRUE.equals(revoked);
+        } catch (DataAccessException e) {
+            throw e;
+        }
     }
 
     @Scheduled(fixedRate = 300000)

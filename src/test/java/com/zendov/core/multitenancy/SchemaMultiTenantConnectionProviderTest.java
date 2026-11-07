@@ -168,13 +168,13 @@ class SchemaMultiTenantConnectionProviderTest {
             assertNotNull(stmts, "No se registraron sentencias para el hilo " + i);
 
             if ("public".equals(assignedTenant)) {
-                assertTrue(stmts.isEmpty(),
-                        "Para public no debe ejecutarse ninguna sentencia SET LOCAL (0 round-trips)");
+                assertEquals(1, stmts.size(),
+                        "Para public debe ejecutarse explícitamente SET search_path TO public");
+                assertEquals("SET search_path TO public", stmts.get(0));
             } else {
-                assertEquals(2, stmts.size(),
-                        "Debe ejecutarse SET search_path al adquirir y RESET search_path al liberar para " + assignedTenant);
+                assertEquals(1, stmts.size(),
+                        "Debe ejecutarse SET search_path al adquirir y 0 sentencias al liberar para " + assignedTenant);
                 assertEquals("SET search_path TO \"" + assignedTenant + "\", public", stmts.get(0));
-                assertEquals("RESET search_path;", stmts.get(1));
             }
         }
 
