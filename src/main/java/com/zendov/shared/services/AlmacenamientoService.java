@@ -15,7 +15,6 @@ import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
-import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.usuarios.entities.UsersEntity;
 import com.zendov.modulos.usuarios.repositories.UserRepository;
 import com.zendov.shared.dtos.RespuestaSubidaRecurso;
