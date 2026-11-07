@@ -70,8 +70,7 @@ class ViajeServiceTest {
         participant.setId(partId);
         participant.setCodigoViaje("VIAJE123");
         participant.getRespuestasDinamicas().put("nroDocumento", "12345678");
-        participant.getRespuestasDinamicas().put("nombres", "Fernando");
-        participant.getRespuestasDinamicas().put("nroDocumento", "12345678");
+        participant.getRespuestasDinamicas().put("nombres", "Juan");
         participant.setCodigoViaje("VIAJE123");
 
         when(participantRepository.findByNroDocumentoAndCodigoViaje("12345678", "VIAJE-123"))

@@ -18,6 +18,7 @@ import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.viajes.dtos.ActualizarViajeDTO;
 import com.zendov.modulos.viajes.dtos.VerificacionResponseDTO;
 import com.zendov.modulos.viajes.dtos.VerificarViajeDTO;
+import com.zendov.modulos.viajes.dtos.ViajeAdminDTO;
 import com.zendov.modulos.viajes.dtos.ViajeData;
 import com.zendov.modulos.viajes.entities.TravelInformationEntity;
 import com.zendov.modulos.viajes.repositories.TravelInformationRepository;
@@ -57,6 +58,30 @@ public class ViajeService {
     }
 
     @Transactional(readOnly = true)
+    public List<ViajeAdminDTO> listarViajes() {
+        List<ParticipantsEntity> participantes = participantRepository.findAllWithRelations();
+        return participantes.stream()
+                .map(p -> {
+                    TravelInformationEntity t = p.getTravelInformation();
+                    return new ViajeAdminDTO(
+                            p.getId(),
+                            p.getNombreCompleto(),
+                            p.getNroDocumento(),
+                            p.getCodigoViaje(),
+                            t != null ? t.getTipoTransporte() : null,
+                            t != null ? t.getEmpresaTransporte() : null,
+                            t != null ? t.getNroVuelo() : null,
+                            t != null ? t.getLugarLlegada() : null,
+                            t != null ? t.getFechaLlegada() : null,
+                            t != null ? t.getFechaIda() : null,
+                            p.getEstadoTransporte(),
+                            t != null ? t.getBoletoUrl() : null
+                    );
+                })
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public VerificacionResponseDTO verificarCodigoViaje(VerificarViajeDTO dto) {
         ParticipantsEntity participante = participantRepository
                 .findByNroDocumentoAndCodigoViaje(dto.nroDocumento(), dto.codigoViaje().toUpperCase())
@@ -71,9 +96,15 @@ public class ViajeService {
                 .orElseThrow(() -> new ResourceNotFoundException("El participante no existe"));
 
         // Seguridad (AUTH-02): Exigir verificación de posesión (nroDocumento + codigoViaje)
+        String codParticipante = participanteExistente.getCodigoViaje();
+        boolean codigoCoincide = codParticipante != null && dto.codigoViaje() != null && (
+                codParticipante.trim().equalsIgnoreCase(dto.codigoViaje().trim())
+                || codParticipante.trim().replace("-", "").equalsIgnoreCase(dto.codigoViaje().trim().replace("-", ""))
+        );
         if (dto.nroDocumento() == null || dto.codigoViaje() == null
+                || participanteExistente.getNroDocumento() == null
                 || !participanteExistente.getNroDocumento().trim().equalsIgnoreCase(dto.nroDocumento().trim())
-                || !participanteExistente.getCodigoViaje().trim().equalsIgnoreCase(dto.codigoViaje().trim())) {
+                || !codigoCoincide) {
             log.warn("[ViajeService] Intento no autorizado de actualizar viaje para participante {}: credenciales erróneas", participanteId);
             throw new AccessDeniedException("Acceso denegado: credenciales de viaje inválidas para el participante indicado");
         }

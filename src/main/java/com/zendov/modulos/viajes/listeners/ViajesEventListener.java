@@ -17,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
+import org.springframework.core.annotation.Order;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.zendov.core.security.services.EventModuleCapabilityService;
@@ -24,6 +25,7 @@ import com.zendov.shared.enums.ModuloEnum;
 
 @Slf4j
 @Component
+@Order(10)
 @RequiredArgsConstructor
 public class ViajesEventListener {
 

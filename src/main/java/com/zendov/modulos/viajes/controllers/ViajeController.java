@@ -1,10 +1,12 @@
 package com.zendov.modulos.viajes.controllers;
 
+import java.util.List;
 import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,12 +20,12 @@ import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.modulos.viajes.dtos.ActualizarViajeDTO;
 import com.zendov.modulos.viajes.dtos.VerificacionResponseDTO;
 import com.zendov.modulos.viajes.dtos.VerificarViajeDTO;
+import com.zendov.modulos.viajes.dtos.ViajeAdminDTO;
 import com.zendov.modulos.viajes.services.ViajeService;
 import com.zendov.shared.utils.LogMasker;
 import com.zendov.shared.enums.ModuloEnum;
 
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -44,6 +46,12 @@ public class ViajeController {
 
     public ViajeController(ViajeService viajeService) {
         this(viajeService, new RateLimitingService());
+    }
+
+    @GetMapping
+    @RequiresModule(ModuloEnum.VIAJES)
+    public ResponseEntity<List<ViajeAdminDTO>> listarViajes() {
+        return ResponseEntity.ok(viajeService.listarViajes());
     }
 
     @PostMapping("/verificar")
