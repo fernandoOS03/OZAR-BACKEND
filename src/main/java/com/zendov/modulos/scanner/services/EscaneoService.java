@@ -8,7 +8,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
-import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantRunner;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
