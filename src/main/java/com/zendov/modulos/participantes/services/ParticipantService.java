@@ -2,6 +2,7 @@ package com.zendov.modulos.participantes.services;
 
 import java.text.Normalizer;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -25,7 +26,6 @@ import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantMigrationService;
-import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
@@ -73,6 +73,18 @@ public class ParticipantService {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private com.zendov.core.security.guards.TenantOwnershipGuard tenantOwnershipGuard;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private com.zendov.modulos.reportes.services.ReportesService reportesService;
+
+	private void invalidarCacheReportes(UUID eventoId) {
+		if (reportesService != null && eventoId != null) {
+			try {
+				reportesService.invalidarCacheEvento(eventoId);
+			} catch (Exception ignored) {
+			}
+		}
+	}
+
 	private void assertOwnership() {
 		String currentTenant = TenantContext.getCurrentTenant();
 		if (tenantOwnershipGuard != null && currentTenant != null && !TenantContext.DEFAULT_TENANT.equalsIgnoreCase(currentTenant)) {
@@ -84,7 +96,10 @@ public class ParticipantService {
 		List<FormularioCampoEntity> campos = formularioCampoRepository.findAllByOrderByOrdenAsc();
 		java.util.Set<String> llavesPermitidas = new java.util.HashSet<>();
 		for (FormularioCampoEntity campo : campos) {
-			if (campo.getLlave() != null) llavesPermitidas.add(campo.getLlave());
+			if (campo.getLlave() != null) {
+				llavesPermitidas.add(campo.getLlave());
+				llavesPermitidas.add(campo.getLlave() + "_adicional");
+			}
 		}
 		// Documento compuesto: estos valores se envían junto al campo DOCUMENTO.
 		llavesPermitidas.add("tipoDocumento");
@@ -104,6 +119,7 @@ public class ParticipantService {
 				// obligatoriedad
 				try {
 					respuestas.remove(llave);
+					respuestas.remove(llave + "_adicional");
 				} catch (UnsupportedOperationException ignored) {
 				}
 				continue;
@@ -133,6 +149,11 @@ public class ParticipantService {
 				} catch (NumberFormatException ex) {
 					throw new BadRequestException("El valor del campo '" + campo.getEtiqueta() + "' debe ser numérico.");
 				}
+			}
+
+			if (tipo == TipoCampoEnum.DATE_RANGE) {
+				validarRangoFecha(valor, campo);
+				continue;
 			}
 
 			if (campo.getRequerido()) {
@@ -251,7 +272,113 @@ public class ParticipantService {
 								"El valor del campo '" + campo.getEtiqueta() + "' no es una fecha válida.");
 					}
 				}
+
+				if (tipo == TipoCampoEnum.DATETIME) {
+					try {
+						if (valorStr.contains("T")) {
+							LocalDateTime.parse(valorStr);
+						} else {
+							LocalDate.parse(valorStr);
+						}
+					} catch (DateTimeParseException e) {
+						throw new BadRequestException(
+								"El valor del campo '" + campo.getEtiqueta() + "' no es una fecha y hora válida.");
+					}
+				}
 			}
+
+			if (reglas != null && reglas.has("configuracionCondicion")) {
+				JsonNode cfg = reglas.get("configuracionCondicion");
+				boolean condicionAplica = false;
+				boolean subRequerido = false;
+
+				if (valor != null && !valor.toString().trim().isEmpty()) {
+					String valorStr = valor.toString();
+
+					if (cfg.has("condicionesPorOpcion") && cfg.get("condicionesPorOpcion").isObject()) {
+						JsonNode porOpcion = cfg.get("condicionesPorOpcion");
+						for (var it = porOpcion.fieldNames(); it.hasNext(); ) {
+							String nombreOp = it.next();
+							if (normalizarTexto(nombreOp).equals(normalizarTexto(valorStr))) {
+								JsonNode reglaOp = porOpcion.get(nombreOp);
+								String tipoR = reglaOp.hasNonNull("tipoRespuesta") ? reglaOp.get("tipoRespuesta").asText() : "text";
+								if (!"none".equalsIgnoreCase(tipoR)) {
+									condicionAplica = true;
+									subRequerido = reglaOp.has("requerido") && reglaOp.get("requerido").asBoolean();
+								}
+								break;
+							}
+						}
+					} else if (cfg.has("valoresActivadores") && cfg.get("valoresActivadores").isArray()) {
+						String tipoR = cfg.hasNonNull("tipoRespuesta") ? cfg.get("tipoRespuesta").asText() : "text";
+						if (!"none".equalsIgnoreCase(tipoR)) {
+							for (JsonNode va : cfg.get("valoresActivadores")) {
+								if (normalizarTexto(va.asText()).equals(normalizarTexto(valorStr))) {
+									condicionAplica = true;
+									break;
+								}
+							}
+						}
+					}
+				}
+
+				String llaveAdicional = llave + "_adicional";
+				if (!condicionAplica) {
+					try {
+						respuestas.remove(llaveAdicional);
+					} catch (UnsupportedOperationException ignored) {
+					}
+				} else if (subRequerido) {
+					Object valAdicional = respuestas.get(llaveAdicional);
+					if (valAdicional == null || valAdicional.toString().trim().isEmpty()) {
+						throw new BadRequestException("La respuesta adicional para '" + campo.getEtiqueta() + "' es obligatoria.");
+					}
+				}
+			}
+		}
+	}
+
+	private void validarRangoFecha(Object valor, FormularioCampoEntity campo) {
+		if (campo.getRequerido() && valor == null) {
+			throw new BadRequestException("El campo '" + campo.getEtiqueta() + "' es obligatorio.");
+		}
+		if (valor == null) {
+			return;
+		}
+		if (!(valor instanceof Map<?, ?> mapa)) {
+			throw new BadRequestException("El valor del campo '" + campo.getEtiqueta() + "' debe ser un rango de fechas válido.");
+		}
+		Object inicioObj = mapa.get("inicio");
+		Object finObj = mapa.get("fin");
+		String inicioStr = inicioObj != null ? inicioObj.toString().trim() : "";
+		String finStr = finObj != null ? finObj.toString().trim() : "";
+
+		if (campo.getRequerido() && (inicioStr.isEmpty() || finStr.isEmpty())) {
+			throw new BadRequestException("El campo '" + campo.getEtiqueta() + "' es obligatorio.");
+		}
+		if (inicioStr.isEmpty() && finStr.isEmpty()) {
+			return;
+		}
+		if (inicioStr.isEmpty() || finStr.isEmpty()) {
+			throw new BadRequestException("Debe ingresar tanto la fecha de inicio como la fecha de fin para '" + campo.getEtiqueta() + "'.");
+		}
+
+		try {
+			if (inicioStr.contains("T") || finStr.contains("T")) {
+				LocalDateTime inicio = LocalDateTime.parse(inicioStr);
+				LocalDateTime fin = LocalDateTime.parse(finStr);
+				if (inicio.isAfter(fin)) {
+					throw new BadRequestException("La fecha de fin no puede ser anterior a la de inicio para '" + campo.getEtiqueta() + "'.");
+				}
+			} else {
+				LocalDate inicio = LocalDate.parse(inicioStr);
+				LocalDate fin = LocalDate.parse(finStr);
+				if (inicio.isAfter(fin)) {
+					throw new BadRequestException("La fecha de fin no puede ser anterior a la de inicio para '" + campo.getEtiqueta() + "'.");
+				}
+			}
+		} catch (DateTimeParseException e) {
+			throw new BadRequestException("El valor del campo '" + campo.getEtiqueta() + "' contiene una fecha no válida.");
 		}
 	}
 
@@ -580,6 +707,8 @@ public class ParticipantService {
 				new com.zendov.shared.events.ParticipanteRegistradoEvent(this, participante.getId(), dto,
 						eventoId));
 
+		invalidarCacheReportes(eventoId);
+
 		return new ParticipanteResponseDTO(participante);
 	}
 
@@ -625,6 +754,11 @@ public class ParticipantService {
 
 		ParticipantsEntity participante = participantRepository.findById(participanteId)
 				.orElseThrow(() -> new ResourceNotFoundException("Participante no encontrado: " + participanteId));
+		if (participante.getAccountPay() != null
+				&& participante.getAccountPay().getTotalAbonado() != null
+				&& participante.getAccountPay().getTotalAbonado().compareTo(BigDecimal.ZERO) > 0) {
+			throw new BadRequestException("No se puede eliminar un participante con abonos activos registrados. Anule primero sus transacciones.");
+		}
 		if (participantRepository.existsAsGroupMaster(participanteId)) {
 			throw new BadRequestException("No se puede eliminar un participante que es maestro de un grupo");
 		}
@@ -633,6 +767,7 @@ public class ParticipantService {
 		}
 		participante.setDeletedAt(java.time.LocalDateTime.now());
 		participantRepository.save(participante);
+		eventoRepository.findByTenantId(tenantId).ifPresent(ev -> invalidarCacheReportes(ev.getId()));
 	}
 
 }

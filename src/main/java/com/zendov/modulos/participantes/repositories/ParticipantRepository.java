@@ -129,7 +129,18 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     @Query(value = "SELECT p FROM ParticipantsEntity p WHERE p.deletedAt IS NULL ORDER BY p.createdAt ASC")
     List<ParticipantsEntity> findAllActiveOrderByCreatedAtAsc();
 
+    @Query("""
+            SELECT p FROM ParticipantsEntity p
+            LEFT JOIN AccountPayEntity a ON a.participante.id = p.id
+            WHERE p.deletedAt IS NULL
+              AND (a.id IS NULL OR a.totalAbonado IS NULL OR a.totalAbonado = 0)
+            ORDER BY p.createdAt ASC
+            """)
+    List<ParticipantsEntity> findActivePendingSync();
+
     @Query(value = "SELECT p FROM ParticipantsEntity p WHERE p.deletedAt IS NULL ORDER BY p.createdAt ASC",
            countQuery = "SELECT COUNT(p) FROM ParticipantsEntity p WHERE p.deletedAt IS NULL")
     Page<ParticipantsEntity> findAllActiveOrderByCreatedAtAsc(Pageable pageable);
+
+    List<ParticipantsEntity> findByCategoriaTarifaIgnoreCaseAndDeletedAtIsNull(String categoriaTarifa);
 }

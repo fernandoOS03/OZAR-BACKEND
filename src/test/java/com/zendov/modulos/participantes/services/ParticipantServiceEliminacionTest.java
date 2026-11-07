@@ -86,6 +86,27 @@ class ParticipantServiceEliminacionTest {
     }
 
     @Test
+    void rechazaParticipanteConAbonosActivosRegistrados() {
+        UUID id = UUID.randomUUID();
+        TenantContext.setCurrentTenant("evento-tenant");
+        when(eventoRepository.findByTenantId("evento-tenant"))
+                .thenReturn(Optional.of(new com.zendov.modulos.eventos.entities.EventoEntity()));
+
+        com.zendov.modulos.pagos.entities.AccountPayEntity account = new com.zendov.modulos.pagos.entities.AccountPayEntity();
+        account.setTotalAbonado(new java.math.BigDecimal("50.00"));
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(id);
+        participante.setAccountPay(account);
+
+        when(participantRepository.findById(id)).thenReturn(Optional.of(participante));
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> service.eliminarParticipante(id));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "No se puede eliminar un participante con abonos activos registrados. Anule primero sus transacciones.",
+                ex.getMessage());
+    }
+
+    @Test
     void marcaEliminacionSinBorrarFisicamente() {
         UUID id = UUID.randomUUID();
         ParticipantsEntity participante = new ParticipantsEntity();

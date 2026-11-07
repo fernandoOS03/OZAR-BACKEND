@@ -348,4 +348,77 @@ class ParticipantServiceValidacionDinamicaTest {
 
         assertDoesNotThrow(() -> validar(respuestas, padre, hijo));
     }
+
+    @Test
+    void fechaHoraValidaYFormatoInvalido() throws Exception {
+        FormularioCampoEntity campoDateTime = campo("fecha_llegada", TipoCampoEnum.DATETIME, true, null, null);
+
+        Map<String, Object> ok = new HashMap<>();
+        ok.put("fecha_llegada", "2026-11-01T14:30");
+        assertDoesNotThrow(() -> validar(ok, campoDateTime));
+
+        Map<String, Object> invalida = new HashMap<>();
+        invalida.put("fecha_llegada", "fecha-invalida");
+        assertThrows(BadRequestException.class, () -> validar(invalida, campoDateTime));
+    }
+
+    @Test
+    void rangoFechaValidoYValidacionCronologica() throws Exception {
+        FormularioCampoEntity campoRango = campo("rango_viaje", TipoCampoEnum.DATE_RANGE, true, null, null);
+
+        Map<String, Object> ok = new HashMap<>();
+        ok.put("rango_viaje", Map.of("inicio", "2026-11-01", "fin", "2026-11-05"));
+        assertDoesNotThrow(() -> validar(ok, campoRango));
+
+        Map<String, Object> okConHora = new HashMap<>();
+        okConHora.put("rango_viaje", Map.of("inicio", "2026-11-01T10:00", "fin", "2026-11-05T18:00"));
+        assertDoesNotThrow(() -> validar(okConHora, campoRango));
+
+        Map<String, Object> invertido = new HashMap<>();
+        invertido.put("rango_viaje", Map.of("inicio", "2026-11-05", "fin", "2026-11-01"));
+        assertThrows(BadRequestException.class, () -> validar(invertido, campoRango));
+
+        Map<String, Object> incompleto = new HashMap<>();
+        incompleto.put("rango_viaje", Map.of("inicio", "2026-11-01"));
+        assertThrows(BadRequestException.class, () -> validar(incompleto, campoRango));
+    }
+
+    @Test
+    void respuestaCondicionalConSubPreguntaPorOpcionPermitidaYRequerida() throws Exception {
+        String reglasJson = """
+            {
+                "configuracionCondicion": {
+                    "condicionesPorOpcion": {
+                        "Vegetariano": {
+                            "labelPregunta": "¿Cuál alergia?",
+                            "tipoRespuesta": "text",
+                            "requerido": true
+                        },
+                        "Estándar": {
+                            "tipoRespuesta": "none"
+                        }
+                    }
+                }
+            }
+        """;
+        FormularioCampoEntity campoMenu = campo("menu_opcion", TipoCampoEnum.SELECT, true, List.of("Vegetariano", "Estándar"), reglasJson);
+
+        // Caso 1: Vegetariano con sub-respuesta provista -> OK
+        Map<String, Object> respOk = new HashMap<>();
+        respOk.put("menu_opcion", "Vegetariano");
+        respOk.put("menu_opcion_adicional", "Gluten");
+        assertDoesNotThrow(() -> validar(respOk, campoMenu));
+
+        // Caso 2: Vegetariano sin sub-respuesta (requerida) -> Falla
+        Map<String, Object> respFalta = new HashMap<>();
+        respFalta.put("menu_opcion", "Vegetariano");
+        assertThrows(BadRequestException.class, () -> validar(respFalta, campoMenu));
+
+        // Caso 3: Estándar con residuo adicional -> Se sanitiza automáticamente
+        Map<String, Object> respEstandar = new HashMap<>();
+        respEstandar.put("menu_opcion", "Estándar");
+        respEstandar.put("menu_opcion_adicional", "Dato residual");
+        validar(respEstandar, campoMenu);
+        org.junit.jupiter.api.Assertions.assertFalse(respEstandar.containsKey("menu_opcion_adicional"));
+    }
 }
