@@ -27,7 +27,7 @@ import com.zendov.core.security.jwt.JwtFilter;
 @EnableMethodSecurity(prePostEnabled = true)
 public class SecurityConfig {
 
-	@Value("${cors.allowed-origins:http://localhost:3000,http://localhost:5173}")
+	@Value("${cors.allowed-origins}")
 	private List<String> corsAllowedOrigins;
 
 	@Value("${SWAGGER_ENABLED:false}")
@@ -37,10 +37,10 @@ public class SecurityConfig {
 	// Seguridad y Cadena de Filtros
 	// ==========================================================
 	@Bean
-	public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtFilter jwtFilter, TenantFilter tenantFilter)
-			throws Exception {
+	public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtFilter jwtFilter, TenantFilter tenantFilter,
+			CorsConfigurationSource corsConfigurationSource) throws Exception {
 		http
-				.cors(cors -> cors.configurationSource(corsConfigurationSource()))
+				.cors(cors -> cors.configurationSource(corsConfigurationSource))
 				.csrf(csrf -> csrf.disable())
 				.authorizeHttpRequests(auth -> {
 					// 1. Preflight OPTIONS y Health Check
@@ -149,16 +149,23 @@ public class SecurityConfig {
 	public CorsConfigurationSource corsConfigurationSource() {
 		CorsConfiguration configuration = new CorsConfiguration();
 
-		// Prohibir wildcard '*' cuando allowCredentials(true) está activo
-		List<String> origins = (corsAllowedOrigins == null || corsAllowedOrigins.isEmpty())
-				? List.of("http://localhost:3000", "http://localhost:5173")
-				: corsAllowedOrigins.stream().filter(o -> !o.trim().equals("*")).toList();
+		List<String> origins = corsAllowedOrigins == null
+				? List.of()
+				: corsAllowedOrigins.stream().map(String::trim).filter(o -> !o.isEmpty()).toList();
 
 		if (origins.isEmpty()) {
-			origins = List.of("http://localhost:3000", "http://localhost:5173");
+			throw new IllegalStateException(
+					"cors.allowed-origins está vacío. Define CORS_ALLOWED_ORIGINS con orígenes concretos (ej: http://localhost:5173).");
 		}
 
-		configuration.setAllowedOrigins(origins);
+		// '*' es inválido en setAllowedOrigins con allowCredentials(true);
+		// allowedOriginPatterns lo admite explícitamente (AUTH-14)
+		if (origins.contains("*")) {
+			configuration.setAllowedOriginPatterns(origins);
+		} else {
+			configuration.setAllowedOrigins(origins);
+		}
+
 		configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
 		configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Tenant-ID", "Accept", "X-Internal-Migration-Key"));
 		configuration.setExposedHeaders(List.of("Authorization", "Retry-After"));
