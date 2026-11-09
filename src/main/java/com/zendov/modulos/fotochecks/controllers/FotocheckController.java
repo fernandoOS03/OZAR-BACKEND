@@ -1,10 +1,12 @@
 package com.zendov.modulos.fotochecks.controllers;
 
 import com.zendov.core.security.annotations.RequiresModule;
+import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.fotochecks.dtos.FotocheckExportRequestDTO;
 import com.zendov.modulos.fotochecks.services.FotocheckService;
 import com.zendov.shared.enums.ModuloEnum;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -24,15 +26,25 @@ import java.util.UUID;
 public class FotocheckController {
 
     private final FotocheckService fotocheckService;
+    private final TenantOwnershipGuard tenantOwnershipGuard;
+
+    @Autowired
+    public FotocheckController(FotocheckService fotocheckService, TenantOwnershipGuard tenantOwnershipGuard) {
+        this.fotocheckService = fotocheckService;
+        this.tenantOwnershipGuard = tenantOwnershipGuard;
+    }
 
     public FotocheckController(FotocheckService fotocheckService) {
-        this.fotocheckService = fotocheckService;
+        this(fotocheckService, null);
     }
 
     @PostMapping("/{eventId}/fotochecks/export")
     public ResponseEntity<byte[]> exportar(
             @PathVariable UUID eventId,
             @Valid @RequestBody FotocheckExportRequestDTO request) {
+        if (tenantOwnershipGuard != null) {
+            tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventId);
+        }
         byte[] pdf = fotocheckService.generarPdf(eventId, request);
 
         HttpHeaders headers = new HttpHeaders();

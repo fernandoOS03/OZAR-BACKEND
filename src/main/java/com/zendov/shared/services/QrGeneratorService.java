@@ -101,6 +101,10 @@ public class QrGeneratorService {
      * @param dimension Tamaño en píxeles del QR; si es 0 o negativo usa 300px
      * @return Data URI {@code data:image/png;base64,...}
      */
+    public String generateQrBase64(String content, int width, int height) {
+        return generarQrBase64DataUri(content, Math.max(width, height));
+    }
+
     public String generarQrBase64DataUri(String contenido, int dimension) {
         byte[] pngBytes = generarQrPng(contenido, dimension);
         return "data:image/png;base64," + Base64.getEncoder().encodeToString(pngBytes);

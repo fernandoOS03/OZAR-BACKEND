@@ -6,6 +6,12 @@ import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import java.util.Set;
+import java.util.ArrayList;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.zendov.core.exceptions.BadRequestException;
@@ -51,7 +57,17 @@ public class ViajeService {
     private final TenantOwnershipGuard tenantOwnershipGuard;
 
     public void validarTransporte(ViajeData dto) {
-        if (dto == null || dto.tipoTransporte() == null) {
+        if (dto == null) {
+            return;
+        }
+
+        if (dto.boletoUrl() != null && !dto.boletoUrl().isBlank()) {
+            if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(dto.boletoUrl())) {
+                throw new BadRequestException("La URL del boleto no es válida o no pertenece al dominio autorizado");
+            }
+        }
+
+        if (dto.tipoTransporte() == null) {
             return;
         }
 
@@ -63,29 +79,73 @@ public class ViajeService {
         validador.validar(dto);
     }
 
+        private static final Set<String> PROPIEDADES_ORDENABLES = Set.of(
+            "id",
+            "codigoViaje",
+            "estadoGeneral",
+            "estadoTransporte",
+            "fechaRegistro",
+            "createdAt",
+            "updatedAt"
+    );
+
+    private Sort sanitizeSort(Sort sort) {
+        if (sort == null || sort.isUnsorted()) {
+            return Sort.by(Sort.Direction.ASC, "createdAt");
+        }
+        List<Sort.Order> ordenesValidos = new ArrayList<>();
+        for (Sort.Order order : sort) {
+            if (PROPIEDADES_ORDENABLES.contains(order.getProperty())) {
+                ordenesValidos.add(order);
+            }
+        }
+        if (ordenesValidos.isEmpty()) {
+            return Sort.by(Sort.Direction.ASC, "createdAt");
+        }
+        return Sort.by(ordenesValidos);
+    }
+
+    private ViajeAdminDTO mapToViajeAdminDTO(ParticipantsEntity p) {
+        TravelInformationEntity t = p.getTravelInformation();
+        return new ViajeAdminDTO(
+                p.getId(),
+                p.getNombreCompleto(),
+                p.getNroDocumento(),
+                p.getCodigoViaje(),
+                t != null ? t.getTipoTransporte() : null,
+                t != null ? t.getEmpresaTransporte() : null,
+                t != null ? t.getNroVuelo() : null,
+                t != null ? t.getLugarLlegada() : null,
+                t != null ? t.getFechaLlegada() : null,
+                t != null ? t.getFechaIda() : null,
+                p.getEstadoTransporte(),
+                t != null ? t.getBoletoUrl() : null
+        );
+    }
+
     @Transactional(readOnly = true)
     public List<ViajeAdminDTO> listarViajes() {
         tenantOwnershipGuard.assertCurrentUserOwnsTenant(TenantContext.getCurrentTenant());
         List<ParticipantsEntity> participantes = participantRepository.findAllWithRelations();
+        if (participantes.size() > 100) {
+            participantes = participantes.subList(0, 100);
+        }
         return participantes.stream()
-                .map(p -> {
-                    TravelInformationEntity t = p.getTravelInformation();
-                    return new ViajeAdminDTO(
-                            p.getId(),
-                            p.getNombreCompleto(),
-                            p.getNroDocumento(),
-                            p.getCodigoViaje(),
-                            t != null ? t.getTipoTransporte() : null,
-                            t != null ? t.getEmpresaTransporte() : null,
-                            t != null ? t.getNroVuelo() : null,
-                            t != null ? t.getLugarLlegada() : null,
-                            t != null ? t.getFechaLlegada() : null,
-                            t != null ? t.getFechaIda() : null,
-                            p.getEstadoTransporte(),
-                            t != null ? t.getBoletoUrl() : null
-                    );
-                })
+                .map(this::mapToViajeAdminDTO)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ViajeAdminDTO> listarViajesPaginado(Pageable pageable) {
+        tenantOwnershipGuard.assertCurrentUserOwnsTenant(TenantContext.getCurrentTenant());
+        int maxPageSize = (pageable != null && pageable.getPageSize() > 0)
+                ? Math.min(pageable.getPageSize(), 100)
+                : 100;
+        int pageNumber = pageable != null ? pageable.getPageNumber() : 0;
+        Sort sort = pageable != null ? sanitizeSort(pageable.getSort()) : Sort.by(Sort.Direction.ASC, "createdAt");
+        Pageable bounded = PageRequest.of(pageNumber, maxPageSize, sort);
+        return participantRepository.findAllWithTravelInformation(bounded)
+                .map(this::mapToViajeAdminDTO);
     }
 
     @Transactional(readOnly = true)

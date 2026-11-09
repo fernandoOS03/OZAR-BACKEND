@@ -193,6 +193,7 @@ class ConnectionPoolSearchPathIsolationTest {
 
         // Mocks de EntityManager para que agregarResumen() y demás agregaciones de ReportesService no lancen NPE
         lenient().when(entityManager.createQuery(anyString())).thenReturn(mockQuery);
+        lenient().when(entityManager.createNativeQuery(anyString())).thenReturn(mockQuery);
         lenient().when(mockQuery.getSingleResult()).thenReturn(0L);
         lenient().when(mockQuery.getResultList()).thenReturn(Collections.emptyList());
         lenient().when(formularioCampoRepository.findAllByOrderByOrdenAsc()).thenReturn(Collections.emptyList());

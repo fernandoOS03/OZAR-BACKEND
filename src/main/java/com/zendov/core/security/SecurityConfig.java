@@ -45,7 +45,7 @@ public class SecurityConfig {
 				.authorizeHttpRequests(auth -> {
 					// 1. Preflight OPTIONS y Health Check
 					auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
-					auth.requestMatchers(HttpMethod.GET, "/api/v1/health", "/health").permitAll();
+					auth.requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll();
 
 					// 2. Swagger condicional según entorno (LEAK-07)
 					if (swaggerEnabled) {
@@ -60,10 +60,8 @@ public class SecurityConfig {
 					// 3. Autenticación pública acotada (AUTH-02)
 					auth.requestMatchers(HttpMethod.POST,
 							"/api/v1/auth/login",
-							"/auth/login",
-							"/auth",
-							"/api/v1/auth/logout",
-							"/auth/logout"
+							"/api/v1/auth",
+							"/api/v1/auth/logout"
 					).permitAll();
 					auth.requestMatchers(HttpMethod.POST, "/api/v1/scanner/auth").permitAll();
 
@@ -77,19 +75,20 @@ public class SecurityConfig {
 							"/api/v1/viaje/verificar"
 					).permitAll();
 					auth.requestMatchers(HttpMethod.PATCH,
-							"/api/v1/participantes/viaje/**",
-							"/api/v1/viajes/**",
-							"/api/v1/viaje/**"
+							"/api/v1/viajes/{id}",
+							"/api/v1/viaje/{id}",
+							"/api/v1/participantes/viaje/{id}"
 					).permitAll();
 					auth.requestMatchers(HttpMethod.GET, "/api/v1/eventos/slug/**").permitAll();
 					auth.requestMatchers("/api/v1/catalogos/**").permitAll();
 
 					// 5. Migraciones de infraestructura (AUTH-08, TENANT-04)
-					auth.requestMatchers("/api/v1/admin/migrations/**").permitAll();
+					// Retirado del servicio HTTP público anónimo. Queda bajo /api/v1/admin/** (SCOPE_USER + clave interna)
+					// o ejecutable como Job / pipeline CLI.
 
 					// 6. Rutas autorizadas para Staff Scanner (SCOPE_STAFF y SCOPE_USER)
 					auth.requestMatchers(HttpMethod.POST, "/api/v1/scanner/escaneos/**").hasAnyAuthority("SCOPE_STAFF", "SCOPE_USER");
-					auth.requestMatchers("/api/v1/sync/**", "/sync/**").hasAnyAuthority("SCOPE_STAFF", "SCOPE_USER");
+					auth.requestMatchers("/api/v1/scanner/sync/**", "/sync/**").hasAnyAuthority("SCOPE_STAFF", "SCOPE_USER");
 
 					// 7. Rutas restringidas exclusivamente para Usuarios de plataforma (SCOPE_USER)
 					// Tokens STAFF intentando acceder aquí reciben 403 Forbidden
@@ -102,7 +101,7 @@ public class SecurityConfig {
 					auth.requestMatchers("/api/v1/scanner/beneficios/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/scanner/eventos/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/admin/**").hasAuthority("SCOPE_USER");
-					auth.requestMatchers("/api/v1/auth/me", "/auth/me").hasAuthority("SCOPE_USER");
+					auth.requestMatchers("/api/v1/auth/me").hasAuthority("SCOPE_USER");
 
 					// 8. Cualquier otra petición autenticada requiere SCOPE_USER
 					auth.anyRequest().hasAuthority("SCOPE_USER");

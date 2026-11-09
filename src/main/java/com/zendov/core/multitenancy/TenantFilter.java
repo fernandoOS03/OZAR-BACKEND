@@ -19,6 +19,7 @@ import com.zendov.core.security.guards.TenantOwnershipGuard;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -32,6 +33,8 @@ public class TenantFilter extends OncePerRequestFilter {
 
     private static final String TENANT_HEADER = "X-Tenant-ID";
     private static final String ERROR_FORBIDDEN_JSON = "{\"error\": \"Tenant inválido o no autorizado\"}";
+
+    private static final Pattern FOTOCHECKS_EXPORT_PATTERN = Pattern.compile("^/(?:api/v1/eventos|api/tickets/events)/([0-9a-fA-F\\-]{36})/fotochecks/export.*$");
 
     private final JdbcTemplate jdbcTemplate;
     private final TenantMigrationService tenantMigrationService;
@@ -193,6 +196,10 @@ public class TenantFilter extends OncePerRequestFilter {
         if (tenantHeader != null && !tenantHeader.isBlank()) {
             return tenantHeader.trim();
         }
+        Matcher fotocheckMatcher = FOTOCHECKS_EXPORT_PATTERN.matcher(request.getRequestURI());
+        if (fotocheckMatcher.matches()) {
+            return fotocheckMatcher.group(1);
+        }
         String paramEvento = request.getParameter("evento");
         if (paramEvento != null && !paramEvento.isBlank()) {
             return paramEvento.trim();
@@ -220,6 +227,9 @@ public class TenantFilter extends OncePerRequestFilter {
         if (tenantOwnershipGuard != null) {
             tenantOwnershipGuard.evictByTenant(key);
         }
+        if (tenantMigrationService != null) {
+            tenantMigrationService.evictTenant(key);
+        }
     }
 
     public void evictAll() {
@@ -228,6 +238,9 @@ public class TenantFilter extends OncePerRequestFilter {
         }
         if (tenantOwnershipGuard != null) {
             tenantOwnershipGuard.evictAll();
+        }
+        if (tenantMigrationService != null) {
+            tenantMigrationService.evictAll();
         }
     }
 
@@ -266,7 +279,7 @@ public class TenantFilter extends OncePerRequestFilter {
         return !results.isEmpty() ? results.get(0) : null;
     }
 
-        // C-02: Lista cerrada de (metodo, ruta)
+    // C-02: Lista cerrada de (metodo, ruta)
     private static final Set<String> PUBLICAS = Set.of(
             "POST /api/v1/participantes",
             "GET /api/v1/formularios/campos",
@@ -296,6 +309,9 @@ public class TenantFilter extends OncePerRequestFilter {
     }
 
     private boolean isGlobalPublicPath(String uri) {
+        if (uri != null && uri.contains("/fotochecks/export")) {
+            return false;
+        }
         return uri.startsWith("/api/v1/eventos")
                 || uri.startsWith("/api/v1/admin/eventos")
                 || uri.startsWith("/api/v1/usuarios")

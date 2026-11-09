@@ -298,6 +298,7 @@ class SecurityAppSecIntegrationTest {
 
         assertEquals(HttpStatus.NO_CONTENT, resultado.getStatusCode());
         assertEquals("hash-nuevo", usuario.getPassword());
+        assertEquals(2, usuario.getTokenVersion(), "tokenVersion debe incrementarse para revocar sesiones previas");
         verify(userRepository).save(usuario);
         assertTrue(jwtDenylistService.isRevoked(jti), "El token usado para el cambio debe quedar revocado");
         String cookie = response.getHeader(HttpHeaders.SET_COOKIE);

@@ -22,10 +22,13 @@ spring.flyway.default-schema=public
 # Configuración de Flyway para los esquemas de tenants
 multitenancy.tenant.migration-locations=classpath:db/migration/tenants
 
-# Cloudinary
-cloudinary.cloud-name=${CLOUDINARY_CLOUD_NAME:your_cloudinary_cloud_name}
-cloudinary.api-key=${CLOUDINARY_API_KEY:your_cloudinary_api_key}
-cloudinary.api-secret=${CLOUDINARY_API_SECRET:your_cloudinary_api_secret}
+# Cloudflare R2 Almacenamiento
+cloudflare.r2.bucket-name=${CLOUDFLARE_R2_BUCKET_NAME:your_r2_bucket_name}
+cloudflare.r2.account-id=${CLOUDFLARE_R2_ACCOUNT_ID:your_r2_account_id}
+cloudflare.r2.access-key=${CLOUDFLARE_R2_ACCESS_KEY:your_r2_access_key}
+cloudflare.r2.secret-key=${CLOUDFLARE_R2_SECRET_KEY:your_r2_secret_key}
+cloudflare.r2.endpoint=${CLOUDFLARE_R2_ENDPOINT:https://your_account_id.r2.cloudflarestorage.com}
+cloudflare.r2.public-url=${CLOUDFLARE_PUBLIC_URL:https://pub-your_hash.r2.dev}
 
 # Multipart
 spring.servlet.multipart.max-file-size=10MB

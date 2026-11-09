@@ -13,6 +13,8 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -23,6 +25,7 @@ class JwtFilterAndDenylistTest {
 
     private JwtUtil jwtUtil;
     private JwtDenylistService jwtDenylistService;
+    private UserSessionService mockUserSessionService;
     private JwtFilter jwtFilter;
     private JdbcTemplate mockJdbcTemplate;
     private FilterChain filterChain;
@@ -31,15 +34,19 @@ class JwtFilterAndDenylistTest {
     void setUp() {
         jwtUtil = new JwtUtil();
         ReflectionTestUtils.setField(jwtUtil, "CLAVE_SECRETA", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
-        ReflectionTestUtils.setField(jwtUtil, "expirationMs", 3600000L);
+        ReflectionTestUtils.setField(jwtUtil, "expirationMs", 86400000L);
         jwtUtil.init();
 
         mockJdbcTemplate = mock(JdbcTemplate.class);
         jwtDenylistService = new JwtDenylistService(mockJdbcTemplate);
 
+        mockUserSessionService = mock(UserSessionService.class);
+        when(mockUserSessionService.isTokenVersionValid(any(UUID.class), any())).thenReturn(true);
+
         jwtFilter = new JwtFilter();
         ReflectionTestUtils.setField(jwtFilter, "jwtUtil", jwtUtil);
         ReflectionTestUtils.setField(jwtFilter, "jwtDenylistService", jwtDenylistService);
+        ReflectionTestUtils.setField(jwtFilter, "userSessionService", mockUserSessionService);
 
         filterChain = mock(FilterChain.class);
         SecurityContextHolder.clearContext();
@@ -51,24 +58,31 @@ class JwtFilterAndDenylistTest {
     }
 
     @Test
-    @DisplayName("JwtDenylistService: Cachea resultado de DB y actualiza en revoke")
+    @DisplayName("JwtDenylistService: No cachea FALSE de 10 min y cachea TRUE para evitar inconsistencia multinodo (M-16)")
     void testDenylistCache() {
         String jti = UUID.randomUUID().toString();
         when(mockJdbcTemplate.queryForObject(anyString(), eq(Boolean.class), eq(jti))).thenReturn(Boolean.FALSE);
 
-        // Primer consulta -> ejecuta query
+        // Primer consulta -> ejecuta query (retorna false)
         assertFalse(jwtDenylistService.isRevoked(jti));
         verify(mockJdbcTemplate, times(1)).queryForObject(anyString(), eq(Boolean.class), eq(jti));
 
-        // Segunda consulta -> responde de caché de Caffeine
+        // Segunda consulta -> no cachea false para permitir revocaciones en otras réplicas (M-16)
         assertFalse(jwtDenylistService.isRevoked(jti));
-        verify(mockJdbcTemplate, times(1)).queryForObject(anyString(), eq(Boolean.class), eq(jti));
+        verify(mockJdbcTemplate, times(2)).queryForObject(anyString(), eq(Boolean.class), eq(jti));
 
-        // Revocar token -> actualiza caché en memoria
+        // Revocar token -> actualiza caché en memoria con TRUE
         jwtDenylistService.revoke(jti, System.currentTimeMillis() + 60000);
         assertTrue(jwtDenylistService.isRevoked(jti));
         // No debe haber consultado a la BD de nuevo porque el valor en caché fue puesto a TRUE
-        verify(mockJdbcTemplate, times(1)).queryForObject(anyString(), eq(Boolean.class), eq(jti));
+        verify(mockJdbcTemplate, times(2)).queryForObject(anyString(), eq(Boolean.class), eq(jti));
+
+        // Consulta de token ya revocado en BD -> almacena TRUE en caché y la siguiente llamada usa caché
+        String jtiRevocadoBd = UUID.randomUUID().toString();
+        when(mockJdbcTemplate.queryForObject(anyString(), eq(Boolean.class), eq(jtiRevocadoBd))).thenReturn(Boolean.TRUE);
+        assertTrue(jwtDenylistService.isRevoked(jtiRevocadoBd));
+        assertTrue(jwtDenylistService.isRevoked(jtiRevocadoBd));
+        verify(mockJdbcTemplate, times(1)).queryForObject(anyString(), eq(Boolean.class), eq(jtiRevocadoBd));
     }
 
     @Test
@@ -94,8 +108,8 @@ class JwtFilterAndDenylistTest {
     }
 
     @Test
-    @DisplayName("JwtFilter: Token revocado devuelve 401 SESSION_EXPIRED y corta la cadena")
-    void testRevokedTokenReturns401() throws Exception {
+    @DisplayName("JwtFilter: Token revocado deja contexto anónimo y continúa cadena para rutas permitAll (B-01, M-16)")
+    void testRevokedTokenAllowsChainAsAnonymous() throws Exception {
         String token = jwtUtil.generarToken("test@example.com");
         String jti = jwtUtil.obtenerDatos(token).getId();
 
@@ -107,27 +121,50 @@ class JwtFilterAndDenylistTest {
 
         jwtFilter.doFilter(request, response, filterChain);
 
-        verify(filterChain, never()).doFilter(any(), any());
-        assertEquals(401, response.getStatus());
-        assertEquals("application/json;charset=UTF-8", response.getContentType());
-        assertTrue(response.getContentAsString().contains("SESSION_EXPIRED"));
-        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        // B-01: Continúa la cadena como anónimo (Spring Security decidirá según permitAll o authenticated)
+        verify(filterChain, times(1)).doFilter(request, response);
+        assertNull(SecurityContextHolder.getContext().getAuthentication(),
+                "JwtFilter no debe establecer autenticación para un token revocado");
     }
 
     @Test
-    @DisplayName("JwtFilter: JwtException devuelve 401 SESSION_EXPIRED y corta la cadena")
-    void testInvalidTokenReturns401() throws Exception {
+    @DisplayName("JwtFilter: JwtException deja contexto anónimo y continúa cadena (B-01)")
+    void testInvalidTokenAllowsChainAsAnonymous() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer token-invalido-corrupto");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         jwtFilter.doFilter(request, response, filterChain);
 
-        verify(filterChain, never()).doFilter(any(), any());
-        assertEquals(401, response.getStatus());
-        assertEquals("application/json;charset=UTF-8", response.getContentType());
-        assertTrue(response.getContentAsString().contains("SESSION_EXPIRED"));
-        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        // B-01: Continúa la cadena como anónimo
+        verify(filterChain, times(1)).doFilter(request, response);
+        assertNull(SecurityContextHolder.getContext().getAuthentication(),
+                "JwtFilter no debe establecer autenticación para un token malformado");
+    }
+
+    @Test
+    @DisplayName("JwtFilter: Token con token_version obsoleto es rechazado (M-16)")
+    void testObsoleteTokenVersionRejected() throws Exception {
+        UUID userId = UUID.randomUUID();
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("userId", userId.toString());
+        claims.put("token_type", "USER");
+        claims.put("tv", 1); // Versión 1 en el token
+
+        String token = jwtUtil.generarToken("user@test.com", claims);
+
+        // Usuario cambió de contraseña -> versión activa en BD es 2
+        when(mockUserSessionService.isTokenVersionValid(eq(userId), eq(1))).thenReturn(false);
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer " + token);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        jwtFilter.doFilter(request, response, filterChain);
+
+        verify(filterChain, times(1)).doFilter(request, response);
+        assertNull(SecurityContextHolder.getContext().getAuthentication(),
+                "No debe autenticarse un token con token_version anterior al actual");
     }
 
     @Test

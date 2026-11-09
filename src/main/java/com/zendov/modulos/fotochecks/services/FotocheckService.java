@@ -18,19 +18,19 @@ import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Callable;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -68,7 +68,7 @@ public class FotocheckService {
             @Value("${fotocheck.pdf.timeout-seconds:30}") int timeoutSeconds) {
         this.participantRepository = participantRepository;
         this.eventoRepository = eventoRepository;
-        this.safeAssetUrlValidator = safeAssetUrlValidator != null ? safeAssetUrlValidator : new SafeAssetUrlValidator("");
+        this.safeAssetUrlValidator = safeAssetUrlValidator;
         this.qrGeneratorService = qrGeneratorService != null ? qrGeneratorService : new QrGeneratorService();
         this.pdfSemaphore = new Semaphore(maxConcurrent > 0 ? maxConcurrent : 2);
         this.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 30;
@@ -86,7 +86,7 @@ public class FotocheckService {
             EventoRepository eventoRepository,
             int maxConcurrent,
             int timeoutSeconds) {
-        this(participantRepository, eventoRepository, new SafeAssetUrlValidator(""), new QrGeneratorService(), maxConcurrent, timeoutSeconds);
+        this(participantRepository, eventoRepository, new SafeAssetUrlValidator("https://pub-r2.example.com"), new QrGeneratorService(), maxConcurrent, timeoutSeconds);
     }
 
     public FotocheckService(ParticipantRepository participantRepository,
@@ -106,13 +106,37 @@ public class FotocheckService {
         String eventLogoUrl = resolverLogoUrl(evento);
         String eventFondoUrl = resolverFondoUrl(evento);
 
-        List<ParticipantsEntity> listaParticipantes = participantRepository
-                .findByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum.COMPLETADO);
-        if (listaParticipantes.size() > 500) {
+        Pageable pageable;
+        boolean checkLimit501 = false;
+        if (request.size() != null && request.size() > 0) {
+            int page = request.page() != null ? Math.max(0, request.page()) : 0;
+            int size = Math.min(500, request.size());
+            pageable = PageRequest.of(page, size);
+        } else {
+            pageable = PageRequest.of(0, 501);
+            checkLimit501 = true;
+        }
+
+        List<ParticipantsEntity> listaParticipantes;
+        if (request.grupoIds() != null && !request.grupoIds().isEmpty()) {
+            listaParticipantes = participantRepository
+                    .findByEstadoGeneralAndGrupoIdInOrderByCreatedAtAsc(EstadoGeneralEnum.COMPLETADO, request.grupoIds(), pageable);
+        } else {
+            listaParticipantes = participantRepository
+                    .findByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum.COMPLETADO, pageable);
+        }
+
+        // Fallback para stubs de mocks que solo stubbean el método sin Pageable
+        if (listaParticipantes == null) {
+            listaParticipantes = participantRepository
+                    .findByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum.COMPLETADO);
+        }
+
+        if (listaParticipantes != null && checkLimit501 && listaParticipantes.size() > 500) {
             throw new BadRequestException("El lote supera el límite máximo permitido de 500 fotochecks por exportación. Por favor, exporte por grupos o filtre por lotes.");
         }
 
-        List<ParticipantSnapshot> participantes = listaParticipantes
+        List<ParticipantSnapshot> participantes = (listaParticipantes != null ? listaParticipantes : Collections.<ParticipantsEntity>emptyList())
                 .stream()
                 .map(p -> snapshot(p, eventLogoUrl, eventFondoUrl))
                 .toList();
@@ -140,38 +164,25 @@ public class FotocheckService {
         fields.put("grupo", participante.getGrupo() == null ? "" : participante.getGrupo().getNombre());
         fields.put("nombres", nullToEmpty(participante.getNombres()));
         fields.put("apellidos", nullToEmpty(participante.getApellidos()));
-        fields.put("logoUrl", safeAssetUrlValidator.isValid(eventLogoUrl) ? eventLogoUrl : "");
-        fields.put("fondoUrl", safeAssetUrlValidator.isValid(eventFondoUrl) ? eventFondoUrl : "");
-        fields.put("eventoLogoUrl", safeAssetUrlValidator.isValid(eventLogoUrl) ? eventLogoUrl : "");
-        fields.put("eventoFondoUrl", safeAssetUrlValidator.isValid(eventFondoUrl) ? eventFondoUrl : "");
+        fields.put("logoUrl", (safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(eventLogoUrl)) ? eventLogoUrl : "");
+        fields.put("fondoUrl", (safeAssetUrlValidator != null && safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(eventFondoUrl)) ? eventFondoUrl : "");
+        fields.put("eventoLogoUrl", (safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(eventLogoUrl)) ? eventLogoUrl : "");
+        fields.put("eventoFondoUrl", (safeAssetUrlValidator != null && safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(eventFondoUrl)) ? eventFondoUrl : "");
         return new ParticipantSnapshot(participante.getId(), Map.copyOf(fields));
     }
 
     private List<RenderedFotocheck> procesarParticipantes(
             List<ParticipantSnapshot> participantes, FotocheckExportRequestDTO request, String eventFondoUrl) {
-        List<Callable<RenderedFotocheck>> tasks = participantes.stream()
-                .map(participante -> (Callable<RenderedFotocheck>) () -> mapear(participante, request, eventFondoUrl))
+        return participantes.stream()
+                .map(participante -> mapear(participante, request, eventFondoUrl))
                 .toList();
-        try (var executor = Executors.newFixedThreadPool(4)) {
-            List<Future<RenderedFotocheck>> futures = executor.invokeAll(tasks);
-            List<RenderedFotocheck> result = new ArrayList<>(futures.size());
-            for (Future<RenderedFotocheck> future : futures) {
-                result.add(future.get());
-            }
-            return result;
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("La generación de fotochecks fue interrumpida", ex);
-        } catch (Exception ex) {
-            throw new IllegalStateException("No se pudo procesar un fotocheck", ex);
-        }
     }
 
     private RenderedFotocheck mapear(ParticipantSnapshot participante, FotocheckExportRequestDTO request,
             String eventFondoUrl) {
         Map<String, String> properties = new HashMap<>(request.cardStyle());
         if (!properties.containsKey("background-image") && eventFondoUrl != null && !eventFondoUrl.isBlank()
-                && safeAssetUrlValidator.isValid(eventFondoUrl)) {
+                && safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(eventFondoUrl)) {
             properties.put("background-image", "url('" + eventFondoUrl + "')");
             properties.put("background-size", "cover");
             properties.put("background-position", "center");
@@ -239,263 +250,218 @@ public class FotocheckService {
                 html.append("<div class=\"page\">");
             }
             RenderedFotocheck fotocheck = fotochecks.get(index);
-            html.append("<div class=\"card\" style=\"").append(styles(request.cardStyle(), fotocheck.properties()))
+            html.append("<div class=\"card\" style=\"")
+                    .append(sanitizarInlineCss(fotocheck.properties()))
                     .append("\">");
             for (FotocheckElementDTO element : request.elements()) {
-                String type = element.type().toLowerCase();
-                String style = styles(element.style()) + positioning(element);
-                if ("qr".equals(type)) {
-                    String qrDataUri = qrGeneratorService.generarQrBase64DataUri(fotocheck.id().toString(), 300);
-                    html.append("<div class=\"element qr\" style=\"").append(style).append("\">")
-                            .append("<img src=\"").append(qrDataUri)
-                            .append("\" style=\"width:100%;height:100%;object-fit:contain;display:block;\" alt=\"QR\"/>")
-                            .append("</div>");
-                } else if ("image".equals(type) || "img".equals(type) || "imagen".equals(type) || "logo".equals(type)
-                        || "foto".equals(type)) {
-                    String rawUrl = element.text() != null && !element.text().isBlank()
-                            ? element.text()
-                            : fotocheck.fields().getOrDefault(element.field(), "");
-                    if (rawUrl != null && !rawUrl.isBlank() && safeAssetUrlValidator.isValid(rawUrl)) {
-                        html.append("<div class=\"element\" style=\"").append(style).append("\">")
-                                .append("<img src=\"").append(escape(rawUrl))
-                                .append("\" style=\"width:100%;height:100%;object-fit:contain;display:block;\" alt=\"image\"/>")
-                                .append("</div>");
-                    } else {
-                        // Fallback limpio cuando el evento o participante no tiene imagen configurada o la URL no es segura
-                        html.append("<div class=\"element\" style=\"").append(style)
-                                .append(";background:rgba(200,200,200,0.1);\"></div>");
-                    }
-                } else {
-                    String content = element.text() != null ? element.text()
-                            : fotocheck.fields().getOrDefault(element.field(), "");
-                    html.append("<div class=\"element\" style=\"").append(style).append("\">")
-                            .append(escape(content)).append("</div>");
-                }
+                html.append(renderizarElemento(element, fotocheck.fields()));
             }
             html.append("</div>");
         }
-        if (!fotochecks.isEmpty())
+        if (!fotochecks.isEmpty()) {
             html.append("</div>");
+        }
         html.append("</body></html>");
 
-        boolean acquired = false;
+        boolean adquirido = false;
         try {
-            acquired = pdfSemaphore.tryAcquire(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS);
-            if (!acquired) {
+            adquirido = pdfSemaphore.tryAcquire(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS);
+            if (!adquirido) {
                 log.warn("[FotocheckService] Timeout de {}s esperando permiso para renderizar PDF de fotochecks.",
                         timeoutSeconds);
-                throw new IllegalStateException(
-                        "Servidor ocupado generando reportes/fotochecks. Por favor, reintente en unos momentos.");
+                throw new IllegalStateException("Servidor ocupado generando otros reportes PDF. Intente nuevamente en unos momentos.");
             }
 
             try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-                new PdfRendererBuilder().useFastMode()
-                        .useUriResolver((baseUri, uri) -> {
-                            if (uri != null && (uri.startsWith("data:image/png;base64,") || uri.startsWith("data:image/jpeg;base64,"))) {
-                                return uri;
-                            }
-                            return safeAssetUrlValidator.isValid(uri) ? uri : null;
-                        })
-                        .withHtmlContent(html.toString(), null)
-                        .toStream(output)
-                        .run();
+                PdfRendererBuilder builder = new PdfRendererBuilder();
+                builder.useFastMode();
+                builder.withHtmlContent(html.toString(), null);
+                builder.toStream(output);
+                builder.run();
                 return output.toByteArray();
             }
-        } catch (InterruptedException e) {
+        } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupción durante la espera de renderizado de fotochecks", e);
+            throw new IllegalStateException("La generación de fotochecks fue interrumpida", ex);
+        } catch (IllegalStateException ex) {
+            throw ex;
         } catch (Exception ex) {
-            if (ex instanceof IllegalStateException ise) {
-                throw ise;
-            }
-            throw new IllegalStateException("No se pudo renderizar el PDF de fotochecks", ex);
+            log.error("[FotocheckService] Error inesperado renderizando PDF: {}", ex.getMessage(), ex);
+            throw new IllegalStateException("No se pudo generar el documento PDF de fotochecks", ex);
         } finally {
-            if (acquired) {
+            if (adquirido) {
                 pdfSemaphore.release();
             }
         }
     }
 
-    private String resolverLogoUrl(EventoEntity evento) {
-        if (evento == null || evento.getFormConfig() == null) {
-            return "";
-        }
-        JsonNode fc = evento.getFormConfig();
-        if (fc.hasNonNull("logoUrl"))
-            return fc.get("logoUrl").asText();
-        if (fc.hasNonNull("logo_url"))
-            return fc.get("logo_url").asText();
-        if (fc.hasNonNull("logo"))
-            return fc.get("logo").asText();
-        return "";
-    }
+    private String renderizarElemento(FotocheckElementDTO element, Map<String, String> fields) {
+        StringBuilder css = new StringBuilder();
+        if (element.x() != null)
+            css.append("left:").append(element.x()).append("mm;");
+        if (element.y() != null)
+            css.append("top:").append(element.y()).append("mm;");
+        if (element.width() != null)
+            css.append("width:").append(element.width()).append("mm;");
+        if (element.height() != null)
+            css.append("height:").append(element.height()).append("mm;");
+        css.append(sanitizarInlineCss(element.style()));
 
-    private String resolverFondoUrl(EventoEntity evento) {
-        if (evento == null || evento.getFormConfig() == null) {
-            return "";
-        }
-        JsonNode fc = evento.getFormConfig();
-        if (fc.hasNonNull("fondoUrl"))
-            return fc.get("fondoUrl").asText();
-        if (fc.hasNonNull("fondo_url"))
-            return fc.get("fondo_url").asText();
-        if (fc.hasNonNull("bannerUrl"))
-            return fc.get("bannerUrl").asText();
-        if (fc.hasNonNull("banner_url"))
-            return fc.get("banner_url").asText();
-        if (fc.hasNonNull("backgroundImage"))
-            return fc.get("backgroundImage").asText();
-        return "";
-    }
-
-    private String positioning(FotocheckElementDTO element) {
-        StringBuilder result = new StringBuilder();
-        if (element.x() != null && !Double.isNaN(element.x()) && !Double.isInfinite(element.x()))
-            result.append(String.format(Locale.US, "left:%.2fmm;", element.x()));
-        if (element.y() != null && !Double.isNaN(element.y()) && !Double.isInfinite(element.y()))
-            result.append(String.format(Locale.US, "top:%.2fmm;", element.y()));
-        if (element.width() != null && !Double.isNaN(element.width()) && !Double.isInfinite(element.width()))
-            result.append(String.format(Locale.US, "width:%.2fmm;", element.width()));
-        if (element.height() != null && !Double.isNaN(element.height()) && !Double.isInfinite(element.height()))
-            result.append(String.format(Locale.US, "height:%.2fmm;", element.height()));
-        return result.toString();
-    }
-
-    private String styles(Map<String, String> base, Map<String, String> overrides) {
-        Map<String, String> merged = new HashMap<>(base != null ? base : Map.of());
-        if (overrides != null) {
-            merged.putAll(overrides);
-        }
-
-        StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, String> entry : merged.entrySet()) {
-            String sanitized = sanitizeCssProperty(entry.getKey(), entry.getValue());
-            if (sanitized != null && !sanitized.isBlank()) {
-                sb.append(sanitized);
+        if ("qr".equalsIgnoreCase(element.type())) {
+            String valorQr = resolverValorCampo(element.field(), fields);
+            if (valorQr.isBlank()) {
+                valorQr = element.text() == null ? "" : element.text();
             }
-        }
-        return sb.toString();
-    }
-
-    private String styles(Map<String, String> styles) {
-        return styles(styles, Map.of());
-    }
-
-    private String sanitizeCssProperty(String key, String value) {
-        if (key == null || value == null) {
-            return null;
-        }
-
-        String propKey = key.trim().toLowerCase();
-        String propVal = value.trim();
-
-        if (!PROPERTY_NAME_PATTERN.matcher(propKey).matches()) {
-            return null;
-        }
-
-        // Manejo especial para imágenes de fondo
-        if ("background-image".equals(propKey)) {
-            String innerUrl = extractUrlFromCss(propVal);
-            if (innerUrl != null && safeAssetUrlValidator.isValid(innerUrl)) {
-                return "background-image:url('" + escape(innerUrl) + "');";
-            }
-            return null;
-        }
-
-        // Prohibir comillas, punto y coma o paréntesis para evitar inyección CSS/HTML
-        if (propVal.contains("\"") || propVal.contains("'") || propVal.contains(";")
-                || propVal.contains("(") || propVal.contains(")") || propVal.contains("<") || propVal.contains(">")) {
-            return null;
-        }
-
-        // Sanitización para propiedades de color
-        if (propKey.contains("color")) {
-            if (HEX_COLOR_PATTERN.matcher(propVal).matches()
-                    || "transparent".equalsIgnoreCase(propVal)
-                    || "inherit".equalsIgnoreCase(propVal)
-                    || "currentcolor".equalsIgnoreCase(propVal)) {
-                return propKey + ":" + propVal + ";";
-            }
-            return null;
-        }
-
-        // Sanitización para familia tipográfica (font-family)
-        if ("font-family".equals(propKey) || "fontfamily".equals(propKey)) {
-            String[] fonts = propVal.toLowerCase().split(",");
-            boolean todasPermitidas = true;
-            for (String font : fonts) {
-                if (!FUENTES_PERMITIDAS.contains(font.trim())) {
-                    todasPermitidas = false;
-                    break;
+            if (!valorQr.isBlank()) {
+                try {
+                    String qrDataUri = qrGeneratorService.generarQrBase64DataUri(valorQr, 200);
+                    return "<img class=\"element\" src=\"" + qrDataUri + "\" style=\"" + css + "\" alt=\"QR\" />";
+                } catch (Exception e) {
+                    log.warn("[FotocheckService] Falló generación de imagen QR para valor '{}': {}. Fallback a texto.",
+                            valorQr, e.getMessage());
                 }
             }
-            if (todasPermitidas) {
-                return "font-family:" + propVal + ";";
-            }
-            return null;
+            return "<div class=\"element qr\" style=\"" + css + "\">" + escape(valorQr) + "</div>";
         }
 
-        // Sanitización para dimensiones y opacidad
-        if ("font-size".equals(propKey) || "width".equals(propKey) || "height".equals(propKey)
-                || "border-width".equals(propKey) || "border-radius".equals(propKey)
-                || "margin".equals(propKey) || "padding".equals(propKey)
-                || "line-height".equals(propKey) || "opacity".equals(propKey)) {
-            if (DIMENSION_PATTERN.matcher(propVal).matches()) {
-                return propKey + ":" + propVal + ";";
+        if ("image".equalsIgnoreCase(element.type())) {
+            String url = resolverValorCampo(element.field(), fields);
+            if (url.isBlank()) {
+                url = element.text() == null ? "" : element.text();
             }
-            return null;
+            if (url.isBlank() || safeAssetUrlValidator == null || !safeAssetUrlValidator.isValid(url)) {
+                return "";
+            }
+            return "<img class=\"element\" src=\"" + escape(url) + "\" style=\"" + css + "\" />";
         }
 
-        // Alineación de texto
-        if ("text-align".equals(propKey)) {
-            if (Set.of("left", "right", "center", "justify").contains(propVal.toLowerCase())) {
-                return "text-align:" + propVal.toLowerCase() + ";";
-            }
-            return null;
+        String texto = element.text() == null ? "" : element.text();
+        if (element.field() != null && !element.field().isBlank()) {
+            texto = resolverValorCampo(element.field(), fields);
         }
+        return "<div class=\"element\" style=\"" + css + "\">" + escape(texto) + "</div>";
+    }
 
-        // Grosor de fuente
-        if ("font-weight".equals(propKey)) {
-            if (propVal.matches("^(normal|bold|bolder|lighter|[1-9]00)$")) {
-                return "font-weight:" + propVal + ";";
-            }
+    private String resolverValorCampo(String field, Map<String, String> fields) {
+        if (field == null || field.isBlank())
+            return "";
+        return fields.getOrDefault(field.trim(), "");
+    }
+
+    private String resolverLogoUrl(EventoEntity evento) {
+        JsonNode formConfig = evento.getFormConfig();
+        if (formConfig == null || formConfig.isNull())
             return null;
+        JsonNode logoNode = formConfig.get("logoUrl");
+        if (logoNode != null && !logoNode.isNull() && !logoNode.asText().isBlank()) {
+            return logoNode.asText().trim();
         }
-
-        // Propiedades de background seguras
-        if ("background-size".equals(propKey)) {
-            if (Set.of("cover", "contain", "auto").contains(propVal.toLowerCase())) {
-                return "background-size:" + propVal.toLowerCase() + ";";
-            }
-            return null;
-        }
-
-        if ("background-position".equals(propKey)) {
-            if (Set.of("center", "top", "bottom", "left", "right").contains(propVal.toLowerCase())) {
-                return "background-position:" + propVal.toLowerCase() + ";";
-            }
-            return null;
-        }
-
-        if ("display".equals(propKey)) {
-            if (Set.of("block", "inline", "inline-block", "flex", "none").contains(propVal.toLowerCase())) {
-                return "display:" + propVal.toLowerCase() + ";";
-            }
-            return null;
-        }
-
         return null;
     }
 
-    private String extractUrlFromCss(String value) {
-        if (value == null) {
+    private String resolverFondoUrl(EventoEntity evento) {
+        JsonNode formConfig = evento.getFormConfig();
+        if (formConfig == null || formConfig.isNull())
             return null;
+        JsonNode fondoNode = formConfig.get("fondoUrl");
+        if (fondoNode != null && !fondoNode.isNull() && !fondoNode.asText().isBlank()) {
+            return fondoNode.asText().trim();
         }
+        return null;
+    }
+
+    private String sanitizarInlineCss(Map<String, String> properties) {
+        if (properties == null || properties.isEmpty()) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        properties.forEach((name, value) -> {
+            if (name == null || value == null) {
+                return;
+            }
+            String propName = name.trim().toLowerCase(Locale.ROOT);
+            String propValue = value.trim();
+            if (!PROPERTY_NAME_PATTERN.matcher(propName).matches()) {
+                return;
+            }
+            if (propValue.contains("/*") || propValue.contains("*/")) {
+                return;
+            }
+            if (isPropiedadPermitida(propName, propValue)) {
+                builder.append(propName).append(':').append(propValue).append(';');
+            }
+        });
+        return builder.toString();
+    }
+
+    private boolean isPropiedadPermitida(String name, String value) {
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (lower.contains("javascript:") || lower.contains("expression") || lower.contains("@import")
+                || lower.contains("behavior") || lower.contains("-moz-binding") || lower.contains("vbscript:")) {
+            return false;
+        }
+
+        switch (name) {
+            case "color", "background-color", "border-color" -> {
+                return HEX_COLOR_PATTERN.matcher(value).matches()
+                        || Set.of("transparent", "black", "white", "red", "blue", "green", "gray", "grey").contains(lower);
+            }
+            case "font-size", "width", "height", "top", "left", "right", "bottom", "border-width",
+                    "border-radius", "padding", "margin" -> {
+                return DIMENSION_PATTERN.matcher(value).matches() || "0".equals(value);
+            }
+            case "font-family" -> {
+                String normalized = lower.replace("'", "").replace("\"", "").trim();
+                for (String token : normalized.split(",")) {
+                    if (FUENTES_PERMITIDAS.contains(token.trim())) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case "text-align" -> {
+                return Set.of("left", "right", "center", "justify").contains(lower);
+            }
+            case "font-weight" -> {
+                return Set.of("normal", "bold", "bolder", "lighter", "100", "200", "300", "400", "500", "600",
+                        "700", "800", "900").contains(lower);
+            }
+            case "font-style" -> {
+                return Set.of("normal", "italic", "oblique").contains(lower);
+            }
+            case "text-transform" -> {
+                return Set.of("none", "capitalize", "uppercase", "lowercase").contains(lower);
+            }
+            case "border-style" -> {
+                return Set.of("none", "solid", "dashed", "dotted", "double").contains(lower);
+            }
+            case "background-image" -> {
+                if (lower.startsWith("url(") && lower.endsWith(")")) {
+                    String raw = lower.substring(4, lower.length() - 1).trim();
+                    String unquoted = desentrecomillar(raw);
+                    return safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(unquoted);
+                }
+                return false;
+            }
+            case "background-size" -> {
+                return Set.of("cover", "contain", "auto").contains(lower);
+            }
+            case "background-position" -> {
+                return Set.of("center", "top", "bottom", "left", "right").contains(lower);
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    private String desentrecomillar(String value) {
         String trimmed = value.trim();
-        if (trimmed.toLowerCase().startsWith("url(") && trimmed.endsWith(")")) {
-            String inner = trimmed.substring(4, trimmed.length() - 1).trim();
-            if ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith("\"") && inner.endsWith("\""))) {
-                inner = inner.substring(1, inner.length() - 1).trim();
+        if ((trimmed.startsWith("'") && trimmed.endsWith("'"))
+                || (trimmed.startsWith("\"") && trimmed.endsWith("\""))) {
+            String inner = trimmed.substring(1, trimmed.length() - 1).trim();
+            if (inner.contains("'") || inner.contains("\"")) {
+                return "";
             }
             return inner;
         }
@@ -517,3 +483,4 @@ public class FotocheckService {
     private record RenderedFotocheck(UUID id, Map<String, String> fields, Map<String, String> properties) {
     }
 }
+

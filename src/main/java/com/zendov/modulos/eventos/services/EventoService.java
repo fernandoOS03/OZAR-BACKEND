@@ -7,6 +7,7 @@ import com.zendov.core.multitenancy.TenantRunner;
 import com.zendov.core.multitenancy.TenantFilter;
 import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
+import com.zendov.core.security.SafeAssetUrlValidator;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.core.security.services.EventModuleCapabilityService;
 import com.zendov.modulos.eventos.dtos.EventoRequestDTO;
@@ -75,6 +76,7 @@ public class EventoService {
     private final SecurityHelper securityHelper;
     private final TenantFilter tenantFilter;
     private final TarifaConfigService tarifaConfigService;
+    private final SafeAssetUrlValidator safeAssetUrlValidator;
     @Autowired(required = false)
     private AccountPayRepository accountPayRepository;
     @Autowired(required = false)
@@ -85,8 +87,7 @@ public class EventoService {
         CustomUserDetails currentUser = securityHelper != null ? securityHelper.getCurrentUserOrNull() : null;
         if (currentUser != null && !currentUser.isSuperAdmin()) {
             if (currentUser.getUserId() != null) {
-                return eventoRepository.findByActivoTrueWithConfiguration().stream()
-                        .filter(e -> currentUser.getUserId().equals(e.getOrganizadorId()))
+                return eventoRepository.findActivosByOrganizador(currentUser.getUserId()).stream()
                         .map(e -> mapToDTO(e, true))
                         .collect(Collectors.toList());
             }
@@ -98,7 +99,8 @@ public class EventoService {
     }
 
     public EventoResponseDTO obtenerEventoPorId(UUID id) {
-        EventoEntity evento = eventoRepository.findById(id)
+        EventoEntity evento = eventoRepository.findByIdAndActivoTrueWithConfiguration(id)
+                .or(() -> eventoRepository.findById(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
         if (!evento.isActivo()) {
             throw new ResourceNotFoundException("Evento no encontrado con ID: " + id);
@@ -107,7 +109,8 @@ public class EventoService {
     }
 
     public EventoResponseDTO obtenerEventoPorIdBasico(UUID id) {
-        EventoEntity evento = eventoRepository.findById(id)
+        EventoEntity evento = eventoRepository.findByIdAndActivoTrueWithConfiguration(id)
+                .or(() -> eventoRepository.findById(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
         if (!evento.isActivo()) {
             throw new ResourceNotFoundException("Evento no encontrado con ID: " + id);
@@ -121,6 +124,12 @@ public class EventoService {
         }
 
         validarFechas(requestDTO.getFechaInicio(), requestDTO.getFechaFin());
+
+        if (requestDTO.getBannerUrl() != null && !requestDTO.getBannerUrl().isBlank()) {
+            if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(requestDTO.getBannerUrl())) {
+                throw new BadRequestException("La URL del banner no es válida o no pertenece al dominio autorizado");
+            }
+        }
 
         String tenantId = slugToTenantId(requestDTO.getSlug());
 
@@ -253,7 +262,7 @@ public class EventoService {
             boolean hotelesAnterior, boolean viajesAnterior,
             boolean fotochecksAnterior) {
         tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-            List<ParticipantsEntity> participantes = participantRepository.findAll();
+            List<ParticipantsEntity> participantes = participantRepository.findAllWithRelations();
             if (participantes.isEmpty()) {
                 log.info("Evento '{}': sin participantes, no se recalculan estados", evento.getNombre());
                 return;
@@ -603,6 +612,19 @@ public class EventoService {
             configFinal = config.get("config");
         }
 
+        if (configFinal.hasNonNull("logoUrl")) {
+            String logoUrl = configFinal.get("logoUrl").asText();
+            if (logoUrl != null && !logoUrl.isBlank() && safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(logoUrl)) {
+                throw new BadRequestException("La URL del logo no es válida o no pertenece al dominio autorizado");
+            }
+        }
+        if (configFinal.hasNonNull("fondoUrl")) {
+            String fondoUrl = configFinal.get("fondoUrl").asText();
+            if (fondoUrl != null && !fondoUrl.isBlank() && safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(fondoUrl)) {
+                throw new BadRequestException("La URL del fondo no es válida o no pertenece al dominio autorizado");
+            }
+        }
+
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
@@ -612,6 +634,11 @@ public class EventoService {
 
     @Transactional
     public EventoResponseDTO actualizarBanner(UUID id, String bannerUrl) {
+        if (bannerUrl != null && !bannerUrl.isBlank()) {
+            if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(bannerUrl)) {
+                throw new BadRequestException("La URL del banner no es válida o no pertenece al dominio autorizado");
+            }
+        }
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
 

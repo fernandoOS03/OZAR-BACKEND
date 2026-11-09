@@ -10,6 +10,8 @@ import java.util.UUID;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.Pageable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -53,9 +55,15 @@ public class ViajeController {
         this(viajeService, new RateLimitingService());
     }
 
-    @GetMapping
+        @GetMapping
     @RequiresModule(ModuloEnum.VIAJES)
-    public ResponseEntity<List<ViajeAdminDTO>> listarViajes() {
+    public ResponseEntity<?> listarViajes(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            Pageable pageable) {
+        if (page != null || size != null) {
+            return ResponseEntity.ok(viajeService.listarViajesPaginado(pageable));
+        }
         return ResponseEntity.ok(viajeService.listarViajes());
     }
 

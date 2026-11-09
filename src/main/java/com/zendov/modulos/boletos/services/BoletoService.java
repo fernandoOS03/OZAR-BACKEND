@@ -54,7 +54,7 @@ public class BoletoService {
         this.participantRepository = participantRepository;
         this.eventoRepository = eventoRepository;
         this.qrGeneratorService = qrGeneratorService;
-        this.safeAssetUrlValidator = safeAssetUrlValidator != null ? safeAssetUrlValidator : new SafeAssetUrlValidator("");
+        this.safeAssetUrlValidator = safeAssetUrlValidator;
         this.pdfSemaphore = new Semaphore(maxConcurrent > 0 ? maxConcurrent : 2);
         this.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 30;
     }
@@ -62,7 +62,7 @@ public class BoletoService {
     public BoletoService(ParticipantRepository participantRepository,
             EventoRepository eventoRepository,
             QrGeneratorService qrGeneratorService) {
-        this(participantRepository, eventoRepository, qrGeneratorService, new SafeAssetUrlValidator(""), 2, 30);
+        this(participantRepository, eventoRepository, qrGeneratorService, null, 2, 30);
     }
 
     public BoletoService(ParticipantRepository participantRepository,
@@ -70,7 +70,7 @@ public class BoletoService {
             QrGeneratorService qrGeneratorService,
             int maxConcurrent,
             int timeoutSeconds) {
-        this(participantRepository, eventoRepository, qrGeneratorService, new SafeAssetUrlValidator(""), maxConcurrent, timeoutSeconds);
+        this(participantRepository, eventoRepository, qrGeneratorService, null, maxConcurrent, timeoutSeconds);
     }
 
     private static final SpringTemplateEngine BOLETO_TEMPLATE_ENGINE = crearBoletoTemplateEngine();
@@ -234,10 +234,10 @@ public class BoletoService {
         Context ctx = new Context();
 
         // Validar URLs con SafeAssetUrlValidator antes de inyectarlas en la plantilla
-        String safeLogoUrl = (dto.logoUrl() != null && safeAssetUrlValidator.isValid(dto.logoUrl()))
+        String safeLogoUrl = (dto.logoUrl() != null && safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(dto.logoUrl()))
                 ? dto.logoUrl()
                 : "";
-        String safeFondoUrl = (dto.fondoUrl() != null && safeAssetUrlValidator.isValid(dto.fondoUrl()))
+        String safeFondoUrl = (dto.fondoUrl() != null && safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(dto.fondoUrl()))
                 ? dto.fondoUrl()
                 : "";
 
@@ -290,7 +290,7 @@ public class BoletoService {
                 if (uri != null && (uri.startsWith("data:image/png;base64,") || uri.startsWith("data:image/jpeg;base64,"))) {
                     return uri;
                 }
-                return safeAssetUrlValidator.isValid(uri) ? uri : null;
+                return (safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(uri)) ? uri : null;
             });
             builder.withHtmlContent(html, null);
             builder.toStream(baos);
@@ -306,3 +306,4 @@ public class BoletoService {
         }
     }
 }
+

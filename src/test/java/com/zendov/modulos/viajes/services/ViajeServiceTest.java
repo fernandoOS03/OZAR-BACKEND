@@ -27,6 +27,7 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import static org.mockito.Mockito.lenient;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -155,7 +156,6 @@ class ViajeServiceTest {
     @Test
     @DisplayName("Actualizar viaje falla si boletoUrl no es seguro o autorizado (C-03)")
     void testActualizarViaje_BoletoUrlInvalido_LanzaBadRequestException() {
-        when(validadorTransporteStrategy.aplicarPara(MedTransporteEnum.AEREO)).thenReturn(true);
         when(safeAssetUrlValidator.isValid("http://malicious-site.com/ticket.pdf")).thenReturn(false);
 
         UUID partId = UUID.randomUUID();

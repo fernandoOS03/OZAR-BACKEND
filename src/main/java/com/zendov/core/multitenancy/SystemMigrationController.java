@@ -1,7 +1,10 @@
 package com.zendov.core.multitenancy;
 
 import com.zendov.core.config.ApiRoutes;
+import com.zendov.core.security.RateLimitingService;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -25,12 +28,22 @@ public class SystemMigrationController {
 
     private final TenantMigrationService tenantMigrationService;
     private final String internalMigrationKey;
+    private final RateLimitingService rateLimitingService;
+
+    @Autowired
+    public SystemMigrationController(
+            TenantMigrationService tenantMigrationService,
+            @Value("${internal.migration.key:${INTERNAL_MIGRATION_KEY:}}") String internalMigrationKey,
+            RateLimitingService rateLimitingService) {
+        this.tenantMigrationService = tenantMigrationService;
+        this.internalMigrationKey = internalMigrationKey;
+        this.rateLimitingService = rateLimitingService != null ? rateLimitingService : new RateLimitingService();
+    }
 
     public SystemMigrationController(
             TenantMigrationService tenantMigrationService,
-            @Value("${internal.migration.key:${INTERNAL_MIGRATION_KEY:}}") String internalMigrationKey) {
-        this.tenantMigrationService = tenantMigrationService;
-        this.internalMigrationKey = internalMigrationKey;
+            String internalMigrationKey) {
+        this(tenantMigrationService, internalMigrationKey, new RateLimitingService());
     }
 
     /**
@@ -42,7 +55,12 @@ public class SystemMigrationController {
      */
     @PostMapping("/sync-tenants")
     public ResponseEntity<Map<String, String>> syncAllTenants(
-            @RequestHeader(value = "X-Internal-Migration-Key", required = false) String providedKey) {
+            @RequestHeader(value = "X-Internal-Migration-Key", required = false) String providedKey,
+            HttpServletRequest request) {
+
+        String clientIp = rateLimitingService.resolveClientIp(request);
+        String rateLimitKey = "migration:sync:" + clientIp;
+        rateLimitingService.checkAllowed(rateLimitKey, 5);
 
         if (internalMigrationKey == null || internalMigrationKey.isBlank() || providedKey == null || providedKey.isBlank()) {
             log.warn("[SystemMigrationController] Intento no autorizado de ejecutar migraciones: clave interna no provista o no configurada");
@@ -57,6 +75,7 @@ public class SystemMigrationController {
             throw new AccessDeniedException("Acceso denegado: clave de migración interna inválida");
         }
 
+        rateLimitingService.reset(rateLimitKey);
         log.info("Iniciando sincronización manual de migraciones para todos los tenants...");
         tenantMigrationService.migrateAllTenants();
         log.info("Sincronización manual de migraciones completada.");

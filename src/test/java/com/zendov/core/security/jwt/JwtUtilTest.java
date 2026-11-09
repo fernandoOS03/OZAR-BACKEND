@@ -41,7 +41,7 @@ class JwtUtilTest {
         Claims claims = jwtUtil.obtenerDatos(token);
         assertEquals("test-user-id", claims.getSubject());
         assertEquals(JwtUtil.ISSUER, claims.getIssuer());
-        assertEquals(JwtUtil.AUDIENCE, claims.getAudience());
+        assertTrue(claims.getAudience().contains(JwtUtil.AUDIENCE));
         assertEquals("USER", claims.get("token_type"));
         assertNotNull(claims.getId());
     }

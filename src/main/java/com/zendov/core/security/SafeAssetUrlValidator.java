@@ -8,7 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * Validador de seguridad para URLs de recursos e imágenes para prevenir SSRF (Server-Side Request Forgery).
- * Verifica que las URLs pertenezcan estrictamente al host público configurado en CLOUDFLARE_PUBLIC_URL
+ * Verifica que las URLs pertenezcan estrictamente al host público configurado en cloudflare.r2.public-url
  * y bloquea direcciones IP privadas, de metadata y de red local.
  */
 @Slf4j
@@ -19,28 +19,37 @@ public class SafeAssetUrlValidator {
     private final String allowedHost;
     private final String allowedScheme;
 
-    public SafeAssetUrlValidator(@Value("${cloudflare.r2.public-url:}") String publicUrlBase) {
-        this.publicUrlBase = publicUrlBase != null ? publicUrlBase.trim() : "";
-        String host = null;
-        String scheme = null;
-        if (!this.publicUrlBase.isBlank()) {
-            try {
-                URI uri = URI.create(this.publicUrlBase);
-                host = uri.getHost();
-                scheme = uri.getScheme();
-            } catch (Exception e) {
-                log.warn("Error analizando cloudflare.r2.public-url '{}': {}", this.publicUrlBase, e.getMessage());
-            }
+    public SafeAssetUrlValidator(@Value("${cloudflare.r2.public-url:${CLOUDFLARE_PUBLIC_URL:}}") String publicUrlBase) {
+        if (publicUrlBase == null || publicUrlBase.isBlank()) {
+            throw new IllegalStateException("cloudflare.r2.public-url es obligatorio");
         }
-        this.allowedHost = host != null ? host.toLowerCase() : "";
-        this.allowedScheme = scheme != null ? scheme.toLowerCase() : "https";
+        this.publicUrlBase = publicUrlBase.trim();
+        try {
+            URI uri = URI.create(this.publicUrlBase);
+            String host = uri.getHost();
+            if (host == null || host.isBlank()) {
+                throw new IllegalStateException("cloudflare.r2.public-url no contiene un host válido: " + publicUrlBase);
+            }
+            this.allowedHost = host.toLowerCase();
+            this.allowedScheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "https";
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("cloudflare.r2.public-url tiene formato inválido: " + publicUrlBase, e);
+        }
+    }
+
+    public String getPublicUrlBase() {
+        return publicUrlBase;
+    }
+
+    public String getAllowedHost() {
+        return allowedHost;
     }
 
     /**
      * Valida si una URL es segura para ser consumida o renderizada por el servidor.
      *
      * @param url Cadena con la URL a verificar.
-     * @return true si la URL es estrictamente válida y segura; false en caso contrario.
+     * @return true si la URL es estrictamente válida y pertenece al host autorizado; false en caso contrario.
      */
     public boolean isValid(String url) {
         if (url == null || url.isBlank()) {
@@ -58,15 +67,15 @@ public class SafeAssetUrlValidator {
         try {
             URI uri = URI.create(trimmed);
 
-            // 1. Validar esquema: debe ser seguro (https)
+            // 1. Validar esquema: debe ser seguro (https o allowedScheme si este es http en entornos locales)
             String scheme = uri.getScheme();
             if (scheme == null) {
                 return false;
             }
             scheme = scheme.toLowerCase();
             if (!"https".equals(scheme)) {
-                // Permitir http únicamente si coincide explícitamente con allowedScheme en entornos locales
-                if (!scheme.equals(allowedScheme) || allowedHost.isBlank()) {
+                // Permitir http únicamente si coincide explícitamente con allowedScheme y este es http
+                if (!scheme.equals(allowedScheme) || !"http".equals(allowedScheme)) {
                     return false;
                 }
             }
@@ -88,8 +97,8 @@ public class SafeAssetUrlValidator {
                 return false;
             }
 
-            // 5. El host debe coincidir estrictamente con el dominio público autorizado en CLOUDFLARE_PUBLIC_URL
-            if (!allowedHost.isBlank() && !host.equals(allowedHost)) {
+            // 5. El host DEBE coincidir estrictamente con el dominio público autorizado en CLOUDFLARE_PUBLIC_URL
+            if (allowedHost.isBlank() || !host.equals(allowedHost)) {
                 return false;
             }
 

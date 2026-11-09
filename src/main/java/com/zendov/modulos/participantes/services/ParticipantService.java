@@ -10,7 +10,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -722,9 +724,48 @@ public class ParticipantService {
 				.toLowerCase();
 	}
 
+	private static final List<com.zendov.shared.enums.EstadoGeneralEnum> ESTADOS_ASIGNABLES = List.of(
+			com.zendov.shared.enums.EstadoGeneralEnum.CONFIRMADO,
+			com.zendov.shared.enums.EstadoGeneralEnum.COMPLETADO
+	);
+
+	private static final java.util.Set<String> PROPIEDADES_ORDENABLES = java.util.Set.of(
+			"id",
+			"codigoViaje",
+			"estadoGeneral",
+			"estadoPago",
+			"estadoTransporte",
+			"estadoGrupo",
+			"estadoHospedaje",
+			"categoriaTarifa",
+			"fechaRegistro",
+			"createdAt",
+			"updatedAt"
+	);
+
+	private org.springframework.data.domain.Sort sanitizeSort(org.springframework.data.domain.Sort sort) {
+		if (sort == null || sort.isUnsorted()) {
+			return org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.ASC, "createdAt");
+		}
+		List<org.springframework.data.domain.Sort.Order> ordenesValidos = new ArrayList<>();
+		for (org.springframework.data.domain.Sort.Order order : sort) {
+			if (PROPIEDADES_ORDENABLES.contains(order.getProperty())) {
+				ordenesValidos.add(order);
+			}
+		}
+		if (ordenesValidos.isEmpty()) {
+			return org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.ASC, "createdAt");
+		}
+		return org.springframework.data.domain.Sort.by(ordenesValidos);
+	}
+
 	public List<ParticipanteAdminDTO> listarTodos() {
 		assertOwnership();
-		return participantRepository.findAllWithRelations()
+		List<ParticipantsEntity> participantes = participantRepository.findAllWithRelations();
+		if (participantes.size() > 100) {
+			participantes = participantes.subList(0, 100);
+		}
+		return participantes
 				.stream()
 				.map(ParticipanteAdminDTO::new)
 				.toList();
@@ -733,29 +774,29 @@ public class ParticipantService {
 	@Transactional(readOnly = true)
 	public org.springframework.data.domain.Page<ParticipanteAdminDTO> listarTodosPaginado(org.springframework.data.domain.Pageable pageable) {
 		assertOwnership();
-		int maxPageSize = Math.min(pageable.getPageSize(), 100);
+		int maxPageSize = (pageable != null && pageable.getPageSize() > 0)
+				? Math.min(pageable.getPageSize(), 100)
+				: 100;
+		int pageNumber = pageable != null ? pageable.getPageNumber() : 0;
+		org.springframework.data.domain.Sort sort = pageable != null ? sanitizeSort(pageable.getSort()) : sanitizeSort(null);
 		org.springframework.data.domain.Pageable boundedPageable = org.springframework.data.domain.PageRequest.of(
-				pageable.getPageNumber(),
-				maxPageSize > 0 ? maxPageSize : 100,
-				pageable.getSort());
+				pageNumber,
+				maxPageSize,
+				sort);
 		return participantRepository.findAllWithRelations(boundedPageable)
 				.map(ParticipanteAdminDTO::new);
 	}
 
 	public List<ParticipanteSinGrupoDTO> listarSinGrupo() {
-		return participantRepository.findByGrupoIsNullWithRelations()
+		return participantRepository.findByGrupoIsNullAndEstadoGeneralInWithRelations(ESTADOS_ASIGNABLES)
 				.stream()
-				.filter(p -> p.getEstadoGeneral() == com.zendov.shared.enums.EstadoGeneralEnum.CONFIRMADO ||
-						p.getEstadoGeneral() == com.zendov.shared.enums.EstadoGeneralEnum.COMPLETADO)
 				.map(ParticipanteSinGrupoDTO::new)
 				.toList();
 	}
 
 	public List<ParticipanteAdminDTO> listarSinHabitacion() {
-		return participantRepository.findByHabitacionIsNullWithRelations()
+		return participantRepository.findByHabitacionIsNullAndEstadoGeneralInWithRelations(ESTADOS_ASIGNABLES)
 				.stream()
-				.filter(p -> p.getEstadoGeneral() == com.zendov.shared.enums.EstadoGeneralEnum.CONFIRMADO ||
-						p.getEstadoGeneral() == com.zendov.shared.enums.EstadoGeneralEnum.COMPLETADO)
 				.map(ParticipanteAdminDTO::new)
 				.toList();
 	}
