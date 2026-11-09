@@ -21,6 +21,7 @@ import org.springframework.lang.Nullable;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -242,14 +243,21 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	}
 
 	// ========== ERROR 401 (NO AUTENTICADO - AUTH-16) ==========
-	@ExceptionHandler(AuthenticationCredentialsNotFoundException.class)
-	public ResponseEntity<ErrorResponse> handleAuthenticationCredentialsNotFound(AuthenticationCredentialsNotFoundException ex) {
+	@ExceptionHandler({
+			AuthenticationCredentialsNotFoundException.class,
+			BadCredentialsException.class
+	})
+	public ResponseEntity<ErrorResponse> handleAuthenticationException(Exception ex) {
 		ErrorResponse error = new ErrorResponse(
 				HttpStatus.UNAUTHORIZED.value(),
 				"Unauthorized",
 				ex.getMessage() != null ? ex.getMessage() : "Credenciales de autenticación no encontradas",
 				LocalDateTime.now());
 		return new ResponseEntity<>(error, HttpStatus.UNAUTHORIZED);
+	}
+
+	public ResponseEntity<ErrorResponse> handleAuthenticationCredentialsNotFound(AuthenticationCredentialsNotFoundException ex) {
+		return handleAuthenticationException(ex);
 	}
 
 	// ========== ERROR 403 (ACCESO DENEGADO / OWNER-ONLY - AUTH-01, AUTH-11a) ==========

@@ -13,6 +13,7 @@ import com.zendov.core.security.jwt.JwtUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +24,8 @@ import java.util.UUID;
 @Slf4j
 @Service
 public class AuthService {
+    public static final String DUMMY_HASH = "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi9m3k6fQ2k0n0b1k9k8y6bJ0Y0vC1S";
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
@@ -64,11 +67,17 @@ public class AuthService {
 
         UsersEntity usuario = userRepository.findByEmail(email).orElse(null);
 
-        // Validación unificada contra enumeración y cuenta inactiva (LEAK-03, AUTH-15)
-        if (usuario == null || usuario.getEstado() == null || usuario.getEstado() != 1
-                || !passwordEncoder.matches(request.password(), usuario.getPassword())) {
+        // Protección contra timing attacks y enumeración de usuarios (B-02, LEAK-03, AUTH-15)
+        String rawPassword = (request.password() != null) ? request.password() : "";
+        String hash = (usuario != null && usuario.getPassword() != null && !usuario.getPassword().isBlank())
+                ? usuario.getPassword()
+                : DUMMY_HASH;
+
+        boolean passwordMatches = passwordEncoder.matches(rawPassword, hash);
+
+        if (usuario == null || usuario.getEstado() == null || usuario.getEstado() != 1 || !passwordMatches) {
             log.warn("[AuthService] Intento fallido de login para email={} desde IP={}", email, clientIp);
-            throw new BadRequestException("Credenciales inválidas");
+            throw new BadCredentialsException("Credenciales inválidas");
         }
 
         // Éxito: restablecer ventana de rate limiting

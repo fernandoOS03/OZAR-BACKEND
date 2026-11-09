@@ -10,14 +10,13 @@ import com.zendov.modulos.formularios.entities.FormularioCampoEntity;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
 import com.zendov.modulos.reportes.dtos.*;
 import com.zendov.modulos.reportes.repositories.DashboardQueryRepository;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -50,42 +49,23 @@ public class ReportesService {
     private final Map<UUID, DashboardResumen> resumenCache;
     private final Map<UUID, DashboardResponse> dashboardCache;
 
-    @PersistenceContext
-    private EntityManager entityManager;
-
-    private DashboardQueryRepository lazyQueryRepository;
-    private DashboardAssembler lazyAssembler;
-
     @Autowired
     public ReportesService(EventoRepository eventoRepository,
             FormularioCampoRepository formularioCampoRepository,
             TenantRunner tenantRunner,
             DashboardQueryRepository queryRepository,
             DashboardAssembler assembler,
-            @Autowired(required = false) CacheManager cacheManager) {
-        this.eventoRepository = eventoRepository;
-        this.formularioCampoRepository = formularioCampoRepository;
-        this.tenantRunner = tenantRunner;
-        this.queryRepository = queryRepository;
-        this.assembler = assembler;
-        this.cacheManager = cacheManager;
+            CacheManager cacheManager) {
+        this.eventoRepository = Objects.requireNonNull(eventoRepository, "eventoRepository no puede ser null");
+        this.formularioCampoRepository = Objects.requireNonNull(formularioCampoRepository, "formularioCampoRepository no puede ser null");
+        this.tenantRunner = Objects.requireNonNull(tenantRunner, "tenantRunner no puede ser null");
+        this.queryRepository = Objects.requireNonNull(queryRepository, "queryRepository no puede ser null");
+        this.assembler = Objects.requireNonNull(assembler, "assembler no puede ser null");
+        this.cacheManager = Objects.requireNonNull(cacheManager, "cacheManager no puede ser null");
         this.resumenCaffeine = resolveResumenCaffeine(cacheManager);
         this.dashboardCaffeine = resolveDashboardCaffeine(cacheManager);
         this.resumenCache = this.resumenCaffeine.asMap();
         this.dashboardCache = this.dashboardCaffeine.asMap();
-    }
-
-    public ReportesService(EventoRepository eventoRepository,
-            FormularioCampoRepository formularioCampoRepository,
-            TenantRunner tenantRunner) {
-        this(eventoRepository, formularioCampoRepository, tenantRunner, null, null, null);
-    }
-
-    public ReportesService(EventoRepository eventoRepository,
-            FormularioCampoRepository formularioCampoRepository,
-            TenantRunner tenantRunner,
-            com.zendov.core.multitenancy.TenantMigrationService tenantMigrationService) {
-        this(eventoRepository, formularioCampoRepository, tenantRunner);
     }
 
     @SuppressWarnings("unchecked")
@@ -118,40 +98,9 @@ public class ReportesService {
                 .build();
     }
 
-    private DashboardQueryRepository getQueryRepository() {
-        if (queryRepository != null) {
-            return queryRepository;
-        }
-        if (lazyQueryRepository == null) {
-            lazyQueryRepository = new DashboardQueryRepository(entityManager);
-        } else if (entityManager != null) {
-            lazyQueryRepository.setEntityManager(entityManager);
-        }
-        return lazyQueryRepository;
-    }
-
-    private DashboardAssembler getAssembler() {
-        if (assembler != null) {
-            return assembler;
-        }
-        if (lazyAssembler == null) {
-            lazyAssembler = new DashboardAssembler();
-        }
-        return lazyAssembler;
-    }
-
-    public DashboardResponse obtenerDashboard(UUID eventoId) {
-        DashboardResponse cachedDashboard = dashboardCache.get(eventoId);
-        if (cachedDashboard != null) {
-            return cachedDashboard;
-        }
-
-        EventoEntity evento = eventoRepository.findById(eventoId)
-                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
-
         DashboardResponse response = tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-            DashboardQueryRepository repo = getQueryRepository();
-            DashboardAssembler asm = getAssembler();
+            DashboardQueryRepository repo = queryRepository;
+            DashboardAssembler asm = assembler;
 
             // 1. Resumen y Estados (Crítico: no se silencia excepción)
             Object[] resumenRow = repo.consultarResumenYEstadosRaw();
@@ -261,8 +210,8 @@ public class ReportesService {
         }
 
         DashboardResumen resumen = tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-            DashboardQueryRepository repo = getQueryRepository();
-            DashboardAssembler asm = getAssembler();
+            DashboardQueryRepository repo = queryRepository;
+            DashboardAssembler asm = assembler;
             Object[] row = repo.consultarResumenYEstadosRaw();
             return asm.ensamblarResumenYEstados(row).resumen();
         });

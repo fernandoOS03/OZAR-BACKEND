@@ -27,6 +27,7 @@ import org.mockito.Captor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.zendov.core.exceptions.BadRequestException;
@@ -215,7 +216,8 @@ class StaffServiceTest {
         when(staffRepository.findActivosByDocumentoIdentidad("99999999")).thenReturn(List.of());
         when(staffRepository.findByDocumentoIdentidadAndActivo("99999999")).thenReturn(Optional.empty());
 
-        assertThrows(BadRequestException.class, () -> staffService.login(request));
+        assertThrows(BadCredentialsException.class, () -> staffService.login(request));
+        verify(passwordEncoder).matches(eq("12345678"), eq(StaffService.DUMMY_HASH));
         verify(rateLimitingService, never()).reset(anyString());
     }
 
@@ -227,7 +229,7 @@ class StaffServiceTest {
         when(staffRepository.findActivosByDocumentoIdentidad("72819201")).thenReturn(List.of(staff));
         when(passwordEncoder.matches("00000000", "encodedPin123")).thenReturn(false);
 
-        assertThrows(BadRequestException.class, () -> staffService.login(request));
+        assertThrows(BadCredentialsException.class, () -> staffService.login(request));
         verify(rateLimitingService, never()).reset(anyString());
     }
 

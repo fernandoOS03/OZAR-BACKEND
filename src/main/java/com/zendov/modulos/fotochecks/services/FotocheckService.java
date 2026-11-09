@@ -29,6 +29,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
@@ -66,32 +67,20 @@ public class FotocheckService {
             QrGeneratorService qrGeneratorService,
             @Value("${fotocheck.pdf.max-concurrent:2}") int maxConcurrent,
             @Value("${fotocheck.pdf.timeout-seconds:30}") int timeoutSeconds) {
-        this.participantRepository = participantRepository;
-        this.eventoRepository = eventoRepository;
-        this.safeAssetUrlValidator = safeAssetUrlValidator;
-        this.qrGeneratorService = qrGeneratorService != null ? qrGeneratorService : new QrGeneratorService();
+        this.participantRepository = Objects.requireNonNull(participantRepository, "participantRepository no puede ser null");
+        this.eventoRepository = Objects.requireNonNull(eventoRepository, "eventoRepository no puede ser null");
+        this.safeAssetUrlValidator = Objects.requireNonNull(safeAssetUrlValidator, "safeAssetUrlValidator no puede ser null");
+        this.qrGeneratorService = Objects.requireNonNull(qrGeneratorService, "qrGeneratorService no puede ser null");
         this.pdfSemaphore = new Semaphore(maxConcurrent > 0 ? maxConcurrent : 2);
         this.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 30;
     }
 
-    public FotocheckService(ParticipantRepository participantRepository,
-            EventoRepository eventoRepository,
-            SafeAssetUrlValidator safeAssetUrlValidator,
-            @Value("${fotocheck.pdf.max-concurrent:2}") int maxConcurrent,
-            @Value("${fotocheck.pdf.timeout-seconds:30}") int timeoutSeconds) {
-        this(participantRepository, eventoRepository, safeAssetUrlValidator, new QrGeneratorService(), maxConcurrent, timeoutSeconds);
-    }
-
-    public FotocheckService(ParticipantRepository participantRepository,
+    public FotocheckService(
+            ParticipantRepository participantRepository,
             EventoRepository eventoRepository,
             int maxConcurrent,
             int timeoutSeconds) {
         this(participantRepository, eventoRepository, new SafeAssetUrlValidator("https://pub-r2.example.com"), new QrGeneratorService(), maxConcurrent, timeoutSeconds);
-    }
-
-    public FotocheckService(ParticipantRepository participantRepository,
-            EventoRepository eventoRepository) {
-        this(participantRepository, eventoRepository, 2, 30);
     }
 
     public byte[] generarPdf(UUID eventId, FotocheckExportRequestDTO request) {

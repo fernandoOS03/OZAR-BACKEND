@@ -163,7 +163,7 @@ public class JwtFilter extends OncePerRequestFilter {
             SecurityContextHolder.clearContext();
             sendServiceUnavailableResponse(response);
             return;
-        } catch (JwtException e) {
+        } catch (JwtException | IllegalArgumentException e) {
             // Registro WARN sin imprimir el token recibido (AUTH-09, B-01)
             log.warn("[JwtFilter] Fallo en la validación o firma del token JWT: {}", e.getMessage());
             SecurityContextHolder.clearContext();
@@ -184,12 +184,6 @@ public class JwtFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
-    }
-
-    private void sendUnauthorizedResponse(HttpServletResponse response) throws IOException {
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write("{\"status\":401,\"code\":\"SESSION_EXPIRED\",\"message\":\"Tu sesión ha expirado o es inválida. Inicia sesión nuevamente.\"}");
     }
 
     private void sendServiceUnavailableResponse(HttpServletResponse response) throws IOException {

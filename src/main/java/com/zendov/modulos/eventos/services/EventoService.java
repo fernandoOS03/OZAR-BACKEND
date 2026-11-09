@@ -4,43 +4,28 @@ import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantMigrationService;
 import com.zendov.core.multitenancy.TenantRunner;
-import com.zendov.core.multitenancy.TenantFilter;
 import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.core.security.SafeAssetUrlValidator;
-import com.zendov.core.security.guards.TenantOwnershipGuard;
-import com.zendov.core.security.services.EventModuleCapabilityService;
 import com.zendov.modulos.eventos.dtos.EventoRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoResponseDTO;
 import com.zendov.modulos.eventos.dtos.FormularioPublicoResponseDTO;
 import com.zendov.modulos.eventos.entities.EventConfiguration;
 import com.zendov.modulos.eventos.entities.EventoEntity;
+import com.zendov.modulos.eventos.events.EventoActualizadoEvent;
+import com.zendov.modulos.eventos.events.EventoEliminadoEvent;
 import com.zendov.modulos.eventos.repositories.EventConfigurationRepository;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
 import com.zendov.modulos.formularios.services.FormularioCampoService;
-import com.zendov.modulos.participantes.entities.ParticipantsEntity;
-import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.reportes.dtos.DashboardResumen;
 import com.zendov.modulos.reportes.services.ReportesService;
-import com.zendov.shared.enums.EstadoGrupoEnum;
-import com.zendov.shared.enums.EstadoHospedajeEnum;
-import com.zendov.shared.enums.EstadoPagoEnum;
-import com.zendov.shared.enums.EstadoTransporteEnum;
 import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.shared.enums.ModuloEstadoRegistry;
-import com.zendov.modulos.pagos.services.TarifaConfigService;
-import com.zendov.modulos.participantes.services.ParticipantStateContextService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import com.zendov.core.multitenancy.TenantMetadataCacheService;
-import com.zendov.modulos.pagos.entities.AccountPayEntity;
-import com.zendov.modulos.pagos.repositories.AccountPayRepository;
-import com.zendov.modulos.participantes.utils.CodigoViajeGenerator;
-import com.zendov.modulos.viajes.entities.TravelInformationEntity;
-import java.util.function.Function;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -66,21 +51,13 @@ public class EventoService {
     private final TenantMigrationService tenantMigrationService;
     private final FormularioCampoRepository formularioCampoRepository;
     private final FormularioCampoService formularioCampoService;
-    private final ParticipantRepository participantRepository;
-    private final ParticipantStateContextService participantStateContextService;
     private final ReportesService reportesService;
     private final DataSource dataSource;
     private final TenantRunner tenantRunner;
-    private final EventModuleCapabilityService eventModuleCapabilityService;
-    private final TenantOwnershipGuard tenantOwnershipGuard;
     private final SecurityHelper securityHelper;
-    private final TenantFilter tenantFilter;
-    private final TarifaConfigService tarifaConfigService;
     private final SafeAssetUrlValidator safeAssetUrlValidator;
-    @Autowired(required = false)
-    private AccountPayRepository accountPayRepository;
-    @Autowired(required = false)
-    private TenantMetadataCacheService tenantMetadataCacheService;
+    private final ApplicationEventPublisher applicationEventPublisher;
+    private final EventoParticipantesSyncService eventoParticipantesSyncService;
 
     @Transactional(readOnly = true)
     public List<EventoResponseDTO> obtenerTodosLosEventos() {
@@ -224,23 +201,8 @@ public class EventoService {
         config.setFotochecksActivo(requestDTO.isRequiereFotochecks());
 
         EventoEntity actualizado = eventoRepository.save(entidad);
-        if (tenantMetadataCacheService != null) {
-            tenantMetadataCacheService.evict(id);
-            if (actualizado.getTenantId() != null) {
-                tenantMetadataCacheService.evictByTenant(actualizado.getTenantId());
-            }
-        }
-        if (eventModuleCapabilityService != null) {
-            eventModuleCapabilityService.evict(id);
-        }
-        if (tenantOwnershipGuard != null) {
-            tenantOwnershipGuard.evict(id);
-            if (actualizado.getTenantId() != null) {
-                tenantOwnershipGuard.evictByTenant(actualizado.getTenantId());
-            }
-        }
-        if (tenantFilter != null && entidad.getTenantId() != null) {
-            tenantFilter.evict(entidad.getTenantId());
+        if (applicationEventPublisher != null) {
+            applicationEventPublisher.publishEvent(new EventoActualizadoEvent(id, actualizado.getTenantId()));
         }
         log.info("Evento '{}' actualizado", actualizado.getNombre());
 
@@ -249,143 +211,12 @@ public class EventoService {
                 || hotelesAnterior != requestDTO.isRequiereHoteles()
                 || viajesAnterior != requestDTO.isRequiereViajes()
                 || fotochecksAnterior != requestDTO.isRequiereFotochecks();
-        if (huboCambios) {
-            recalcularEstadosParticipantes(actualizado,
+        if (huboCambios && eventoParticipantesSyncService != null) {
+            eventoParticipantesSyncService.recalcularEstadosParticipantes(actualizado,
                     pagosAnterior, gruposAnterior, hotelesAnterior, viajesAnterior, fotochecksAnterior);
         }
 
         return mapToDTO(actualizado);
-    }
-
-    private void recalcularEstadosParticipantes(EventoEntity evento,
-            boolean pagosAnterior, boolean gruposAnterior,
-            boolean hotelesAnterior, boolean viajesAnterior,
-            boolean fotochecksAnterior) {
-        tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-            List<ParticipantsEntity> participantes = participantRepository.findAllWithRelations();
-            if (participantes.isEmpty()) {
-                log.info("Evento '{}': sin participantes, no se recalculan estados", evento.getNombre());
-                return;
-            }
-
-            EventConfiguration config = evento.getConfiguration();
-            if (config == null && evento.getId() != null) {
-                config = eventConfigurationRepository.findByEventoId(evento.getId()).orElse(null);
-            }
-            final EventConfiguration finalConfig = config != null ? config
-                    : EventConfiguration.defaultForEvento(evento);
-
-            Map<UUID, AccountPayEntity> cuentasPorParticipante = null;
-            if (!pagosAnterior && finalConfig.isPagosActivo() && accountPayRepository != null) {
-                try {
-                    cuentasPorParticipante = accountPayRepository.findAll().stream()
-                            .filter(c -> c.getParticipante() != null && c.getParticipante().getId() != null)
-                            .collect(Collectors.toMap(
-                                    c -> c.getParticipante().getId(),
-                                    Function.identity(),
-                                    (a, b) -> a));
-                } catch (Exception ex) {
-                    log.warn("No se pudieron precargar cuentas de pago en lote: {}", ex.getMessage());
-                }
-            }
-
-            List<ParticipantsEntity> modificados = new ArrayList<>();
-            for (ParticipantsEntity p : participantes) {
-                boolean modificado = false;
-
-                // 1. PAGOS
-                if (pagosAnterior && !finalConfig.isPagosActivo()) {
-                    p.setEstadoPago(EstadoPagoEnum.NO_APLICA);
-                    modificado = true;
-                } else if (!pagosAnterior && finalConfig.isPagosActivo()) {
-                    AccountPayEntity cuenta = cuentasPorParticipante != null ? cuentasPorParticipante.get(p.getId()) : null;
-                    if (cuenta != null && cuenta.getEstado() != null
-                            && cuenta.getEstado() != EstadoPagoEnum.NO_APLICA
-                            && cuenta.getEstado() != EstadoPagoEnum.PENDIENTE) {
-                        p.setEstadoPago(cuenta.getEstado());
-                    } else if (p.getEstadoPago() == EstadoPagoEnum.NO_APLICA) {
-                        p.setEstadoPago(EstadoPagoEnum.PENDIENTE);
-                    }
-                    modificado = true;
-                }
-
-                // 2. VIAJES
-                if (viajesAnterior && !finalConfig.isViajesActivo()) {
-                    p.setEstadoTransporte(EstadoTransporteEnum.NO_APLICA);
-                    modificado = true;
-                } else if (!viajesAnterior && finalConfig.isViajesActivo()) {
-                    if (p.getTravelInformation() != null && tieneDatosTransporteAsignados(p.getTravelInformation())) {
-                        p.setEstadoTransporte(EstadoTransporteEnum.ASIGNADO);
-                    } else if (p.getEstadoTransporte() == EstadoTransporteEnum.NO_APLICA) {
-                        p.setEstadoTransporte(EstadoTransporteEnum.PENDIENTE);
-                    }
-                    modificado = true;
-                }
-
-                // 3. GRUPOS
-                if (gruposAnterior && !finalConfig.isGruposActivo()) {
-                    p.setEstadoGrupo(EstadoGrupoEnum.NO_APLICA);
-                    modificado = true;
-                } else if (!gruposAnterior && finalConfig.isGruposActivo()) {
-                    if (p.getGrupo() != null) {
-                        p.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
-                    } else if (p.getEstadoGrupo() == EstadoGrupoEnum.NO_APLICA) {
-                        p.setEstadoGrupo(EstadoGrupoEnum.PENDIENTE);
-                    }
-                    modificado = true;
-                }
-
-                // 4. HOTELES
-                if (hotelesAnterior && !finalConfig.isHotelesActivo()) {
-                    p.setEstadoHospedaje(EstadoHospedajeEnum.NO_APLICA);
-                    modificado = true;
-                } else if (!hotelesAnterior && finalConfig.isHotelesActivo()) {
-                    if (p.getHabitacion() != null) {
-                        p.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
-                    } else if (p.getEstadoHospedaje() == EstadoHospedajeEnum.NO_APLICA) {
-                        p.setEstadoHospedaje(EstadoHospedajeEnum.PENDIENTE);
-                    }
-                    modificado = true;
-                }
-
-                // 5. FOTOCHECKS
-                if (!fotochecksAnterior && finalConfig.isFotochecksActivo()) {
-                    if (p.getCodigoViaje() == null || p.getCodigoViaje().isBlank()) {
-                        p.setCodigoViaje(CodigoViajeGenerator.generar());
-                        modificado = true;
-                    }
-                } else if (fotochecksAnterior != finalConfig.isFotochecksActivo()) {
-                    modificado = true;
-                }
-
-                if (modificado) {
-                    participantStateContextService.recalcularEstado(p, evento);
-                    modificados.add(p);
-                }
-            }
-            if (!modificados.isEmpty()) {
-                participantRepository.saveAll(modificados);
-            }
-
-            if (!pagosAnterior && finalConfig.isPagosActivo() && tarifaConfigService != null) {
-                try {
-                    tarifaConfigService.sincronizarCuentasPendientes();
-                    log.info("Evento '{}': cuentas de cobro sincronizadas tras habilitar módulo de pagos", evento.getNombre());
-                } catch (Exception ex) {
-                    log.error("Error al sincronizar cuentas de cobro para evento {}: {}", evento.getNombre(), ex.getMessage(), ex);
-                }
-            }
-
-            log.info("Evento '{}': recalculados estados de {} participante(s)",
-                    evento.getNombre(), modificados.size());
-        });
-    }
-
-    private boolean tieneDatosTransporteAsignados(TravelInformationEntity ti) {
-        if (ti == null) return false;
-        return ti.getTipoTransporte() != null
-                || (ti.getEmpresaTransporte() != null && !ti.getEmpresaTransporte().isBlank())
-                || (ti.getNroVuelo() != null && !ti.getNroVuelo().isBlank());
     }
 
     @Transactional
@@ -395,23 +226,8 @@ public class EventoService {
 
         entidad.setActivo(false);
         eventoRepository.save(entidad);
-        if (tenantMetadataCacheService != null) {
-            tenantMetadataCacheService.evict(id);
-            if (entidad.getTenantId() != null) {
-                tenantMetadataCacheService.evictByTenant(entidad.getTenantId());
-            }
-        }
-        if (eventModuleCapabilityService != null) {
-            eventModuleCapabilityService.evict(id);
-        }
-        if (tenantOwnershipGuard != null) {
-            tenantOwnershipGuard.evict(id);
-            if (entidad.getTenantId() != null) {
-                tenantOwnershipGuard.evictByTenant(entidad.getTenantId());
-            }
-        }
-        if (tenantFilter != null && entidad.getTenantId() != null) {
-            tenantFilter.evict(entidad.getTenantId());
+        if (applicationEventPublisher != null) {
+            applicationEventPublisher.publishEvent(new EventoEliminadoEvent(id, entidad.getTenantId()));
         }
         log.info("Evento '{}' eliminado lógicamente (activo=false)", entidad.getNombre());
     }

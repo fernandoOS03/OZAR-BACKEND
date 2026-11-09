@@ -1,27 +1,31 @@
 package com.zendov.core.security.guards;
 
 import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.core.multitenancy.TenantMetadataCacheService;
 import com.zendov.core.security.CustomUserDetails;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.EmptyResultDataAccessException;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
+import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Guard Centralizado de Ownership para sistemas Multi-Tenant (TENANT-01, TENANT-05, AUTH-11b-f).
- * Valida y cachea con TTL de 2 minutos la relación eventoId <-> tenantId <-> organizadorId y el flag activo.
+ * Componente de seguridad centralizado para validar que el usuario autenticado
+ * sea legítimo propietario (organizador) del recurso/tenant al que intenta acceder.
+ *
+ * Utiliza TenantMetadataCacheService como SSoT (Single Source of Truth) para resolver
+ * la metadata de eventos y tenants.
  */
 @Slf4j
 @Component("tenantOwnershipGuard")
 public class TenantOwnershipGuard {
 
-    private final JdbcTemplate jdbcTemplate;
-    private final com.zendov.core.multitenancy.TenantMetadataCacheService tenantMetadataCacheService;
+    private final TenantMetadataCacheService tenantMetadataCacheService;
 
     public record EventMetadata(
             UUID id,
@@ -34,15 +38,17 @@ public class TenantOwnershipGuard {
         }
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
-    public TenantOwnershipGuard(JdbcTemplate jdbcTemplate,
-            @org.springframework.context.annotation.Lazy com.zendov.core.multitenancy.TenantMetadataCacheService tenantMetadataCacheService) {
-        this.jdbcTemplate = jdbcTemplate;
-        this.tenantMetadataCacheService = tenantMetadataCacheService;
+    @Autowired
+    public TenantOwnershipGuard(@Lazy TenantMetadataCacheService tenantMetadataCacheService) {
+        this.tenantMetadataCacheService = Objects.requireNonNull(tenantMetadataCacheService, "tenantMetadataCacheService no puede ser null");
     }
 
-    public TenantOwnershipGuard(JdbcTemplate jdbcTemplate) {
-        this(jdbcTemplate, null);
+    public TenantOwnershipGuard(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
+        this(new com.zendov.core.multitenancy.TenantMetadataCacheService(jdbcTemplate));
+    }
+
+    public TenantOwnershipGuard(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate, TenantMetadataCacheService tenantMetadataCacheService) {
+        this(tenantMetadataCacheService != null ? tenantMetadataCacheService : new com.zendov.core.multitenancy.TenantMetadataCacheService(jdbcTemplate));
     }
 
     /**
@@ -155,95 +161,34 @@ public class TenantOwnershipGuard {
         if (tenantId == null || tenantId.isBlank()) {
             return null;
         }
-        if (tenantMetadataCacheService != null) {
-            try {
-                return tenantMetadataCacheService.getTenantMetadata(tenantId)
-                        .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo(), System.currentTimeMillis()))
-                        .orElse(null);
-            } catch (Exception e) {
-                log.warn("[TenantOwnershipGuard] Fallo al consultar TenantMetadataCacheService, usando fallback SQL: {}", e.getMessage());
-            }
-        }
-
-        String sql = """
-            SELECT id, tenant_id, organizador_id, activo
-            FROM public.eventos
-            WHERE LOWER(tenant_id) = LOWER(?) OR LOWER(slug) = LOWER(?)
-            ORDER BY activo DESC
-            LIMIT 1
-        """;
-
-        try {
-            return jdbcTemplate.queryForObject(sql, (rs, rowNum) -> {
-                String idStr = rs.getString("id");
-                UUID id = idStr != null ? UUID.fromString(idStr) : null;
-                String tId = rs.getString("tenant_id");
-                String orgStr = rs.getString("organizador_id");
-                UUID orgId = orgStr != null ? UUID.fromString(orgStr) : null;
-                boolean act = rs.getBoolean("activo");
-                return new EventMetadata(id, tId, orgId, act, System.currentTimeMillis());
-            }, tenantId, tenantId);
-        } catch (EmptyResultDataAccessException e) {
-            return null;
-        }
+        return tenantMetadataCacheService.getTenantMetadata(tenantId)
+                .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo(), System.currentTimeMillis()))
+                .orElse(null);
     }
 
     public EventMetadata getMetadataByEventoId(UUID eventoId) {
         if (eventoId == null) {
             return null;
         }
-        if (tenantMetadataCacheService != null) {
-            try {
-                return tenantMetadataCacheService.getTenantMetadata(eventoId.toString())
-                        .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo(), System.currentTimeMillis()))
-                        .orElse(null);
-            } catch (Exception e) {
-                log.warn("[TenantOwnershipGuard] Fallo al consultar TenantMetadataCacheService, usando fallback SQL: {}", e.getMessage());
-            }
-        }
-
-        String sql = """
-            SELECT id, tenant_id, organizador_id, activo
-            FROM public.eventos
-            WHERE id = ?
-            LIMIT 1
-        """;
-
-        try {
-            return jdbcTemplate.queryForObject(sql, (rs, rowNum) -> {
-                String idStr = rs.getString("id");
-                UUID id = idStr != null ? UUID.fromString(idStr) : null;
-                String tId = rs.getString("tenant_id");
-                String orgStr = rs.getString("organizador_id");
-                UUID orgId = orgStr != null ? UUID.fromString(orgStr) : null;
-                boolean act = rs.getBoolean("activo");
-                return new EventMetadata(id, tId, orgId, act, System.currentTimeMillis());
-            }, eventoId);
-        } catch (EmptyResultDataAccessException e) {
-            return null;
-        }
+        return tenantMetadataCacheService.getTenantMetadata(eventoId.toString())
+                .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo(), System.currentTimeMillis()))
+                .orElse(null);
     }
 
     public void evict(UUID eventoId) {
         if (eventoId == null) return;
-        if (tenantMetadataCacheService != null) {
-            tenantMetadataCacheService.evict(eventoId);
-        }
+        tenantMetadataCacheService.evict(eventoId);
         log.debug("[TenantOwnershipGuard] Caché invalidada para evento ID: {}", eventoId);
     }
 
     public void evictByTenant(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) return;
-        if (tenantMetadataCacheService != null) {
-            tenantMetadataCacheService.evictByTenant(tenantId);
-        }
+        tenantMetadataCacheService.evictByTenant(tenantId);
         log.debug("[TenantOwnershipGuard] Caché invalidada para tenant: {}", tenantId);
     }
 
     public void evictAll() {
-        if (tenantMetadataCacheService != null) {
-            tenantMetadataCacheService.evictAll();
-        }
+        tenantMetadataCacheService.evictAll();
         log.debug("[TenantOwnershipGuard] Toda la caché de ownership ha sido limpiada");
     }
 

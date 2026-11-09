@@ -143,6 +143,28 @@ class JwtFilterAndDenylistTest {
     }
 
     @Test
+    @DisplayName("JwtFilter: Token expirado deja contexto anónimo y continúa cadena para rutas permitAll (B-01)")
+    void testExpiredTokenAllowsChainAsAnonymous() throws Exception {
+        JwtUtil expiredJwtUtil = new JwtUtil();
+        ReflectionTestUtils.setField(expiredJwtUtil, "CLAVE_SECRETA", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        ReflectionTestUtils.setField(expiredJwtUtil, "expirationMs", -10000L);
+        expiredJwtUtil.init();
+
+        String expiredToken = expiredJwtUtil.generarToken("user@test.com");
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer " + expiredToken);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        jwtFilter.doFilter(request, response, filterChain);
+
+        // B-01: Continúa la cadena como anónimo sin cortar con 401
+        verify(filterChain, times(1)).doFilter(request, response);
+        assertNull(SecurityContextHolder.getContext().getAuthentication(),
+                "JwtFilter no debe establecer autenticación para un token expirado");
+    }
+
+    @Test
     @DisplayName("JwtFilter: Token con token_version obsoleto es rechazado (M-16)")
     void testObsoleteTokenVersionRejected() throws Exception {
         UUID userId = UUID.randomUUID();

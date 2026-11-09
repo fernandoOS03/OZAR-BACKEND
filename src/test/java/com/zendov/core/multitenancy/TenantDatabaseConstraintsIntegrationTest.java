@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
         "cloudflare.r2.public-url=https://dummy.r2.dev",
         "frontend.url.registro.viaje=https://dummy.com",
         "jwt.secret.key=MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4",
-        "cors.allowed-origins=*",
+        "cors.allowed-origins=http://localhost:5173",
         "registration-token.secret=mySecretKeyForTestingPurposesThatIsLongEnough1234567890"
 })
 class TenantDatabaseConstraintsIntegrationTest {

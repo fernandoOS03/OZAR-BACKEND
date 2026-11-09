@@ -330,7 +330,7 @@ class SecurityAppSecIntegrationTest {
                             .header("X-Forwarded-For", clientIp)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(requestJson))
-                    .andExpect(status().isBadRequest())
+                    .andExpect(status().isUnauthorized())
                     .andExpect(jsonPath("$.message").value("Credenciales inválidas"));
         }
 

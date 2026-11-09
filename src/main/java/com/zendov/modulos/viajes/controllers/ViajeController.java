@@ -47,8 +47,8 @@ public class ViajeController {
 
     @Autowired
     public ViajeController(ViajeService viajeService, RateLimitingService rateLimitingService) {
-        this.viajeService = viajeService;
-        this.rateLimitingService = rateLimitingService;
+        this.viajeService = java.util.Objects.requireNonNull(viajeService, "viajeService no puede ser null");
+        this.rateLimitingService = java.util.Objects.requireNonNull(rateLimitingService, "rateLimitingService no puede ser null");
     }
 
     public ViajeController(ViajeService viajeService) {

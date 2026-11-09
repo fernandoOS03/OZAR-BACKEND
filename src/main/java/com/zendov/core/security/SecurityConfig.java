@@ -157,13 +157,13 @@ public class SecurityConfig {
 					"cors.allowed-origins está vacío. Define CORS_ALLOWED_ORIGINS con orígenes concretos (ej: http://localhost:5173).");
 		}
 
-		// '*' es inválido en setAllowedOrigins con allowCredentials(true);
-		// allowedOriginPatterns lo admite explícitamente (AUTH-14)
+		// M-22: '*' con allowCredentials(true) refleja cualquier origen con credenciales
+		// y expone la API a peticiones autenticadas cross-site.
 		if (origins.contains("*")) {
-			configuration.setAllowedOriginPatterns(origins);
-		} else {
-			configuration.setAllowedOrigins(origins);
+			throw new IllegalStateException("CORS_ALLOWED_ORIGINS no admite '*' con credenciales");
 		}
+
+		configuration.setAllowedOrigins(origins);
 
 		configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
 		configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Tenant-ID", "Accept", "X-Internal-Migration-Key"));

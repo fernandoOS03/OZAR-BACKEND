@@ -48,13 +48,19 @@ class CorsConfigurationSourceTest {
     }
 
     @Test
-    @DisplayName("Wildcard '*': se modela como allowedOriginPatterns (válido con allowCredentials)")
-    void wildcardIsMappedToAllowedOriginPatterns() {
-        CorsConfiguration configuration = configurationOf(buildSource(List.of("*")));
+    @DisplayName("Wildcard '*': falla al arrancar por incompatibilidad con allowCredentials(true) (M-22)")
+    void wildcardFailsFast() {
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> buildSource(List.of("*")));
+        assertTrue(exception.getMessage().contains("CORS_ALLOWED_ORIGINS no admite '*' con credenciales"));
+    }
 
-        assertNull(configuration.getAllowedOrigins());
-        assertEquals(List.of("*"), configuration.getAllowedOriginPatterns());
-        assertTrue(configuration.getAllowCredentials());
+    @Test
+    @DisplayName("Wildcard '*' combinado con otros orígenes: también falla al arrancar (M-22)")
+    void wildcardWithOtherOriginsFailsFast() {
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> buildSource(List.of("http://localhost:5173", "*")));
+        assertTrue(exception.getMessage().contains("CORS_ALLOWED_ORIGINS no admite '*' con credenciales"));
     }
 
     @Test

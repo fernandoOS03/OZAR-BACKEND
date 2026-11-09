@@ -47,23 +47,13 @@ public class SyncService {
             EventoRepository eventoRepository,
             TenantRunner tenantRunner,
             SecurityHelper securityHelper) {
-        this.beneficioRepository = beneficioRepository;
-        this.escaneoRepository = escaneoRepository;
-        this.participantRepository = participantRepository;
-        this.staffRepository = staffRepository;
-        this.eventoRepository = eventoRepository;
-        this.tenantRunner = tenantRunner;
-        this.securityHelper = securityHelper;
-    }
-
-    public SyncService(
-            BeneficioRepository beneficioRepository,
-            EscaneoRepository escaneoRepository,
-            ParticipantRepository participantRepository,
-            StaffRepository staffRepository,
-            EventoRepository eventoRepository,
-            TenantRunner tenantRunner) {
-        this(beneficioRepository, escaneoRepository, participantRepository, staffRepository, eventoRepository, tenantRunner, null);
+        this.beneficioRepository = Objects.requireNonNull(beneficioRepository, "beneficioRepository no puede ser null");
+        this.escaneoRepository = Objects.requireNonNull(escaneoRepository, "escaneoRepository no puede ser null");
+        this.participantRepository = Objects.requireNonNull(participantRepository, "participantRepository no puede ser null");
+        this.staffRepository = Objects.requireNonNull(staffRepository, "staffRepository no puede ser null");
+        this.eventoRepository = Objects.requireNonNull(eventoRepository, "eventoRepository no puede ser null");
+        this.tenantRunner = Objects.requireNonNull(tenantRunner, "tenantRunner no puede ser null");
+        this.securityHelper = Objects.requireNonNull(securityHelper, "securityHelper no puede ser null");
     }
 
     /**
@@ -125,12 +115,6 @@ public class SyncService {
             for (BeneficioEntity b : listaBeneficios) {
                 beneficiosMap.put(b.getId(), b);
             }
-            // Fallback para mocks que solo stubbean findById
-            for (UUID bId : beneficioIds) {
-                if (!beneficiosMap.containsKey(bId)) {
-                    beneficioRepository.findById(bId).ifPresent(b -> beneficiosMap.put(b.getId(), b));
-                }
-            }
         }
 
         // 2. Prefetch en lote de participantes (UUIDs, DNIs, Códigos de Viaje)
@@ -165,15 +149,6 @@ public class SyncService {
             for (ParticipantsEntity p : porId) {
                 participantesPorId.put(p.getId(), p);
                 registrarEnMapas(p, participantesPorDni, participantesPorCodigo);
-            }
-            // Fallback para mocks
-            for (UUID pid : partUuids) {
-                if (!participantesPorId.containsKey(pid)) {
-                    participantRepository.findById(pid).ifPresent(p -> {
-                        participantesPorId.put(p.getId(), p);
-                        registrarEnMapas(p, participantesPorDni, participantesPorCodigo);
-                    });
-                }
             }
         }
         if (!partDnis.isEmpty()) {

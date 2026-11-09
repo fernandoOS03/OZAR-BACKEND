@@ -331,4 +331,20 @@ class GlobalExceptionHandlerTest {
         assertEquals("Payload Too Large", body.error());
         assertEquals("El archivo supera el tamaño máximo permitido", body.mensaje());
     }
+
+    @Test
+    @DisplayName("B-02: BadCredentialsException debe devolver HTTP 401 Unauthorized con formato ErrorResponse estándar")
+    void testHandleBadCredentialsException_Returns401() {
+        org.springframework.security.authentication.BadCredentialsException ex =
+                new org.springframework.security.authentication.BadCredentialsException("Credenciales inválidas");
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleAuthenticationException(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals(401, response.getBody().status());
+        assertEquals("Unauthorized", response.getBody().error());
+        assertEquals("Credenciales inválidas", response.getBody().mensaje());
+    }
 }

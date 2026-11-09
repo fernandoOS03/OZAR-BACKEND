@@ -1,11 +1,14 @@
 package com.zendov.shared.services;
 
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.RateLimitExceededException;
 import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.RateLimitingService;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.usuarios.entities.UsersEntity;
 import com.zendov.modulos.usuarios.repositories.UserRepository;
+import com.zendov.shared.dtos.RespuestaSubidaRecurso;
 import com.zendov.shared.enums.TipoRecurso;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -16,11 +19,18 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Transactional;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Object;
 
+import java.lang.reflect.Method;
+import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -42,15 +52,19 @@ class AlmacenamientoServiceSecurityTest {
     @Mock
     private TenantOwnershipGuard tenantOwnershipGuard;
 
+    @Mock
+    private RateLimitingService rateLimitingService;
+
     private AlmacenamientoService service;
 
     private final UUID testUserId = UUID.randomUUID();
 
     @BeforeEach
     void setUp() {
-        service = new AlmacenamientoService(s3Client, userRepository, securityHelper, tenantOwnershipGuard);
+        service = new AlmacenamientoService(s3Client, userRepository, securityHelper, tenantOwnershipGuard, rateLimitingService);
         ReflectionTestUtils.setField(service, "nombreBucket", "test-bucket");
         ReflectionTestUtils.setField(service, "urlPublicaBase", "https://cdn.zendovevents.com");
+        ReflectionTestUtils.setField(service, "cuotaMaximaBytes", 52428800L);
 
         CustomUserDetails userDetails = new CustomUserDetails(testUserId, "test@zendov.com");
         lenient().when(securityHelper.getCurrentUser()).thenReturn(userDetails);
@@ -317,5 +331,199 @@ class AlmacenamientoServiceSecurityTest {
         DeleteObjectRequest req = captor.getValue();
         assertEquals("test-bucket", req.bucket());
         assertEquals(prefijoPropio + "/logo/mi-logo.png", req.key());
+    }
+
+    // =========================================================================
+    // Tests M-25: Rate limiting, Cuotas por usuario, Desacople de @Transactional y Orden de operaciones
+    // =========================================================================
+
+    @Test
+    @DisplayName("[M-25] Debe verificar rate limiting de subidas (20 subidas/min) por usuario")
+    void testSubida_verificaRateLimitingPorUsuario() {
+        UsersEntity usuario = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Carlos")
+                .apellidos("García")
+                .build();
+        when(userRepository.findById(testUserId)).thenReturn(Optional.of(usuario));
+
+        byte[] validPngBytes = new byte[] {
+                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D
+        };
+        MockMultipartFile file = new MockMultipartFile("archivo", "logo.png", "image/png", validPngBytes);
+
+        RespuestaSubidaRecurso respuesta = service.procesarSubidaRecursoSeguro(file, TipoRecurso.LOGO_EMPRESA, null);
+
+        assertNotNull(respuesta);
+        verify(rateLimitingService).checkAllowed("upload:" + testUserId, 20);
+    }
+
+    @Test
+    @DisplayName("[M-25] Debe bloquear la subida si el usuario excede el límite de tasa (RateLimitExceededException)")
+    void testSubida_bloqueaPorRateLimitExcedido() {
+        byte[] validPngBytes = new byte[] {
+                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D
+        };
+        MockMultipartFile file = new MockMultipartFile("archivo", "logo.png", "image/png", validPngBytes);
+
+        doThrow(new RateLimitExceededException("Demasiados intentos de subida. Espere 45 segundos.", 45))
+                .when(rateLimitingService).checkAllowed("upload:" + testUserId, 20);
+
+        assertThrows(RateLimitExceededException.class, () ->
+                service.procesarSubidaRecursoSeguro(file, TipoRecurso.LOGO_EMPRESA, null));
+
+        verify(s3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    }
+
+    @Test
+    @DisplayName("[M-25] Debe rechazar la subida si el usuario excede la cuota máxima de almacenamiento")
+    void testSubida_bloqueaPorCuotaExcedida() {
+        UsersEntity usuario = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Carlos")
+                .apellidos("García")
+                .build();
+        when(userRepository.findById(testUserId)).thenReturn(Optional.of(usuario));
+
+        // Simular que el usuario ya tiene 52,428,800 bytes (50 MB) consumidos
+        S3Object objetoGrande = S3Object.builder()
+                .key("carlos-garcia-" + testUserId.toString().substring(0, 8) + "/logo/foto-previa.png")
+                .size(52428800L)
+                .build();
+        ListObjectsV2Response respuestaListado = ListObjectsV2Response.builder()
+                .contents(Collections.singletonList(objetoGrande))
+                .isTruncated(false)
+                .build();
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(respuestaListado);
+
+        byte[] validPngBytes = new byte[] {
+                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D
+        };
+        MockMultipartFile file = new MockMultipartFile("archivo", "logo.png", "image/png", validPngBytes);
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () ->
+                service.subirArchivoSeguro(file, TipoRecurso.LOGO_EMPRESA, testUserId, null));
+
+        assertTrue(ex.getMessage().contains("cuota máxima de almacenamiento"));
+        verify(s3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    }
+
+    @Test
+    @DisplayName("[M-25] Debe sumar correctamente el espacio usado cuando ListObjectsV2 requiere paginación")
+    void testCalculoCuota_soportaPaginacionConContinuationToken() {
+        S3Object obj1 = S3Object.builder().key("prefijo/obj1.png").size(10_000_000L).build();
+        S3Object obj2 = S3Object.builder().key("prefijo/obj2.png").size(15_000_000L).build();
+
+        ListObjectsV2Response pagina1 = ListObjectsV2Response.builder()
+                .contents(Collections.singletonList(obj1))
+                .isTruncated(true)
+                .nextContinuationToken("token-pagina-2")
+                .build();
+
+        ListObjectsV2Response pagina2 = ListObjectsV2Response.builder()
+                .contents(Collections.singletonList(obj2))
+                .isTruncated(false)
+                .build();
+
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class)))
+                .thenReturn(pagina1)
+                .thenReturn(pagina2);
+
+        long total = service.calcularAlmacenamientoUsadoPorUsuario("carlos-garcia-12345678");
+        assertEquals(25_000_000L, total);
+    }
+
+    @Test
+    @DisplayName("[M-25] Compensación: si falla el guardado en BD, debe borrar el archivo recién subido en R2 y NO borrar el logo anterior")
+    void testSubidaLogo_compensacionPorFalloEnBdEliminaArchivoR2YConservaLogoAnterior() {
+        String slugUsuario = "carlos-garcia-" + testUserId.toString().substring(0, 8);
+        String logoAnteriorUrl = "https://cdn.zendovevents.com/" + slugUsuario + "/logo/logo-viejo.png";
+
+        UsersEntity usuario = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Carlos")
+                .apellidos("García")
+                .logoUrl(logoAnteriorUrl)
+                .build();
+
+        when(userRepository.findById(testUserId)).thenReturn(Optional.of(usuario));
+        when(userRepository.save(any(UsersEntity.class))).thenThrow(new RuntimeException("Simulated database failure"));
+
+        byte[] validPngBytes = new byte[] {
+                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D
+        };
+        MockMultipartFile file = new MockMultipartFile("archivo", "logo.png", "image/png", validPngBytes);
+
+        RuntimeException ex = assertThrows(RuntimeException.class, () ->
+                service.procesarSubidaRecursoSeguro(file, TipoRecurso.LOGO_EMPRESA, null));
+
+        assertEquals("Simulated database failure", ex.getMessage());
+
+        // Verificaciones críticas:
+        // 1. Debe haber intentado subir el archivo
+        verify(s3Client).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+
+        // 2. Debe haber llamado a deleteObject para eliminar el archivo recién subido (compensación)
+        ArgumentCaptor<DeleteObjectRequest> deleteCaptor = ArgumentCaptor.forClass(DeleteObjectRequest.class);
+        verify(s3Client).deleteObject(deleteCaptor.capture());
+
+        DeleteObjectRequest deleteRequest = deleteCaptor.getValue();
+        // El archivo borrado NO debe ser el logo anterior
+        assertNotEquals(slugUsuario + "/logo/logo-viejo.png", deleteRequest.key());
+        // El archivo borrado DEBE ser el nuevo archivo recién subido bajo el prefijo
+        assertTrue(deleteRequest.key().startsWith(slugUsuario + "/logo/"));
+        assertTrue(deleteRequest.key().endsWith(".png"));
+    }
+
+    @Test
+    @DisplayName("[M-25] Exito: borra el logo anterior solo tras la confirmación del guardado en BD (afterCommit)")
+    void testSubidaLogo_exitoBorraLogoAnteriorDespuesDelGuardado() {
+        String slugUsuario = "carlos-garcia-" + testUserId.toString().substring(0, 8);
+        String logoAnteriorUrl = "https://cdn.zendovevents.com/" + slugUsuario + "/logo/logo-viejo.png";
+
+        UsersEntity usuario = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Carlos")
+                .apellidos("García")
+                .logoUrl(logoAnteriorUrl)
+                .build();
+
+        when(userRepository.findById(testUserId)).thenReturn(Optional.of(usuario));
+
+        byte[] validPngBytes = new byte[] {
+                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D
+        };
+        MockMultipartFile file = new MockMultipartFile("archivo", "logo.png", "image/png", validPngBytes);
+
+        RespuestaSubidaRecurso respuesta = service.procesarSubidaRecursoSeguro(file, TipoRecurso.LOGO_EMPRESA, null);
+
+        assertNotNull(respuesta);
+        verify(userRepository).save(any(UsersEntity.class));
+
+        // Debe haber borrado el logo anterior
+        ArgumentCaptor<DeleteObjectRequest> deleteCaptor = ArgumentCaptor.forClass(DeleteObjectRequest.class);
+        verify(s3Client).deleteObject(deleteCaptor.capture());
+
+        DeleteObjectRequest deleteRequest = deleteCaptor.getValue();
+        assertEquals(slugUsuario + "/logo/logo-viejo.png", deleteRequest.key());
+    }
+
+    @Test
+    @DisplayName("[M-25] Métodos de subida en AlmacenamientoService no deben tener @Transactional para evitar retener conexiones de BD durante I/O de R2")
+    void testMetodosSubida_noTienenAnotacionTransactional() throws NoSuchMethodException {
+        Method procesarSeguro = AlmacenamientoService.class.getMethod(
+                "procesarSubidaRecursoSeguro", org.springframework.web.multipart.MultipartFile.class, TipoRecurso.class, UUID.class);
+        assertNull(procesarSeguro.getAnnotation(Transactional.class),
+                "procesarSubidaRecursoSeguro no debe tener @Transactional");
+
+        Method procesarCompat = AlmacenamientoService.class.getMethod(
+                "procesarSubidaRecurso", org.springframework.web.multipart.MultipartFile.class, TipoRecurso.class, UUID.class);
+        assertNull(procesarCompat.getAnnotation(Transactional.class),
+                "procesarSubidaRecurso no debe tener @Transactional");
+
+        Method subirLogo = AlmacenamientoService.class.getMethod(
+                "subirLogoEmpresa", org.springframework.web.multipart.MultipartFile.class, UUID.class);
+        assertNull(subirLogo.getAnnotation(Transactional.class),
+                "subirLogoEmpresa no debe tener @Transactional");
     }
 }
