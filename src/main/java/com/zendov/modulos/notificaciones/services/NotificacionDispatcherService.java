@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -100,6 +101,11 @@ public class NotificacionDispatcherService {
                 boletoService, logNotificacionRepository, senders, null, urlActualizacion, urlBoleto);
     }
 
+    /**
+     * M-03: Despacho individual desacoplado de transacciones de base de datos.
+     * La lectura de la entidad del participante se realiza en una transacción corta de tenant,
+     * liberando la conexión de BD antes de la generación de PDF y el envío HTTP externo a SES.
+     */
     public void despacharIndividual(UUID participanteId, UUID eventoId, TipoDisparadorEnum disparador) {
         if (participanteId == null || eventoId == null || disparador == null) {
             log.warn("[Notificaciones] Parámetros insuficientes: participanteId={}, eventoId={}, disparador={}",
@@ -113,24 +119,35 @@ public class NotificacionDispatcherService {
             return;
         }
 
-        if (tenantRunner != null && evento.getTenantId() != null
-                && !evento.getTenantId().equals(TenantContext.getCurrentTenant())) {
-            tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-                ParticipantsEntity participante = participantRepository.findById(participanteId).orElse(null);
-                if (participante == null) {
-                    log.warn("[Notificaciones] Participante {} no encontrado en tenant {}. Despacho cancelado.",
-                            participanteId, evento.getTenantId());
-                    return;
-                }
-                despacharIndividual(participante, evento, disparador);
+        String tenantId = evento.getTenantId();
+        ParticipantsEntity participante;
+        if (tenantRunner != null && tenantId != null && !tenantId.equals(TenantContext.getCurrentTenant())) {
+            final AtomicReference<ParticipantsEntity> partRef = new AtomicReference<>();
+            tenantRunner.runInTenantContext(tenantId, () -> {
+                partRef.set(participantRepository.findById(participanteId).orElse(null));
             });
+            participante = partRef.get();
         } else {
-            ParticipantsEntity participante = participantRepository.findById(participanteId).orElse(null);
-            if (participante == null) {
-                log.warn("[Notificaciones] Participante {} no encontrado. Despacho cancelado.", participanteId);
-                return;
-            }
+            participante = participantRepository.findById(participanteId).orElse(null);
+        }
+
+        if (participante == null) {
+            log.warn("[Notificaciones] Participante {} no encontrado. Despacho cancelado.", participanteId);
+            return;
+        }
+
+        String prevTenant = TenantContext.getCurrentTenant();
+        if (tenantId != null && !tenantId.isBlank()) {
+            TenantContext.setCurrentTenant(tenantId);
+        }
+        try {
             despacharIndividual(participante, evento, disparador);
+        } finally {
+            if (prevTenant != null) {
+                TenantContext.setCurrentTenant(prevTenant);
+            } else {
+                TenantContext.clear();
+            }
         }
     }
 
@@ -263,6 +280,10 @@ public class NotificacionDispatcherService {
         }
     }
 
+    /**
+     * M-03: Despacho en lote sin retener conexiones transaccionales durante la iteración completa.
+     * Obtiene los participantes en una lectura corta y ejecuta cada despacho individualmente fuera de tx.
+     */
     public int despacharLote(UUID eventoId, TipoDisparadorEnum disparador, EstadoGeneralEnum filtroEstado) {
         if (eventoId == null || disparador == null) {
             log.warn("[Notificaciones] Parámetros insuficientes para despacharLote: eventoId={}, disparador={}",
@@ -284,31 +305,50 @@ public class NotificacionDispatcherService {
             return 0;
         }
 
-        if (tenantRunner != null && evento.getTenantId() != null
-                && !evento.getTenantId().equals(TenantContext.getCurrentTenant())) {
-            return tenantRunner.runInTenantContext(evento.getTenantId(), () ->
-                    ejecutarDespachoLote(evento, disparador, filtroEstado));
+        List<ParticipantsEntity> participantes;
+        String tenantId = evento.getTenantId();
+        if (tenantRunner != null && tenantId != null && !tenantId.equals(TenantContext.getCurrentTenant())) {
+            final AtomicReference<List<ParticipantsEntity>> partsRef = new AtomicReference<>();
+            tenantRunner.runInTenantContext(tenantId, () -> {
+                List<ParticipantsEntity> list = (filtroEstado != null)
+                        ? participantRepository.findByEstadoGeneral(filtroEstado)
+                        : participantRepository.findAll();
+                partsRef.set(list);
+            });
+            participantes = partsRef.get();
         } else {
-            return ejecutarDespachoLote(evento, disparador, filtroEstado);
+            participantes = (filtroEstado != null)
+                    ? participantRepository.findByEstadoGeneral(filtroEstado)
+                    : participantRepository.findAll();
         }
-    }
 
-    private int ejecutarDespachoLote(EventoEntity evento, TipoDisparadorEnum disparador, EstadoGeneralEnum filtroEstado) {
-        List<ParticipantsEntity> participantes = (filtroEstado != null)
-                ? participantRepository.findByEstadoGeneral(filtroEstado)
-                : participantRepository.findAll();
+        if (participantes == null || participantes.isEmpty()) {
+            return 0;
+        }
 
-        int procesados = 0;
-        for (ParticipantsEntity participante : participantes) {
-            try {
-                despacharIndividual(participante, evento, disparador);
-                procesados++;
-            } catch (Exception e) {
-                log.error("[Notificaciones] Error en lote despachando a participante {}: {}",
-                        participante.getId(), e.getMessage(), e);
+        String prevTenant = TenantContext.getCurrentTenant();
+        if (tenantId != null && !tenantId.isBlank()) {
+            TenantContext.setCurrentTenant(tenantId);
+        }
+        try {
+            int procesados = 0;
+            for (ParticipantsEntity participante : participantes) {
+                try {
+                    despacharIndividual(participante, evento, disparador);
+                    procesados++;
+                } catch (Exception e) {
+                    log.error("[Notificaciones] Error en lote despachando a participante {}: {}",
+                            participante.getId(), e.getMessage(), e);
+                }
+            }
+            return procesados;
+        } finally {
+            if (prevTenant != null) {
+                TenantContext.setCurrentTenant(prevTenant);
+            } else {
+                TenantContext.clear();
             }
         }
-        return procesados;
     }
 
     public Map<String, String> construirVariables(ParticipantsEntity participante, EventoEntity evento) {

@@ -90,13 +90,6 @@ public class TenantFilter extends OncePerRequestFilter {
 
         String resolvedTenantId = null;
         if (hasTenantHeader) {
-            // El alta pública no pasa por TenantOwnershipGuard. Reconsultamos el estado
-            // activo para impedir que el cache admita registros tras desactivar el evento.
-            if (isPublicRegistrationOrFormPath(uri, method)) {
-                if (tenantMetadataCacheService != null) {
-                    tenantMetadataCacheService.evictByTenant(rawTenant.trim());
-                }
-            }
             resolvedTenantId = resolveTenantWithoutJpa(rawTenant);
         }
 

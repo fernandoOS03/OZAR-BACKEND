@@ -20,8 +20,8 @@ public class CacheConfig {
     public CacheManager cacheManager() {
         CaffeineCacheManager cacheManager = new CaffeineCacheManager(TENANT_METADATA_CACHE, TENANT_TARIFAS_CACHE);
         cacheManager.setCaffeine(Caffeine.newBuilder()
-                .maximumSize(500)
-                .expireAfterWrite(10, TimeUnit.MINUTES)
+                .maximumSize(2_000)
+                .expireAfterWrite(5, TimeUnit.MINUTES)
                 .recordStats());
         return cacheManager;
     }

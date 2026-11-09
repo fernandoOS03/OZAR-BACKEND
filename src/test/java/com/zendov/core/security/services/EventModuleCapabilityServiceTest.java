@@ -95,7 +95,7 @@ class EventModuleCapabilityServiceTest {
                 Set.of(ModuloEnum.PAGOS)
         );
 
-        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(), any(), any(), any()))
+        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any()))
                 .thenReturn(dummy);
 
         Method method = DummyService.class.getMethod("executePaymentOperation");
@@ -111,7 +111,7 @@ class EventModuleCapabilityServiceTest {
         }
 
         // Assert 1: BD consultada exactamente 1 vez por TenantMetadataCacheService
-        verify(jdbcTemplate, times(1)).queryForObject(anyString(), any(RowMapper.class), any(), any(), any(), any());
+        verify(jdbcTemplate, times(1)).queryForObject(anyString(), any(RowMapper.class), any());
 
         // Act 2: Invalidador explícito por ID de evento delegando en tenantMetadataCacheService
         capabilityService.evict(eventoId);
@@ -120,7 +120,7 @@ class EventModuleCapabilityServiceTest {
         assertDoesNotThrow(() -> moduleGuardAspect.validateModuleAccess(joinPoint));
 
         // Assert 2: Al invalidarse la caché, consulta nuevamente (total 2 veces)
-        verify(jdbcTemplate, times(2)).queryForObject(anyString(), any(RowMapper.class), any(), any(), any(), any());
+        verify(jdbcTemplate, times(2)).queryForObject(anyString(), any(RowMapper.class), any());
     }
 
     @Test
@@ -132,7 +132,7 @@ class EventModuleCapabilityServiceTest {
                 Set.of(ModuloEnum.PAGOS) // VIAJES está inactivo
         );
 
-        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(), any(), any(), any()))
+        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any()))
                 .thenReturn(dummy);
 
         Method method = DummyService.class.getMethod("executeTravelOperation");
@@ -148,7 +148,7 @@ class EventModuleCapabilityServiceTest {
         }
 
         // BD consultada 1 sola vez gracias a SSoT Caffeine
-        verify(jdbcTemplate, times(1)).queryForObject(anyString(), any(RowMapper.class), any(), any(), any(), any());
+        verify(jdbcTemplate, times(1)).queryForObject(anyString(), any(RowMapper.class), any());
     }
 
     @Test

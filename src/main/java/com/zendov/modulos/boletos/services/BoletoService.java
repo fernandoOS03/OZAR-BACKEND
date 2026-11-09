@@ -32,7 +32,6 @@ import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
-@Transactional(readOnly = true)
 public class BoletoService {
 
     private final ParticipantRepository participantRepository;
@@ -110,6 +109,7 @@ public class BoletoService {
      * @param participanteId ID del participante
      * @return arreglo de bytes del PDF generado
      */
+    @Transactional(readOnly = true)
     public byte[] enviarBoletoIndividual(UUID participanteId) {
         ParticipantsEntity participante = participantRepository.findById(participanteId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -137,13 +137,18 @@ public class BoletoService {
      * @param participanteId ID del participante
      * @return arreglo de bytes del PDF generado
      */
-    public byte[] generarPdfParticipante(UUID participanteId) {
+    @Transactional(readOnly = true)
+    public BoletoParticipanteDTO obtenerBoletoDto(UUID participanteId) {
         ParticipantsEntity participante = participantRepository.findById(participanteId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Participante no encontrado: " + participanteId));
-
         validarEventoConBoletos();
-        return construirPdf(mapearADto(participante));
+        return mapearADto(participante);
+    }
+
+    public byte[] generarPdfParticipante(UUID participanteId) {
+        BoletoParticipanteDTO dto = obtenerBoletoDto(participanteId);
+        return construirPdf(dto);
     }
 
     /**

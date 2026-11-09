@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -102,8 +104,20 @@ public class PlantillaNotificacionController {
     public ResponseEntity<Map<String, String>> preview(@PathVariable UUID id) {
         String content = plantillaNotificacionService.previewConEjemplo(id);
         String safeContent = content != null ? content : "";
-        return ResponseEntity.ok(Map.of(
-                "preview", safeContent,
-                "html", safeContent));
+        return ResponseEntity.ok()
+                .header("Content-Security-Policy", "default-src 'none'; img-src https:")
+                .body(Map.of(
+                        "preview", safeContent,
+                        "html", safeContent));
+    }
+
+    @GetMapping(value = {"/preview/{id}/html", "/preview/{id}/render"}, produces = MediaType.TEXT_HTML_VALUE)
+    public ResponseEntity<String> previewHtml(@PathVariable UUID id) {
+        String content = plantillaNotificacionService.previewConEjemplo(id);
+        String safeContent = content != null ? content : "";
+        return ResponseEntity.ok()
+                .header("Content-Security-Policy", "default-src 'none'; img-src https:")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(safeContent);
     }
 }

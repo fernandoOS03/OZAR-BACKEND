@@ -1,37 +1,59 @@
 package com.zendov.core.multitenancy;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.zendov.core.config.CacheConfig;
 import com.zendov.shared.enums.ModuloEnum;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.EnumSet;
-import java.util.Map;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Servicio centralizado de metadata de tenants y módulos con caché Caffeine.
- * Elimina las consultas repetitivas a public.eventos y public.event_configurations
- * en cada petición HTTP dentro de TenantFilter, TenantOwnershipGuard y ModuleGuardAspect.
+ * Servicio centralizado de metadata de tenants y módulos con caché Caffeine explícita (M-01).
+ *
+ * Características:
+ * - Consultas negativas cacheadas (Optional.empty) con TTL corto para evitar ataques de denegación de servicio por consultas repetitivas de identificadores inexistentes.
+ * - Desalojo automático y límite máximo de entradas (2,000) sin mapas de alias en memoria no acotados.
+ * - Consultas SQL segregadas por tipo de identificador (UUID, tenant_id, slug) para aprovechar los índices B-tree correspondientes sin CAST ni scans ineficientes.
  */
 @Slf4j
 @Service
 public class TenantMetadataCacheService {
 
-    private final JdbcTemplate jdbcTemplate;
-    private final CacheManager cacheManager;
+    private static final String SELECT_FIELDS = """
+            SELECT e.id AS evento_id,
+                   e.tenant_id,
+                   e.slug,
+                   e.organizador_id,
+                   e.activo,
+                   ec.pagos_activo,
+                   ec.viajes_activo,
+                   ec.hoteles_activo,
+                   ec.grupos_activo,
+                   ec.fotochecks_activo,
+                   ec.boletos_activo,
+                   ec.notificaciones_activo
+            FROM public.eventos e
+            LEFT JOIN public.event_configurations ec ON ec.evento_id = e.id
+            """;
 
-    // Mapeo inverso para invalidar en cascada todas las variantes de claves (UUID, slug, tenant_id)
-    private final Map<String, Set<String>> keyAliases = new ConcurrentHashMap<>();
+    private static final String SELECT_BY_ID = SELECT_FIELDS + " WHERE e.id = ? ORDER BY e.activo DESC LIMIT 1";
+    private static final String SELECT_BY_TENANT_ID = SELECT_FIELDS + " WHERE e.tenant_id = ? ORDER BY e.activo DESC LIMIT 1";
+    private static final String SELECT_BY_SLUG = SELECT_FIELDS + " WHERE e.slug = ? ORDER BY e.activo DESC LIMIT 1";
+
+    private final JdbcTemplate jdbcTemplate;
+    private final Cache<String, Optional<TenantMetadata>> cache;
 
     public record TenantMetadata(
             UUID eventoId,
@@ -73,7 +95,6 @@ public class TenantMetadataCacheService {
             );
         }
 
-        // Retrocompatibilidad con código existente
         public String schemaName() {
             return tenantId;
         }
@@ -115,155 +136,157 @@ public class TenantMetadataCacheService {
         }
     }
 
-    public TenantMetadataCacheService(JdbcTemplate jdbcTemplate, CacheManager cacheManager) {
+    private final RowMapper<TenantMetadata> rowMapper = (rs, rowNum) -> {
+        UUID eventoId = rs.getObject("evento_id", UUID.class);
+        String tenantId = rs.getString("tenant_id");
+        String slug = rs.getString("slug");
+        UUID organizadorId = rs.getObject("organizador_id", UUID.class);
+        boolean activo = rs.getBoolean("activo");
+
+        boolean hasConfig = rs.getObject("pagos_activo") != null;
+        boolean pagosActivo = !hasConfig || rs.getBoolean("pagos_activo");
+        boolean viajesActivo = !hasConfig || rs.getBoolean("viajes_activo");
+        boolean hotelesActivo = !hasConfig || rs.getBoolean("hoteles_activo");
+        boolean gruposActivo = !hasConfig || rs.getBoolean("grupos_activo");
+        boolean fotochecksActivo = !hasConfig || rs.getBoolean("fotochecks_activo");
+        boolean boletosActivo = !hasConfig || rs.getBoolean("boletos_activo");
+        boolean notificacionesActivo = !hasConfig || rs.getBoolean("notificaciones_activo");
+
+        Set<ModuloEnum> modulos = EnumSet.noneOf(ModuloEnum.class);
+        if (pagosActivo) modulos.add(ModuloEnum.PAGOS);
+        if (viajesActivo) modulos.add(ModuloEnum.VIAJES);
+        if (hotelesActivo) modulos.add(ModuloEnum.HOSPEDAJE);
+        if (gruposActivo) modulos.add(ModuloEnum.GRUPOS);
+        if (fotochecksActivo) modulos.add(ModuloEnum.FOTOCHECKS);
+        if (boletosActivo) modulos.add(ModuloEnum.BOLETOS);
+        if (notificacionesActivo) {
+            modulos.add(ModuloEnum.NOTIFICACIONES);
+            modulos.add(ModuloEnum.CORREOS);
+        }
+
+        return new TenantMetadata(
+                eventoId,
+                tenantId,
+                slug,
+                organizadorId,
+                activo,
+                pagosActivo,
+                viajesActivo,
+                hotelesActivo,
+                gruposActivo,
+                boletosActivo,
+                fotochecksActivo,
+                notificacionesActivo,
+                Collections.unmodifiableSet(modulos)
+        );
+    };
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public TenantMetadataCacheService(JdbcTemplate jdbcTemplate, @org.springframework.beans.factory.annotation.Autowired(required = false) CacheManager cacheManager) {
         this.jdbcTemplate = jdbcTemplate;
-        this.cacheManager = cacheManager;
+        this.cache = resolveCache(cacheManager);
+    }
+
+    public TenantMetadataCacheService(JdbcTemplate jdbcTemplate) {
+        this(jdbcTemplate, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Cache<String, Optional<TenantMetadata>> resolveCache(CacheManager cacheManager) {
+        if (cacheManager != null) {
+            org.springframework.cache.Cache springCache = cacheManager.getCache(CacheConfig.TENANT_METADATA_CACHE);
+            if (springCache != null && springCache.getNativeCache() instanceof Cache<?, ?> nativeCache) {
+                return (Cache<String, Optional<TenantMetadata>>) (Object) nativeCache;
+            }
+        }
+        return Caffeine.newBuilder()
+                .maximumSize(2_000)
+                .expireAfterWrite(Duration.ofMinutes(5))
+                .recordStats()
+                .build();
     }
 
     /**
-     * Consulta y cachea la metadata del tenant utilizando una sola query SQL optimizada.
-     * Retorna Optional.empty() si el tenant/evento no existe.
+     * Consulta y cachea la metadata del tenant utilizando Caffeine de forma explícita.
+     * Retorna Optional.empty() si el tenant/evento no existe, cacheando también
+     * el resultado negativo para proteger la base de datos contra escaneos.
      */
-    @Cacheable(value = CacheConfig.TENANT_METADATA_CACHE, key = "#tenantIdentifier", unless = "#result == null")
     public Optional<TenantMetadata> getTenantMetadata(String tenantIdentifier) {
         if (tenantIdentifier == null || tenantIdentifier.isBlank()) {
             return Optional.empty();
         }
 
         String cleanIdentifier = tenantIdentifier.trim();
+        String cacheKey = cleanIdentifier.toLowerCase(Locale.ROOT);
 
-        // Consulta en caché programática previa para soportar llamadas directas o sin proxy (0ms RTT)
-        Cache cache = cacheManager.getCache(CacheConfig.TENANT_METADATA_CACHE);
-        if (cache != null) {
-            Cache.ValueWrapper wrapper = cache.get(cleanIdentifier);
-            if (wrapper != null) {
-                Object cachedVal = wrapper.get();
-                if (cachedVal instanceof Optional<?> opt) {
-                    @SuppressWarnings("unchecked")
-                    Optional<TenantMetadata> casted = (Optional<TenantMetadata>) opt;
-                    return casted;
-                } else if (cachedVal instanceof TenantMetadata tm) {
-                    return Optional.of(tm);
-                }
+        Optional<TenantMetadata> cached = cache.getIfPresent(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+
+        Optional<TenantMetadata> loaded = cargarDesdeBd(cleanIdentifier);
+        cache.put(cacheKey, loaded);
+
+        if (loaded.isPresent()) {
+            TenantMetadata metadata = loaded.get();
+            // Registrar alias canónicos en la misma caché Caffeine protegida por maximumSize y TTL
+            if (metadata.tenantId() != null && !metadata.tenantId().isBlank()) {
+                cache.put(metadata.tenantId().trim().toLowerCase(Locale.ROOT), loaded);
+                cache.put(metadata.tenantId().trim(), loaded);
+            }
+            if (metadata.eventoId() != null) {
+                cache.put(metadata.eventoId().toString().toLowerCase(Locale.ROOT), loaded);
+                cache.put(metadata.eventoId().toString(), loaded);
+            }
+            if (metadata.slug() != null && !metadata.slug().isBlank()) {
+                cache.put(metadata.slug().trim().toLowerCase(Locale.ROOT), loaded);
+                cache.put(metadata.slug().trim(), loaded);
             }
         }
 
-        String slugFallback = null;
-        if (cleanIdentifier.startsWith("evt_")) {
-            slugFallback = cleanIdentifier.substring(4).replace('_', '-');
-        }
+        return loaded;
+    }
 
-        String sql = """
-            SELECT e.id AS evento_id,
-                   e.tenant_id,
-                   e.slug,
-                   e.organizador_id,
-                   e.activo,
-                   ec.pagos_activo,
-                   ec.viajes_activo,
-                   ec.hoteles_activo,
-                   ec.grupos_activo,
-                   ec.fotochecks_activo,
-                   ec.boletos_activo,
-                   ec.notificaciones_activo
-            FROM public.eventos e
-            LEFT JOIN public.event_configurations ec ON ec.evento_id = e.id
-            WHERE (e.tenant_id = ? OR CAST(e.id AS text) = ? OR e.slug = ? OR e.slug = ?)
-            ORDER BY e.activo DESC
-            LIMIT 1
-            """;
+    private Optional<TenantMetadata> cargarDesdeBd(String cleanIdentifier) {
+        if (jdbcTemplate == null) {
+            return Optional.empty();
+        }
 
         try {
-            TenantMetadata metadata = jdbcTemplate.queryForObject(
-                    sql,
-                    (rs, rowNum) -> {
-                        UUID eventoId = rs.getObject("evento_id", UUID.class);
-                        String tenantId = rs.getString("tenant_id");
-                        String slug = rs.getString("slug");
-                        UUID organizadorId = rs.getObject("organizador_id", UUID.class);
-                        boolean activo = rs.getBoolean("activo");
-
-                        boolean hasConfig = rs.getObject("pagos_activo") != null;
-                        boolean pagosActivo = !hasConfig || rs.getBoolean("pagos_activo");
-                        boolean viajesActivo = !hasConfig || rs.getBoolean("viajes_activo");
-                        boolean hotelesActivo = !hasConfig || rs.getBoolean("hoteles_activo");
-                        boolean gruposActivo = !hasConfig || rs.getBoolean("grupos_activo");
-                        boolean fotochecksActivo = !hasConfig || rs.getBoolean("fotochecks_activo");
-                        boolean boletosActivo = !hasConfig || rs.getBoolean("boletos_activo");
-                        boolean notificacionesActivo = !hasConfig || rs.getBoolean("notificaciones_activo");
-
-                        Set<ModuloEnum> modulos = EnumSet.noneOf(ModuloEnum.class);
-                        if (pagosActivo) modulos.add(ModuloEnum.PAGOS);
-                        if (viajesActivo) modulos.add(ModuloEnum.VIAJES);
-                        if (hotelesActivo) modulos.add(ModuloEnum.HOSPEDAJE);
-                        if (gruposActivo) modulos.add(ModuloEnum.GRUPOS);
-                        if (fotochecksActivo) modulos.add(ModuloEnum.FOTOCHECKS);
-                        if (boletosActivo) modulos.add(ModuloEnum.BOLETOS);
-                        if (notificacionesActivo) {
-                            modulos.add(ModuloEnum.NOTIFICACIONES);
-                            modulos.add(ModuloEnum.CORREOS);
-                        }
-
-                        return new TenantMetadata(
-                                eventoId,
-                                tenantId,
-                                slug,
-                                organizadorId,
-                                activo,
-                                pagosActivo,
-                                viajesActivo,
-                                hotelesActivo,
-                                gruposActivo,
-                                boletosActivo,
-                                fotochecksActivo,
-                                notificacionesActivo,
-                                Collections.unmodifiableSet(modulos)
-                        );
-                    },
-                    cleanIdentifier, cleanIdentifier, cleanIdentifier, slugFallback
-            );
-
-            if (metadata != null) {
-                registrarAlias(metadata, cleanIdentifier);
+            TenantMetadata metadata;
+            if (isUuid(cleanIdentifier)) {
+                UUID id = UUID.fromString(cleanIdentifier);
+                metadata = querySingle(SELECT_BY_ID, id);
+            } else if (cleanIdentifier.toLowerCase(Locale.ROOT).startsWith("evt_")) {
+                metadata = querySingle(SELECT_BY_TENANT_ID, cleanIdentifier);
+            } else {
+                metadata = querySingle(SELECT_BY_SLUG, cleanIdentifier);
             }
+
             return Optional.ofNullable(metadata);
-        } catch (EmptyResultDataAccessException e) {
-            log.debug("[TenantMetadataCache] No se encontró metadata para el identificador: {}", cleanIdentifier);
-            return Optional.empty();
         } catch (Exception e) {
             log.error("[TenantMetadataCache] Error al consultar metadata del tenant '{}': {}", cleanIdentifier, e.getMessage(), e);
             throw e;
         }
     }
 
-    private void registrarAlias(TenantMetadata metadata, String requestedKey) {
-        Set<String> aliases = ConcurrentHashMap.newKeySet();
-        if (metadata.eventoId() != null) {
-            aliases.add(metadata.eventoId().toString());
+    private TenantMetadata querySingle(String sql, Object param) {
+        try {
+            return jdbcTemplate.queryForObject(sql, rowMapper, param);
+        } catch (EmptyResultDataAccessException e) {
+            return null;
         }
-        if (metadata.tenantId() != null && !metadata.tenantId().isBlank()) {
-            aliases.add(metadata.tenantId().trim());
-            aliases.add(metadata.tenantId().trim().toLowerCase());
-        }
-        if (metadata.slug() != null && !metadata.slug().isBlank()) {
-            aliases.add(metadata.slug().trim());
-            aliases.add(metadata.slug().trim().toLowerCase());
-        }
-        if (requestedKey != null && !requestedKey.isBlank()) {
-            aliases.add(requestedKey.trim());
-            aliases.add(requestedKey.trim().toLowerCase());
-        }
+    }
 
-        for (String alias : aliases) {
-            keyAliases.computeIfAbsent(alias, k -> ConcurrentHashMap.newKeySet()).addAll(aliases);
+    private static boolean isUuid(String str) {
+        if (str == null || str.length() != 36) {
+            return false;
         }
-
-        Cache cache = cacheManager.getCache(CacheConfig.TENANT_METADATA_CACHE);
-        if (cache != null) {
-            Optional<TenantMetadata> wrapped = Optional.of(metadata);
-            for (String alias : aliases) {
-                cache.put(alias, wrapped);
-            }
+        try {
+            UUID.fromString(str);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 
@@ -284,39 +307,41 @@ public class TenantMetadataCacheService {
     }
 
     private void evictByIdentifier(String key) {
-        Cache cache = cacheManager.getCache(CacheConfig.TENANT_METADATA_CACHE);
-        if (cache == null || key == null) return;
-
+        if (key == null) return;
         String cleanKey = key.trim();
-        cache.evict(cleanKey);
-        cache.evict(cleanKey.toLowerCase());
+        String lowerKey = cleanKey.toLowerCase(Locale.ROOT);
 
-        Set<String> relatedAliases = keyAliases.remove(cleanKey);
-        if (relatedAliases != null) {
-            for (String alias : relatedAliases) {
-                cache.evict(alias);
-                keyAliases.remove(alias);
+        Optional<TenantMetadata> opt = cache.getIfPresent(lowerKey);
+        if (opt == null || opt.isEmpty()) {
+            opt = cache.getIfPresent(cleanKey);
+        }
+
+        cache.invalidate(cleanKey);
+        cache.invalidate(lowerKey);
+
+        if (opt != null && opt.isPresent()) {
+            TenantMetadata meta = opt.get();
+            if (meta.eventoId() != null) {
+                cache.invalidate(meta.eventoId().toString());
+                cache.invalidate(meta.eventoId().toString().toLowerCase(Locale.ROOT));
+            }
+            if (meta.tenantId() != null) {
+                cache.invalidate(meta.tenantId().trim());
+                cache.invalidate(meta.tenantId().trim().toLowerCase(Locale.ROOT));
+            }
+            if (meta.slug() != null) {
+                cache.invalidate(meta.slug().trim());
+                cache.invalidate(meta.slug().trim().toLowerCase(Locale.ROOT));
             }
         }
-        Set<String> lowerAliases = keyAliases.remove(cleanKey.toLowerCase());
-        if (lowerAliases != null) {
-            for (String alias : lowerAliases) {
-                cache.evict(alias);
-                keyAliases.remove(alias);
-            }
-        }
-        log.debug("[TenantMetadataCache] Caché desalojada para clave '{}' y sus alias relacionados.", key);
+        log.debug("[TenantMetadataCache] Caché desalojada para clave '{}' y sus alias relacionados.", cleanKey);
     }
 
     /**
      * Limpia completamente la caché de metadata de tenants.
      */
     public void evictAll() {
-        Cache cache = cacheManager.getCache(CacheConfig.TENANT_METADATA_CACHE);
-        if (cache != null) {
-            cache.clear();
-        }
-        keyAliases.clear();
+        cache.invalidateAll();
         log.debug("[TenantMetadataCache] Caché completamente limpiada.");
     }
 }

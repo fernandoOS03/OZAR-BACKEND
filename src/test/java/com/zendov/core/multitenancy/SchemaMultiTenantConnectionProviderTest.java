@@ -112,7 +112,7 @@ class SchemaMultiTenantConnectionProviderTest {
     }
 
     @Test
-    @DisplayName("20 hilos concurrentes alternando public, evt_alpha y evt_beta sin fugas ni round-trips en release")
+    @DisplayName("20 hilos concurrentes alternando public, evt_alpha y evt_beta restableciendo search_path a public en release")
     void testConcurrentExecutionWith20Threads() throws InterruptedException {
         int threadCount = 20;
         String[] tenants = { "public", "evt_alpha", "evt_beta" };
@@ -167,15 +167,17 @@ class SchemaMultiTenantConnectionProviderTest {
             List<String> stmts = threadStatements.get(i);
             assertNotNull(stmts, "No se registraron sentencias para el hilo " + i);
 
+            // M-02: Cada conexión ejecuta SET search_path al adquirir y SET search_path TO public al liberar (total: 2)
+            assertEquals(2, stmts.size(),
+                    "Debe ejecutarse 1 SET al adquirir y 1 SET de restablecimiento a public al liberar para " + assignedTenant);
+
             if ("public".equals(assignedTenant)) {
-                assertEquals(1, stmts.size(),
-                        "Para public debe ejecutarse explícitamente SET search_path TO public");
                 assertEquals("SET search_path TO public", stmts.get(0));
             } else {
-                assertEquals(1, stmts.size(),
-                        "Debe ejecutarse SET search_path al adquirir y 0 sentencias al liberar para " + assignedTenant);
                 assertEquals("SET search_path TO \"" + assignedTenant + "\", public", stmts.get(0));
             }
+            assertEquals("SET search_path TO public", stmts.get(1),
+                    "Al liberar, siempre debe restablecer search_path a public");
         }
 
         closedConnections.forEach(
