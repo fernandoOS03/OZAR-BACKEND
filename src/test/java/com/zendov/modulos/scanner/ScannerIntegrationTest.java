@@ -183,9 +183,9 @@ class ScannerIntegrationTest {
     @DisplayName("1. Login de staff genera JWT con claim 'tenant_id' y TenantFilter enruta a evt_* sin header X-Tenant-ID")
     void testFlujoStaffLoginYEnrutamientoTenantFilter() throws Exception {
         // Arrange login
-        StaffLoginRequestDTO loginRequest = new StaffLoginRequestDTO("47891234", "123456");
+        StaffLoginRequestDTO loginRequest = new StaffLoginRequestDTO("47891234", "12345678");
         when(staffRepository.findActivosByDocumentoIdentidad("47891234")).thenReturn(List.of(staff));
-        when(passwordEncoder.matches("123456", staff.getPinAcceso())).thenReturn(true);
+        when(passwordEncoder.matches("12345678", staff.getPinAcceso())).thenReturn(true);
 
         // Act 1: Login de staff
         StaffLoginResponseDTO loginResponse = staffService.login(loginRequest);

@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.zendov.core.exceptions.BadRequestException;
@@ -50,6 +51,7 @@ public class HotelService {
     private final ParticipantRepository participantRepository;
     private final EventoRepository eventoRepository;
     private final ParticipantStateContextService participantStateContextService;
+    private final JdbcTemplate jdbcTemplate;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.zendov.core.security.guards.TenantOwnershipGuard tenantOwnershipGuard;
@@ -241,6 +243,10 @@ public class HotelService {
 
     @Transactional
     public AsignacionResultadoDTO asignarHabitacionesMasivo() {
+        assertOwnership();
+        if (jdbcTemplate != null) {
+            jdbcTemplate.execute("SELECT pg_advisory_xact_lock(hashtext(COALESCE(current_schema(), 'public') || ':asignacion_habitaciones'))");
+        }
         List<ParticipantsEntity> sinHabitacion = participantRepository.findByHabitacionIsNull();
         log.info("Iniciando asignación masiva de hoteles. Participantes sin habitación: {}", sinHabitacion.size());
 
@@ -267,16 +273,14 @@ public class HotelService {
                 continue;
             }
 
-            if (participante.getGenero() == null) {
+            if (participante.getGenero() == null || participante.getFechaNacimiento() == null) {
                 noAsignados.add(participante.getId());
+                log.debug("Saltando participante {} para hotel — datos incompletos (género o fecha de nacimiento nula)",
+                        participante.getId());
                 continue;
             }
 
-            int edad = 0;
-            if (participante.getFechaNacimiento() != null) {
-                edad = Period.between(participante.getFechaNacimiento(), LocalDate.now()).getYears();
-            }
-
+            int edad = Period.between(participante.getFechaNacimiento(), LocalDate.now()).getYears();
             final int edadFinal = edad;
 
             HabitacionEntity habitacionElegida = todasLasHabitaciones.stream()

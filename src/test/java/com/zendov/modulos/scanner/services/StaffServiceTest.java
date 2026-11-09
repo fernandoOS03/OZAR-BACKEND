@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -27,8 +30,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.RateLimitExceededException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantRunner;
+import com.zendov.core.security.RateLimitingService;
 import com.zendov.core.security.jwt.JwtUtil;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
@@ -57,6 +62,9 @@ class StaffServiceTest {
 
     @Mock
     private TenantRunner tenantRunner;
+
+    @Mock
+    private RateLimitingService rateLimitingService;
 
     @InjectMocks
     private StaffService staffService;
@@ -88,7 +96,7 @@ class StaffServiceTest {
     }
 
     @Test
-    @DisplayName("Debe registrar un nuevo staff en el esquema del tenant y generar PIN")
+    @DisplayName("Debe registrar un nuevo staff en el esquema del tenant y generar PIN de 8 dígitos (M-10)")
     void crearStaff_exitoso() {
         CrearStaffRequestDTO request = new CrearStaffRequestDTO("72819201", "Operador Puerta");
 
@@ -111,7 +119,7 @@ class StaffServiceTest {
         assertEquals("72819201", response.documentoIdentidad());
         assertEquals("Operador Puerta", response.nombreCompleto());
         assertNotNull(response.pinGenerado());
-        assertEquals(6, response.pinGenerado().length());
+        assertEquals(8, response.pinGenerado().length(), "El PIN generado debe tener 8 dígitos numéricos");
         verify(staffRepository).save(any(StaffEntity.class));
     }
 
@@ -139,25 +147,32 @@ class StaffServiceTest {
     }
 
     @Test
-    @DisplayName("Login exitoso con Documento y PIN: autentica y genera JWT con tenant_id y sub")
+    @DisplayName("Login exitoso con Documento y PIN: autentica, aplica tres cubos y genera JWT con tenant_id y sub")
     void login_exitosoConDocumentoYPin() {
-        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "123456");
+        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "12345678");
 
         when(staffRepository.findActivosByDocumentoIdentidad("72819201")).thenReturn(List.of(staff));
-        when(passwordEncoder.matches("123456", "encodedPin123")).thenReturn(true);
+        when(passwordEncoder.matches("12345678", "encodedPin123")).thenReturn(true);
         when(tenantRunner.runInTenant(eq("evt_conf_anual"), any(Supplier.class))).thenAnswer(inv -> {
             Supplier<?> supplier = inv.getArgument(1);
             return supplier.get();
         });
         when(jwtUtil.generarToken(eq(staff.getId().toString()), claimsCaptor.capture())).thenReturn("jwt.token.valido");
 
-        StaffLoginResponseDTO response = staffService.login(request);
+        StaffLoginResponseDTO response = staffService.login(request, "192.168.1.100");
 
         assertNotNull(response);
         assertEquals("jwt.token.valido", response.token());
         assertEquals("72819201", response.staff().documentoIdentidad());
         assertEquals("Operador Puerta", response.staff().nombreCompleto());
         assertEquals("evt_conf_anual", response.staff().evento().tenantId());
+
+        // Verificar 3 cubos independientes de rate limit (M-10)
+        verify(rateLimitingService, times(1)).checkAllowed("scanner:ip:192.168.1.100", 20);
+        verify(rateLimitingService, times(1)).checkAllowed(org.mockito.ArgumentMatchers.startsWith("scanner:doc:"), eq(5));
+        verify(rateLimitingService, times(1)).checkAllowed("scanner:global", 300);
+        // Reset ante login exitoso
+        verify(rateLimitingService, times(1)).reset(org.mockito.ArgumentMatchers.startsWith("scanner:doc:"));
 
         Map<String, Object> claims = claimsCaptor.getValue();
         assertEquals(staff.getId().toString(), claims.get("sub"));
@@ -167,13 +182,27 @@ class StaffServiceTest {
     }
 
     @Test
+    @DisplayName("M-10: Login interrumpido si excede rate limit por documento (protege contra rotación de IPs)")
+    void login_rateLimitExcedidoPorDocumento() {
+        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "12345678");
+
+        org.mockito.Mockito.doNothing().when(rateLimitingService).checkAllowed(org.mockito.ArgumentMatchers.startsWith("scanner:ip:"), eq(20));
+        doThrow(new RateLimitExceededException("Demasiados intentos", 60))
+                .when(rateLimitingService).checkAllowed(org.mockito.ArgumentMatchers.startsWith("scanner:doc:"), eq(5));
+
+        assertThrows(RateLimitExceededException.class, () -> staffService.login(request, "203.0.113.1"));
+        verify(staffRepository, never()).findActivosByDocumentoIdentidad(anyString());
+        verify(passwordEncoder, never()).matches(anyString(), anyString());
+    }
+
+    @Test
     @DisplayName("Debe fallar login si el evento asignado está inactivo")
     void login_eventoInactivo() {
         evento.setActivo(false);
-        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "123456");
+        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "12345678");
 
         when(staffRepository.findActivosByDocumentoIdentidad("72819201")).thenReturn(List.of(staff));
-        when(passwordEncoder.matches("123456", "encodedPin123")).thenReturn(true);
+        when(passwordEncoder.matches("12345678", "encodedPin123")).thenReturn(true);
 
         assertThrows(BadRequestException.class, () -> staffService.login(request));
     }
@@ -181,23 +210,25 @@ class StaffServiceTest {
     @Test
     @DisplayName("Debe fallar login si el staff no existe o está inactivo")
     void login_staffNoExiste() {
-        StaffLoginRequestDTO request = new StaffLoginRequestDTO("99999999", "123456");
+        StaffLoginRequestDTO request = new StaffLoginRequestDTO("99999999", "12345678");
 
         when(staffRepository.findActivosByDocumentoIdentidad("99999999")).thenReturn(List.of());
         when(staffRepository.findByDocumentoIdentidadAndActivo("99999999")).thenReturn(Optional.empty());
 
         assertThrows(BadRequestException.class, () -> staffService.login(request));
+        verify(rateLimitingService, never()).reset(anyString());
     }
 
     @Test
     @DisplayName("Debe fallar login si el PIN no coincide con el hash")
     void login_pinInvalido() {
-        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "000000");
+        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "00000000");
 
         when(staffRepository.findActivosByDocumentoIdentidad("72819201")).thenReturn(List.of(staff));
-        when(passwordEncoder.matches("000000", "encodedPin123")).thenReturn(false);
+        when(passwordEncoder.matches("00000000", "encodedPin123")).thenReturn(false);
 
         assertThrows(BadRequestException.class, () -> staffService.login(request));
+        verify(rateLimitingService, never()).reset(anyString());
     }
 
     @Test

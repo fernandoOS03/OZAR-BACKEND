@@ -8,11 +8,13 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.math.BigDecimal;
 import java.net.URI;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -32,6 +34,7 @@ import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.formularios.entities.FormularioCampoEntity;
 import com.zendov.modulos.formularios.enums.TipoCampoEnum;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
+import com.zendov.modulos.formularios.services.FormularioCampoService;
 import com.zendov.modulos.participantes.dtos.ParticipanteAdminDTO;
 import com.zendov.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.zendov.modulos.participantes.dtos.ParticipanteResponseDTO;
@@ -44,6 +47,7 @@ import com.zendov.modulos.viajes.dtos.VerificacionResponseDTO;
 import com.zendov.modulos.viajes.dtos.VerificarViajeDTO;
 import com.zendov.modulos.viajes.services.ViajeService;
 import com.zendov.shared.services.CatalogoService;
+import com.zendov.shared.utils.TimeBoundedCharSequence;
 import com.zendov.modulos.participantes.services.ParticipantStateContextService;
 
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +57,11 @@ import lombok.RequiredArgsConstructor;
 @Transactional
 @RequiredArgsConstructor
 public class ParticipantService {
+
+	private static final int MAX_CAMPOS_RESPUESTA = 100;
+	private static final int MAX_LONGITUD_STRING = 2000;
+	private static final int MAX_PROFUNDIDAD = 2;
+	private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
 	@Value("${frontend.url.registro.viaje}")
 	private String urlToUpdate;
@@ -69,6 +78,9 @@ public class ParticipantService {
 	private final ParticipantStateContextService participantStateContextService;
 	private final CatalogoService catalogoService;
 	private final TenantMigrationService tenantMigrationService;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private FormularioCampoService formularioCampoService;
 
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private com.zendov.core.security.guards.TenantOwnershipGuard tenantOwnershipGuard;
@@ -93,12 +105,29 @@ public class ParticipantService {
 	}
 
 	private void validarRespuestasDinamicas(Map<String, Object> respuestas) {
-		List<FormularioCampoEntity> campos = formularioCampoRepository.findAllByOrderByOrdenAsc();
+		if (respuestas == null) {
+			return;
+		}
+		if (respuestas.size() > MAX_CAMPOS_RESPUESTA) {
+			throw new BadRequestException("El número de respuestas dinámicas (" + respuestas.size()
+					+ ") excede el límite permitido de " + MAX_CAMPOS_RESPUESTA + " campos.");
+		}
+		validarEstructuraYLongitud(respuestas, 0);
+
+		List<FormularioCampoEntity> campos = (formularioCampoService != null)
+				? formularioCampoService.listarCamposEntidad()
+				: formularioCampoRepository.findAllByOrderByOrdenAsc();
+
+		Map<String, FormularioCampoEntity> camposLookup = new HashMap<>();
 		java.util.Set<String> llavesPermitidas = new java.util.HashSet<>();
 		for (FormularioCampoEntity campo : campos) {
 			if (campo.getLlave() != null) {
 				llavesPermitidas.add(campo.getLlave());
 				llavesPermitidas.add(campo.getLlave() + "_adicional");
+				camposLookup.put(campo.getLlave().trim().toLowerCase(Locale.ROOT), campo);
+			}
+			if (campo.getId() != null) {
+				camposLookup.put(campo.getId().toString().trim().toLowerCase(Locale.ROOT), campo);
 			}
 		}
 		// Documento compuesto: estos valores se envían junto al campo DOCUMENTO.
@@ -113,10 +142,9 @@ public class ParticipantService {
 		for (FormularioCampoEntity campo : campos) {
 			String llave = campo.getLlave();
 
-			// 1. Evaluar si el campo está activo/visible según sus reglas condicionales
-			if (!esCampoVisible(campo, respuestas, campos)) {
-				// Si no es visible, eliminamos cualquier dato residual y no validamos
-				// obligatoriedad
+			// 1. Evaluar si el campo está activo/visible según sus reglas condicionales (O(1) por campo)
+			if (!esCampoVisible(campo, respuestas, camposLookup)) {
+				// Si no es visible, eliminamos cualquier dato residual y no validamos obligatoriedad
 				try {
 					respuestas.remove(llave);
 					respuestas.remove(llave + "_adicional");
@@ -237,13 +265,22 @@ public class ParticipantService {
 						patternStr = reglas.get("regex").asText();
 					}
 					if (patternStr != null && !patternStr.isBlank()) {
+						if (valorStr.length() > 500) {
+							throw new BadRequestException("La longitud del valor para el campo '" + campo.getEtiqueta()
+									+ "' excede el máximo permitido para validación regex (500 caracteres).");
+						}
 						try {
-							if (!Pattern.matches(patternStr, valorStr)) {
+							Pattern compiledPattern = Pattern.compile(patternStr);
+							Matcher matcher = compiledPattern.matcher(new TimeBoundedCharSequence(valorStr, 50));
+							if (!matcher.matches()) {
 								throw new BadRequestException(errMsg);
 							}
 						} catch (PatternSyntaxException e) {
 							throw new BadRequestException("Regla de validación regex inválida para el campo '"
 									+ campo.getEtiqueta() + "': " + e.getMessage());
+						} catch (TimeBoundedCharSequence.RegexTimeoutException e) {
+							throw new BadRequestException("Tiempo de evaluación regex excedido para el campo '"
+									+ campo.getEtiqueta() + "'.");
 						}
 					}
 
@@ -255,7 +292,7 @@ public class ParticipantService {
 					}
 				}
 
-				if (tipo == TipoCampoEnum.EMAIL && !valorStr.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
+				if (tipo == TipoCampoEnum.EMAIL && !EMAIL_PATTERN.matcher(new TimeBoundedCharSequence(valorStr, 50)).matches()) {
 					throw new BadRequestException(
 							"El valor del campo '" + campo.getEtiqueta() + "' no es un correo electrónico válido.");
 				}
@@ -334,6 +371,38 @@ public class ParticipantService {
 						throw new BadRequestException("La respuesta adicional para '" + campo.getEtiqueta() + "' es obligatoria.");
 					}
 				}
+			}
+		}
+	}
+
+	private void validarEstructuraYLongitud(Object obj, int profundidadActual) {
+		if (profundidadActual > MAX_PROFUNDIDAD) {
+			throw new BadRequestException("La profundidad del payload de respuestas excede el límite permitido de "
+					+ MAX_PROFUNDIDAD + " niveles.");
+		}
+		if (obj instanceof String s) {
+			if (s.length() > MAX_LONGITUD_STRING) {
+				throw new BadRequestException("El valor de un campo excede la longitud máxima de "
+						+ MAX_LONGITUD_STRING + " caracteres.");
+			}
+		} else if (obj instanceof Map<?, ?> map) {
+			if (map.size() > MAX_CAMPOS_RESPUESTA) {
+				throw new BadRequestException("Un objeto anidado excede el límite de "
+						+ MAX_CAMPOS_RESPUESTA + " elementos.");
+			}
+			for (Map.Entry<?, ?> entry : map.entrySet()) {
+				if (entry.getKey() instanceof String k && k.length() > 200) {
+					throw new BadRequestException("La clave del campo excede el límite de 200 caracteres.");
+				}
+				validarEstructuraYLongitud(entry.getValue(), profundidadActual + 1);
+			}
+		} else if (obj instanceof Collection<?> col) {
+			if (col.size() > MAX_CAMPOS_RESPUESTA) {
+				throw new BadRequestException("Una colección excede el límite de "
+						+ MAX_CAMPOS_RESPUESTA + " elementos.");
+			}
+			for (Object item : col) {
+				validarEstructuraYLongitud(item, profundidadActual + 1);
 			}
 		}
 	}
@@ -442,32 +511,52 @@ public class ParticipantService {
 
 	private void validarDocumento(Map<String, Object> respuestas, String etiqueta) {
 		Object tipoDocRaw = respuestas.get("tipoDocumento");
-		if (tipoDocRaw == null || tipoDocRaw.toString().trim().isEmpty()) {
+		if (tipoDocRaw == null) {
+			throw new BadRequestException("Debe seleccionar un tipo de documento.");
+		}
+		if (!(tipoDocRaw instanceof String tipoDocStr)) {
+			throw new BadRequestException("tipoDocumento debe ser texto");
+		}
+		if (tipoDocStr.trim().isEmpty()) {
 			throw new BadRequestException("Debe seleccionar un tipo de documento.");
 		}
 		Optional<CatalogoService.TipoDocumento> reglaOpt = catalogoService
-				.tipoDocumentoPorCodigo(tipoDocRaw.toString());
+				.tipoDocumentoPorCodigo(tipoDocStr);
 		if (reglaOpt.isEmpty()) {
 			throw new BadRequestException("El tipo de documento seleccionado no es válido.");
 		}
 		Object nroRaw = respuestas.get("nroDocumento");
-		if (nroRaw == null || nroRaw.toString().trim().isEmpty()) {
+		if (nroRaw == null) {
+			throw new BadRequestException("El número de documento es obligatorio.");
+		}
+		if (!(nroRaw instanceof String nroDocStr)) {
+			throw new BadRequestException("nroDocumento debe ser texto");
+		}
+		if (nroDocStr.trim().isEmpty()) {
 			throw new BadRequestException("El número de documento es obligatorio.");
 		}
 		CatalogoService.TipoDocumento cfg = reglaOpt.get();
-		String nro = nroRaw.toString().trim();
-		if (cfg.patron() != null && !nro.matches(cfg.patron())) {
-			throw new BadRequestException(
-					cfg.mensajeError() != null ? cfg.mensajeError() : "El número de documento no es válido.");
+		String nro = nroDocStr.trim();
+		if (cfg.patron() != null) {
+			try {
+				Pattern pattern = Pattern.compile(cfg.patron());
+				Matcher matcher = pattern.matcher(new TimeBoundedCharSequence(nro, 50));
+				if (!matcher.matches()) {
+					throw new BadRequestException(
+							cfg.mensajeError() != null ? cfg.mensajeError() : "El número de documento no es válido.");
+				}
+			} catch (TimeBoundedCharSequence.RegexTimeoutException e) {
+				throw new BadRequestException("El número de documento no es válido.");
+			}
 		}
 	}
 
 	private boolean esCampoVisible(FormularioCampoEntity campo, Map<String, Object> respuestas) {
-		return esCampoVisible(campo, respuestas, null);
+		return esCampoVisible(campo, respuestas, (Map<String, FormularioCampoEntity>) null);
 	}
 
 	private boolean esCampoVisible(FormularioCampoEntity campo, Map<String, Object> respuestas,
-			List<FormularioCampoEntity> campos) {
+			Map<String, FormularioCampoEntity> camposLookup) {
 		JsonNode reglas = campo.getReglasValidacion();
 		if (reglas == null || reglas.isNull()) {
 			return true;
@@ -512,16 +601,10 @@ public class ParticipantService {
 		}
 
 		Object valorPadre = respuestas.get(campoPadre);
-		if (valorPadre == null && campos != null) {
-			for (FormularioCampoEntity c : campos) {
-				if (c.getId() != null && c.getId().toString().equalsIgnoreCase(campoPadre)) {
-					valorPadre = respuestas.get(c.getLlave());
-					break;
-				}
-				if (c.getLlave() != null && c.getLlave().equalsIgnoreCase(campoPadre)) {
-					valorPadre = respuestas.get(c.getLlave());
-					break;
-				}
+		if (valorPadre == null && camposLookup != null) {
+			FormularioCampoEntity c = camposLookup.get(campoPadre.trim().toLowerCase(Locale.ROOT));
+			if (c != null && c.getLlave() != null) {
+				valorPadre = respuestas.get(c.getLlave());
 			}
 		}
 
@@ -530,6 +613,24 @@ public class ParticipantService {
 		}
 
 		return evaluarCondicion(operador, valorPadre, valorEsperado, condicion);
+	}
+
+	// Sobrecarga de compatibilidad para tests que pasan lista de campos
+	private boolean esCampoVisible(FormularioCampoEntity campo, Map<String, Object> respuestas,
+			List<FormularioCampoEntity> campos) {
+		if (campos == null) {
+			return esCampoVisible(campo, respuestas, (Map<String, FormularioCampoEntity>) null);
+		}
+		Map<String, FormularioCampoEntity> lookup = new HashMap<>();
+		for (FormularioCampoEntity c : campos) {
+			if (c.getLlave() != null) {
+				lookup.put(c.getLlave().trim().toLowerCase(Locale.ROOT), c);
+			}
+			if (c.getId() != null) {
+				lookup.put(c.getId().toString().trim().toLowerCase(Locale.ROOT), c);
+			}
+		}
+		return esCampoVisible(campo, respuestas, lookup);
 	}
 
 	private boolean evaluarCondicion(String operador, Object valorPadre, String valorEsperado, JsonNode condicion) {
@@ -571,8 +672,7 @@ public class ParticipantService {
 			return col.stream().anyMatch(item -> item != null && normalizarTexto(item.toString()).equals(esperadoNorm));
 		}
 		String padreNorm = normalizarTexto(valorPadre.toString());
-		return padreNorm.equals(esperadoNorm) || padreNorm.startsWith(esperadoNorm)
-				|| esperadoNorm.startsWith(padreNorm);
+		return padreNorm.equals(esperadoNorm);
 	}
 
 	private boolean matchContains(Object valorPadre, String esperadoNorm) {
@@ -671,7 +771,11 @@ public class ParticipantService {
 			throw new BadRequestException("Usuario no autenticado");
 		}
 
-		String nroDoc = (String) respuestas.get("nroDocumento");
+		Object nroDocRaw = respuestas.get("nroDocumento");
+		if (nroDocRaw != null && !(nroDocRaw instanceof String)) {
+			throw new BadRequestException("nroDocumento debe ser texto");
+		}
+		String nroDoc = (String) nroDocRaw;
 		if (nroDoc != null && participantRepository.existsByNroDocumento(nroDoc)) {
 			throw new BadRequestException("El participante con este documento ya está registrado.");
 		}
@@ -690,7 +794,7 @@ public class ParticipantService {
 		ParticipantsEntity participante = new ParticipantsEntity();
 		participante.setRespuestasDinamicas(dto.respuestasDinamicas());
 
-		participante = participantRepository.save(participante);
+		participante = participantRepository.saveAndFlush(participante);
 
 		String tenantId = TenantContext.getCurrentTenant();
 		UUID eventoId = null;
@@ -699,7 +803,7 @@ public class ParticipantService {
 			if (evento != null) {
 				eventoId = evento.getId();
 				participantStateContextService.recalcularEstado(participante, evento);
-				participante = participantRepository.save(participante);
+				participante = participantRepository.saveAndFlush(participante);
 			}
 		}
 

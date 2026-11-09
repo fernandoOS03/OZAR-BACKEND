@@ -17,6 +17,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.zendov.core.exceptions.UnprocessableEntityException;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
@@ -39,6 +40,8 @@ class GrupoServiceValidationTest {
     private ParticipantStateContextService participantStateContextService;
     @Mock
     private EventoRepository eventoRepository;
+    @Mock
+    private JdbcTemplate jdbcTemplate;
 
     @InjectMocks
     private GrupoService grupoService;

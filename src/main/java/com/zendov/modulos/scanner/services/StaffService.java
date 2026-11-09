@@ -1,7 +1,11 @@
 package com.zendov.modulos.scanner.services;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -136,17 +140,26 @@ public class StaffService {
     }
 
     public StaffLoginResponseDTO login(StaffLoginRequestDTO request, String clientIp) {
-        String rateLimitKey = "scanner:" + (clientIp != null ? clientIp : "0.0.0.0") + ":" + request.documentoIdentidad().trim();
+        String ip = (clientIp != null && !clientIp.isBlank()) ? clientIp.trim() : "0.0.0.0";
+        String doc = (request.documentoIdentidad() != null) ? request.documentoIdentidad().trim() : "";
+        String docHash = hashDocumento(doc);
+
+        // M-10: Tres cubos de rate limit independientes:
+        // 1. Por IP (20 req/min): previene abuso de IP fija
+        // 2. Por documento hasheado (5 req/min): protege contra rotación de IPs / proxies
+        // 3. Global (300 req/min): protege contra ataques volumétricos distribuidos
         if (rateLimitingService != null) {
-            rateLimitingService.checkAllowed(rateLimitKey);
+            rateLimitingService.checkAllowed("scanner:ip:" + ip, 20);
+            rateLimitingService.checkAllowed("scanner:doc:" + docHash, 5);
+            rateLimitingService.checkAllowed("scanner:global", 300);
         }
 
         // Buscar al staff activo asociado al documento de identidad
-        List<StaffEntity> candidatos = staffRepository.findActivosByDocumentoIdentidad(request.documentoIdentidad().trim());
+        List<StaffEntity> candidatos = staffRepository.findActivosByDocumentoIdentidad(doc);
 
         // Si candidatos está vacío, intentar fallback para asegurar compatibilidad
         if (candidatos.isEmpty()) {
-            staffRepository.findByDocumentoIdentidadAndActivo(request.documentoIdentidad().trim())
+            staffRepository.findByDocumentoIdentidadAndActivo(doc)
                     .ifPresent(candidatos::add);
         }
 
@@ -164,8 +177,9 @@ public class StaffService {
             throw new BadRequestException("El evento asignado se encuentra inactivo o no existe");
         }
 
+        // Resetear solo el cubo de documento ante login exitoso para el usuario legítimo
         if (rateLimitingService != null) {
-            rateLimitingService.reset(rateLimitKey);
+            rateLimitingService.reset("scanner:doc:" + docHash);
         }
 
         Supplier<StaffLoginResponseDTO> tokenSupplier = () -> {
@@ -201,9 +215,22 @@ public class StaffService {
         return tokenSupplier.get();
     }
 
+    private String hashDocumento(String doc) {
+        if (doc == null || doc.isBlank()) {
+            return "empty";
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(doc.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            return Integer.toHexString(doc.hashCode());
+        }
+    }
+
     private String generarPin() {
         SecureRandom random = new SecureRandom();
-        int pin = 100000 + random.nextInt(900000);
+        int pin = 10000000 + random.nextInt(90000000);
         return String.valueOf(pin);
     }
 }

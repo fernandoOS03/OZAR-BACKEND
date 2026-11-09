@@ -15,10 +15,14 @@ public class CacheConfig {
 
     public static final String TENANT_METADATA_CACHE = "tenantMetadata";
     public static final String TENANT_TARIFAS_CACHE = "tenantTarifas";
+    public static final String FORMULARIO_CAMPOS_CACHE = "formularioCampos";
 
     @Bean
     public CacheManager cacheManager() {
-        CaffeineCacheManager cacheManager = new CaffeineCacheManager(TENANT_METADATA_CACHE, TENANT_TARIFAS_CACHE);
+        CaffeineCacheManager cacheManager = new CaffeineCacheManager(
+                TENANT_METADATA_CACHE,
+                TENANT_TARIFAS_CACHE,
+                FORMULARIO_CAMPOS_CACHE);
         cacheManager.setCaffeine(Caffeine.newBuilder()
                 .maximumSize(2_000)
                 .expireAfterWrite(5, TimeUnit.MINUTES)

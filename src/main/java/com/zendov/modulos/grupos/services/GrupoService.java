@@ -7,9 +7,11 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
@@ -43,6 +45,7 @@ public class GrupoService {
     private final ParticipantRepository participantRepository;
     private final ParticipantStateContextService participantStateContextService;
     private final EventoRepository eventoRepository;
+    private final JdbcTemplate jdbcTemplate;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.zendov.core.security.guards.TenantOwnershipGuard tenantOwnershipGuard;
@@ -286,6 +289,10 @@ public class GrupoService {
     }
 
     public AsignacionResultadoDTO asignarGruposMasivo() {
+        assertOwnership();
+        if (jdbcTemplate != null) {
+            jdbcTemplate.execute("SELECT pg_advisory_xact_lock(hashtext(COALESCE(current_schema(), 'public') || ':asignacion_grupos'))");
+        }
         List<ParticipantsEntity> sinGrupo = participantRepository.findByGrupoIsNull();
         log.info("Iniciando asignación masiva. Participantes sin grupo: {}", sinGrupo.size());
 
@@ -318,7 +325,7 @@ public class GrupoService {
 
             int edad = calcularEdad(participante.getFechaNacimiento());
 
-            List<GrupoEntity> candidatos = todosLosGrupos.stream()
+            Optional<GrupoEntity> grupoElegidoOpt = todosLosGrupos.stream()
                     .filter(g -> {
                         if (!"MIXTO".equalsIgnoreCase(g.getGenero())
                                 && !g.getGenero().equalsIgnoreCase(participante.getGenero())) {
@@ -333,16 +340,14 @@ public class GrupoService {
                         }
                         return participanteCumpleCriteriosDinamicos(participante, g);
                     })
-                    .sorted(Comparator.comparingLong(
-                            (GrupoEntity g) -> alumnosPorGrupo.getOrDefault(g.getId(), 0L)).reversed())
-                    .toList();
+                    .max(Comparator.comparingLong(g -> alumnosPorGrupo.getOrDefault(g.getId(), 0L)));
 
-            if (candidatos.isEmpty()) {
+            if (grupoElegidoOpt.isEmpty()) {
                 noAsignados.add(participante.getId());
                 log.debug("Sin grupo para participante {} (género={}, edad={})",
                         participante.getId(), participante.getGenero(), edad);
             } else {
-                GrupoEntity grupoElegido = candidatos.get(0);
+                GrupoEntity grupoElegido = grupoElegidoOpt.get();
                 participante.setGrupo(grupoElegido);
                 participante.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
                 asignados.add(participante);

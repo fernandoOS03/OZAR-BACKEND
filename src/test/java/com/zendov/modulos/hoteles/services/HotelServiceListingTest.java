@@ -12,6 +12,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.hoteles.repositories.HabitacionRepository;
@@ -33,6 +34,8 @@ class HotelServiceListingTest {
     private EventoRepository eventoRepository;
     @Mock
     private ParticipantStateContextService participantStateContextService;
+    @Mock
+    private JdbcTemplate jdbcTemplate;
     @InjectMocks
     private HotelService hotelService;
 

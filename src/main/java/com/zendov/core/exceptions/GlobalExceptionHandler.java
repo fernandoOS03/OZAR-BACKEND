@@ -375,14 +375,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	// ========== DESCONEXIÓN PREMATURA DEL CLIENTE (BROKEN PIPE / CLIENT ABORT) ==========
 	@Override
 	@Nullable
-	protected ResponseEntity<Object> handleAsyncRequestNotUsable(
-			AsyncRequestNotUsableException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-		log.debug("[ClientAbort] El cliente cerrÃ³ la conexiÃ³n HTTP asÃ­ncrona antes de completar la transferencia: {}", ex.getMessage());
+	protected ResponseEntity<Object> handleAsyncRequestNotUsableException(
+			AsyncRequestNotUsableException ex, WebRequest request) {
+		handleAsyncRequestNotUsable(ex);
 		return null;
 	}
 
 	public void handleAsyncRequestNotUsable(AsyncRequestNotUsableException ex) {
-		log.debug("[ClientAbort] El cliente cerró la conexión HTTP asíncrona antes de completar la transferencia: {}", ex.getMessage());
+		log.debug("[ClientAbort] El cliente cerrÃ³ la conexiÃ³n HTTP asÃ­ncrona antes de completar la transferencia: {}", ex.getMessage());
 	}
 
 	@ExceptionHandler(IOException.class)
