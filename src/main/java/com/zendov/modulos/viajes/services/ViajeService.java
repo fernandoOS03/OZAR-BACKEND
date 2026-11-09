@@ -11,6 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.core.security.SafeAssetUrlValidator;
+import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
@@ -43,6 +45,10 @@ public class ViajeService {
     private final List<ValidadorTransporteStrategy> validadores;
     private final ParticipantStateContextService participantStateContextService;
     private final ApplicationEventPublisher applicationEventPublisher;
+    // C-03: Validador de URL segura para prevenir SSRF y almacenamiento de URLs arbitrarias
+    private final SafeAssetUrlValidator safeAssetUrlValidator;
+    // C-02: Defensa en profundidad de ownership para evitar acceso cross-tenant
+    private final TenantOwnershipGuard tenantOwnershipGuard;
 
     public void validarTransporte(ViajeData dto) {
         if (dto == null || dto.tipoTransporte() == null) {
@@ -59,6 +65,7 @@ public class ViajeService {
 
     @Transactional(readOnly = true)
     public List<ViajeAdminDTO> listarViajes() {
+        tenantOwnershipGuard.assertCurrentUserOwnsTenant(TenantContext.getCurrentTenant());
         List<ParticipantsEntity> participantes = participantRepository.findAllWithRelations();
         return participantes.stream()
                 .map(p -> {
@@ -91,6 +98,14 @@ public class ViajeService {
 
     public ActualizarViajeDTO actualizarViajeParticipante(ActualizarViajeDTO dto, UUID participanteId) {
         validarTransporte(dto);
+
+        // C-03: Validar boletoUrl antes de persistir para prevenir almacenamiento
+        // de URLs arbitrarias que luego son renderizadas por el administrador.
+        if (dto.boletoUrl() != null && !dto.boletoUrl().isBlank()) {
+            if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(dto.boletoUrl())) {
+                throw new BadRequestException("La URL del boleto no es válida o no pertenece al dominio autorizado");
+            }
+        }
 
         ParticipantsEntity participanteExistente = participantRepository.findById(participanteId)
                 .orElseThrow(() -> new ResourceNotFoundException("El participante no existe"));

@@ -1,6 +1,11 @@
 package com.zendov.modulos.viajes.services;
 
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.security.SafeAssetUrlValidator;
+import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.core.security.guards.TenantOwnershipGuard;
+import com.zendov.modulos.viajes.dtos.ViajeAdminDTO;
+import org.springframework.security.access.AccessDeniedException;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
@@ -28,6 +33,7 @@ import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -50,6 +56,12 @@ class ViajeServiceTest {
 
     @Mock
     private ValidadorTransporteStrategy validadorTransporteStrategy;
+
+    @Mock
+    private SafeAssetUrlValidator safeAssetUrlValidator;
+
+    @Mock
+    private TenantOwnershipGuard tenantOwnershipGuard;
 
     @Spy
     private List<ValidadorTransporteStrategy> validadoresTransporte = new ArrayList<>();
@@ -95,13 +107,15 @@ class ViajeServiceTest {
     }
 
     @Test
-    @DisplayName("Actualizar viaje para participante existente")
+    @DisplayName("Actualizar viaje para participante existente con boletoUrl válido")
     void testActualizarViaje_Exitoso() {
         when(validadorTransporteStrategy.aplicarPara(MedTransporteEnum.AEREO)).thenReturn(true);
+        when(safeAssetUrlValidator.isValid(anyString())).thenReturn(true);
+
         UUID partId = UUID.randomUUID();
         ParticipantsEntity participant = new ParticipantsEntity();
         participant.setId(partId);
-        participant.setCodigoViaje("VIAJE-123");
+        participant.setCodigoViaje("VIAJE123");
         Map<String, Object> respuestas = new HashMap<>();
         respuestas.put("nombres", "Juan");
         respuestas.put("nroDocumento", "12345678");
@@ -136,5 +150,56 @@ class ViajeServiceTest {
         assertEquals("Latam", result.empresaTransporte());
         verify(participantRepository).save(participant);
         assertEquals(EstadoTransporteEnum.ASIGNADO, participant.getEstadoTransporte());
+    }
+
+    @Test
+    @DisplayName("Actualizar viaje falla si boletoUrl no es seguro o autorizado (C-03)")
+    void testActualizarViaje_BoletoUrlInvalido_LanzaBadRequestException() {
+        when(validadorTransporteStrategy.aplicarPara(MedTransporteEnum.AEREO)).thenReturn(true);
+        when(safeAssetUrlValidator.isValid("http://malicious-site.com/ticket.pdf")).thenReturn(false);
+
+        UUID partId = UUID.randomUUID();
+        ActualizarViajeDTO request = new ActualizarViajeDTO(
+                "12345678",
+                "VIAJE123",
+                MedTransporteEnum.AEREO,
+                "Latam",
+                "LA123",
+                LocalDateTime.now().plusDays(1),
+                LocalDateTime.now().plusDays(5),
+                "http://malicious-site.com/ticket.pdf",
+                "Lima");
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> viajeService.actualizarViajeParticipante(request, partId));
+
+        assertTrue(ex.getMessage().contains("URL del boleto no es válida"));
+        verify(participantRepository, never()).findById(any());
+    }
+
+    @Test
+    @DisplayName("listarViajes invoca verificación de ownership en TenantOwnershipGuard (C-02)")
+    void testListarViajes_VerificaOwnershipExitoso() {
+        TenantContext.setCurrentTenant("evt_test");
+        when(participantRepository.findAllWithRelations()).thenReturn(Collections.emptyList());
+
+        List<ViajeAdminDTO> resultado = viajeService.listarViajes();
+
+        assertNotNull(resultado);
+        verify(tenantOwnershipGuard).assertCurrentUserOwnsTenant("evt_test");
+        TenantContext.clear();
+    }
+
+    @Test
+    @DisplayName("listarViajes lanza AccessDeniedException si TenantOwnershipGuard rechaza el tenant (C-02)")
+    void testListarViajes_FallaOwnershipLanzaAccessDenied() {
+        TenantContext.setCurrentTenant("evt_ajeno");
+        doThrow(new AccessDeniedException("Tenant inválido o no autorizado"))
+                .when(tenantOwnershipGuard).assertCurrentUserOwnsTenant("evt_ajeno");
+
+        assertThrows(AccessDeniedException.class, () -> viajeService.listarViajes());
+
+        verify(participantRepository, never()).findAllWithRelations();
+        TenantContext.clear();
     }
 }

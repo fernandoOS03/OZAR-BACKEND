@@ -96,7 +96,7 @@ public class SecurityConfig {
 					auth.requestMatchers("/api/v1/usuarios/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/eventos/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/participantes/**").hasAuthority("SCOPE_USER");
-					auth.requestMatchers("/api/v1/viajes/**").hasAuthority("SCOPE_USER");
+					auth.requestMatchers("/api/v1/viajes/**", "/api/v1/viaje/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/reportes/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/scanner/staff/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/scanner/beneficios/**").hasAuthority("SCOPE_USER");

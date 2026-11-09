@@ -1,5 +1,6 @@
 package com.zendov.core.security.jwt;
 
+import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
@@ -7,7 +8,6 @@ import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import java.nio.charset.StandardCharsets;
 import javax.crypto.SecretKey;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -22,7 +22,14 @@ public class JwtUtil {
     public static final String ISSUER = "zendov-api";
     public static final String AUDIENCE = "zendov-platform";
 
-    @Value("${jwt.secretString.key}")
+    // Debe ser un valor Base64 que represente al menos 32 bytes (256 bits).
+    // Generada con: openssl rand -base64 48
+    @Value("${jwt.secret.key:${jwt.secretString.key:}}")
+    private String secretBase64;
+
+    /**
+     * Campo para compatibilidad con tests unitarios que usan ReflectionTestUtils.
+     */
     private String CLAVE_SECRETA;
 
     @Value("${jwt.expiration.ms:${JWT_EXPIRATION_MS:3600000}}")
@@ -32,7 +39,22 @@ public class JwtUtil {
 
     @PostConstruct
     public void init() {
-        this.clave = Keys.hmacShaKeyFor(CLAVE_SECRETA.getBytes(StandardCharsets.UTF_8));
+        if ((secretBase64 == null || secretBase64.isBlank()) && CLAVE_SECRETA != null) {
+            secretBase64 = CLAVE_SECRETA;
+        }
+        if (secretBase64 == null || secretBase64.isBlank()) {
+            throw new IllegalStateException("JWT_SECRET_KEY debe tener al menos 256 bits");
+        }
+        byte[] raw;
+        try {
+            raw = Base64.getDecoder().decode(secretBase64.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("JWT_SECRET_KEY debe tener al menos 256 bits", e);
+        }
+        if (raw.length < 32) {
+            throw new IllegalStateException("JWT_SECRET_KEY debe tener al menos 256 bits");
+        }
+        this.clave = Keys.hmacShaKeyFor(raw);
     }
 
     public String generarToken(String sub) {

@@ -40,14 +40,14 @@ import com.zendov.modulos.reportes.dtos.MetodoPagoDTO;
 import com.zendov.modulos.reportes.dtos.ReporteModulosDTO;
 
 /**
- * Servicio de reportería y métricas consolidadas (TENANT-02).
- * Ejecuta todas las consultas dentro de transacciones de solo lectura (@Transactional(readOnly = true))
- * utilizando el contexto del tenant provisto por TenantRunner / SchemaMultiTenantConnectionProvider,
- * sin contaminar el pool de conexiones de HikariCP con comandos SET de sesión.
+ * Servicio de reporteria y metricas consolidadas (TENANT-02 / C-05).
+ * Los metodos orquestadores NO son @Transactional a nivel de clase ni de metodo:
+ * la lectura en esquema 'public' (EventoEntity) usa una transaccion corta de Spring Data
+ * y luego TenantRunner abre REQUIRES_NEW en el esquema del tenant sin retener dos conexiones
+ * simultaneas del pool HikariCP.
  */
 @Slf4j
 @Service
-@Transactional(readOnly = true)
 public class ReportesService {
 
     private static final Pattern LLAVE_PATTERN = Pattern.compile("^[a-zA-Z0-9_\\-]{1,100}$");
@@ -96,7 +96,6 @@ public class ReportesService {
     private record DashboardCacheEntry(DashboardResponse value, long expiresAt) {
     }
 
-    @Transactional(readOnly = true)
     public DashboardResponse obtenerDashboard(UUID eventoId) {
         long now = System.currentTimeMillis();
         DashboardCacheEntry cachedDashboard = dashboardCache.get(eventoId);
@@ -133,7 +132,6 @@ public class ReportesService {
         return response;
     }
 
-    @Transactional(readOnly = true)
     public DashboardResumen obtenerResumen(UUID eventoId) {
         long now = System.currentTimeMillis();
         CacheEntry cached = resumenCache.get(eventoId);

@@ -202,7 +202,7 @@ class SecurityAppSecIntegrationTest {
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
-        UserUpdateRequest updateReq = new UserUpdateRequest("HackedName", "HackedLastname", "hacked@test.com", null);
+        UserUpdateRequest updateReq = new UserUpdateRequest("HackedName", "HackedLastname", "hacked@test.com");
 
         mockMvc.perform(put("/api/v1/usuarios/" + userBId)
                         .contentType(MediaType.APPLICATION_JSON)

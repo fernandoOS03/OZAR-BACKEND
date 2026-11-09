@@ -4,24 +4,25 @@ import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
+import com.zendov.modulos.usuarios.entities.UsersEntity;
 import com.zendov.modulos.usuarios.repositories.UserRepository;
 import com.zendov.shared.enums.TipoRecurso;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 import java.util.Optional;
 import java.util.UUID;
-import org.mockito.ArgumentCaptor;
-import software.amazon.awssdk.core.sync.RequestBody;
-import software.amazon.awssdk.services.s3.model.PutObjectRequest;
-import com.zendov.modulos.usuarios.entities.UsersEntity;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -230,5 +231,91 @@ class AlmacenamientoServiceSecurityTest {
         assertTrue(putRequest.key().startsWith(expectedPrefix));
         assertTrue(putRequest.key().endsWith(".webp"));
         assertTrue(urlRetornada.contains(expectedPrefix));
+    }
+
+    // =========================================================================
+    // Tests C-01: Borrado arbitrario de objetos en R2 mediante logoUrl sin validar
+    // =========================================================================
+
+    @Test
+    @DisplayName("[C-01] eliminarArchivoPorUrl debe rechazar URL que no empieza por la base pública configurada")
+    void testEliminarArchivoPorUrl_rechazaUrlExterna() {
+        UsersEntity propietario = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Pedro")
+                .apellidos("Ramirez")
+                .build();
+
+        // URL de otro tenant/bucket externo: no empieza por https://cdn.zendovevents.com
+        String urlExterna = "https://cdn.otro-proveedor.com/pedro-ramirez-" + testUserId.toString().substring(0, 8) + "/logo/foto.png";
+        service.eliminarArchivoPorUrl(urlExterna, propietario);
+
+        // No debe llamar a s3Client.deleteObject en ningún caso
+        verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+    }
+
+    @Test
+    @DisplayName("[C-01] eliminarArchivoPorUrl debe rechazar clave de otro usuario aunque comience por la base pública")
+    void testEliminarArchivoPorUrl_rechazaClaveDeOtroUsuario() {
+        UsersEntity victima = UsersEntity.builder()
+                .userId(UUID.fromString("aaaaaaaa-0000-0000-0000-000000000001"))
+                .nombre("Maria")
+                .apellidos("Lopez")
+                .build();
+
+        UsersEntity atacante = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Pedro")
+                .apellidos("Ramirez")
+                .build();
+
+        // URL del logo de la víctima (colgando del CDN correcto)
+        String urlVictima = "https://cdn.zendovevents.com/maria-lopez-aaaaaaaa/logo/logo-victima.png";
+
+        // El atacante intenta borrar el logo de la víctima pasando su propietario (el atacante)
+        service.eliminarArchivoPorUrl(urlVictima, atacante);
+
+        // No debe llamar a s3Client.deleteObject
+        verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+    }
+
+    @Test
+    @DisplayName("[C-01] eliminarArchivoPorUrl debe rechazar clave con path traversal (..)")
+    void testEliminarArchivoPorUrl_rechazaPathTraversal() {
+        UsersEntity propietario = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Pedro")
+                .apellidos("Ramirez")
+                .build();
+
+        String prefijoPropio = service.generarDirectorioUsuario(propietario);
+        // Clave con path traversal que sale del directorio del usuario
+        String urlTraversal = "https://cdn.zendovevents.com/" + prefijoPropio + "/../maria-lopez-aaaaaaaa/logo/logo-victima.png";
+
+        service.eliminarArchivoPorUrl(urlTraversal, propietario);
+
+        verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+    }
+
+    @Test
+    @DisplayName("[C-01] eliminarArchivoPorUrl debe ejecutar el borrado solo cuando la clave pertenece al propietario")
+    void testEliminarArchivoPorUrl_borraCorrectamenteClavePropietario() {
+        UsersEntity propietario = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Pedro")
+                .apellidos("Ramirez")
+                .build();
+
+        String prefijoPropio = service.generarDirectorioUsuario(propietario);
+        String urlPropia = "https://cdn.zendovevents.com/" + prefijoPropio + "/logo/mi-logo.png";
+
+        service.eliminarArchivoPorUrl(urlPropia, propietario);
+
+        ArgumentCaptor<DeleteObjectRequest> captor = ArgumentCaptor.forClass(DeleteObjectRequest.class);
+        verify(s3Client).deleteObject(captor.capture());
+
+        DeleteObjectRequest req = captor.getValue();
+        assertEquals("test-bucket", req.bucket());
+        assertEquals(prefijoPropio + "/logo/mi-logo.png", req.key());
     }
 }

@@ -541,7 +541,6 @@ public class EventoService {
     // Formulario de registro — lectura pública
     // ==========================================================
 
-    @Transactional(readOnly = true)
     public FormularioPublicoResponseDTO obtenerFormularioPublico(String slug) {
         if (slug == null || slug.isBlank()) {
             throw new ResourceNotFoundException("Slug no especificado");

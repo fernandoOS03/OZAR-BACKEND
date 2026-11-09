@@ -1,5 +1,9 @@
 package com.zendov.modulos.viajes.controllers;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
@@ -15,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.zendov.core.config.ApiRoutes;
+import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.security.RateLimitingService;
 import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.modulos.viajes.dtos.ActualizarViajeDTO;
@@ -38,7 +43,7 @@ public class ViajeController {
     private final ViajeService viajeService;
     private final RateLimitingService rateLimitingService;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public ViajeController(ViajeService viajeService, RateLimitingService rateLimitingService) {
         this.viajeService = viajeService;
         this.rateLimitingService = rateLimitingService;
@@ -54,9 +59,22 @@ public class ViajeController {
         return ResponseEntity.ok(viajeService.listarViajes());
     }
 
+    /**
+     * C-03: Rate limiting en tres dimensiones independientes para prevenir
+     * enumeración por fuerza-bruta del código de viaje:
+     *   - Por IP:      10 intentos / minuto  (mitiga a un atacante con una IP)
+     *   - Por documento: 5 intentos / minuto (mitiga enumeración por lista de docs)
+     *   - Por tenant: 120 intentos / minuto  (cota global que protege al tenant completo)
+     */
     @PostMapping("/verificar")
     public ResponseEntity<VerificacionResponseDTO> verificarCodigo(
-            @RequestBody @Valid VerificarViajeDTO dto) {
+            @RequestBody @Valid VerificarViajeDTO dto,
+            HttpServletRequest req) {
+        String ip = rateLimitingService.resolveClientIp(req);
+        rateLimitingService.checkAllowed("viaje:verify:ip:" + ip, 10);
+        rateLimitingService.checkAllowed("viaje:verify:doc:" + hashDoc(dto.nroDocumento()), 5);
+        rateLimitingService.checkAllowed("viaje:verify:tenant:" + TenantContext.getCurrentTenant(), 120);
+
         log.info("Verificando código de viaje para documento {}", LogMasker.maskDocument(dto.nroDocumento()));
         return ResponseEntity.ok(viajeService.verificarCodigoViaje(dto));
     }
@@ -81,6 +99,20 @@ public class ViajeController {
             return ResponseEntity.ok(response);
         } catch (Exception e) {
             throw e;
+        }
+    }
+
+    // C-03: Se hashea el documento antes de usarlo como clave de rate-limit
+    // para no almacenar datos personales en texto plano en la tabla de límites.
+    private static String hashDoc(String doc) {
+        if (doc == null) return "null";
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(doc.trim().toLowerCase().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest).substring(0, 16);
+        } catch (NoSuchAlgorithmException e) {
+            // SHA-256 siempre disponible en la JVM; never thrown en práctica
+            return String.valueOf(doc.hashCode());
         }
     }
 }

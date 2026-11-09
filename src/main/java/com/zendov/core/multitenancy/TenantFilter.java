@@ -18,6 +18,8 @@ import com.zendov.core.security.guards.TenantOwnershipGuard;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Filtro HTTP que resuelve y valida el tenant del request (TENANT-01, TENANT-03, TENANT-08).
@@ -271,27 +273,25 @@ public class TenantFilter extends OncePerRequestFilter {
         return !results.isEmpty() ? results.get(0) : null;
     }
 
+        // C-02: Lista cerrada de (metodo, ruta)
+    private static final Set<String> PUBLICAS = Set.of(
+            "POST /api/v1/participantes",
+            "GET /api/v1/formularios/campos",
+            "POST /api/v1/scanner/auth",
+            "POST /api/v1/participantes/viaje/verificar",
+            "POST /api/v1/viajes/verificar",
+            "POST /api/v1/viaje/verificar");
+
+    private static final Pattern PATCH_VIAJE = Pattern.compile("^/api/v1/(viajes|viaje|participantes/viaje)/[0-9a-fA-F\\-]{36}$");
+    private static final Pattern FORMULARIO_SLUG = Pattern.compile("^/api/v1/eventos/slug/[^/]+/formulario$");
+
     private boolean isPublicRegistrationOrFormPath(String uri, String method) {
-        if (uri == null) return false;
-        if ("POST".equalsIgnoreCase(method) && uri.equals("/api/v1/participantes")) {
-            return true;
+        if (uri == null || method == null) {
+            return false;
         }
-        if ("GET".equalsIgnoreCase(method) && uri.equals("/api/v1/formularios/campos")) {
-            return true;
-        }
-        if ("POST".equalsIgnoreCase(method) && uri.equals("/api/v1/scanner/auth")) {
-            return true;
-        }
-        if (uri.startsWith("/api/v1/eventos/slug/") && uri.endsWith("/formulario")) {
-            return true;
-        }
-        if (uri.startsWith("/api/v1/participantes/viaje") || uri.startsWith("/api/v1/viajes/verificar") || uri.startsWith("/api/v1/viaje/verificar")) {
-            return true;
-        }
-        if ((uri.startsWith("/api/v1/viajes/") || uri.startsWith("/api/v1/viaje/")) && "PATCH".equalsIgnoreCase(method)) {
-            return true;
-        }
-        return false;
+        return PUBLICAS.contains(method.toUpperCase() + " " + uri)
+                || ("PATCH".equalsIgnoreCase(method) && PATCH_VIAJE.matcher(uri).matches())
+                || ("GET".equalsIgnoreCase(method) && FORMULARIO_SLUG.matcher(uri).matches());
     }
 
     private boolean isTenantScopedPath(String uri) {

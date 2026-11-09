@@ -105,9 +105,9 @@ public class UserService {
                 user.setEmail(nuevoEmail);
             }
         }
-        if (dto.logoUrl() != null) {
-            user.setLogoUrl(dto.logoUrl().isBlank() ? null : dto.logoUrl().trim());
-        }
+        // logoUrl eliminado de este DTO (C-01): el logo solo cambia vía
+        // POST /api/v1/usuarios/{id}/logo, que valida tipo binario, pertenencia
+        // y gestiona el borrado del archivo anterior de forma segura.
 
         UsersEntity saved = userRepository.save(user);
         return new UserListResponse(

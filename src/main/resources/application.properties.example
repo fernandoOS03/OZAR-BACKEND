@@ -37,6 +37,7 @@ aws.ses.sender-email=${AWS_SES_SENDER_EMAIL:noreply@example.com}
 frontend.url.registro.viaje=${FRONTEND_URL_REGISTRO_VIAJE:http://localhost:5173/editar-viaje}
 
 # Seguridad y Tokens
-jwt.secretString.key=${JWT_SECRET_KEY:your_jwt_secret_key_256_bits_min}
+# Debe ser Base64 de al menos 256 bits (32 bytes). Generar con: openssl rand -base64 48
+jwt.secret.key=${JWT_SECRET_KEY:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4}
 cors.allowed-origins=${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
 registration-token.secret=${REGISTRATION_TOKEN_SECRET:your_registration_token_secret}

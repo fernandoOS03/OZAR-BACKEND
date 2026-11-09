@@ -143,6 +143,14 @@ public class AlmacenamientoService {
     /**
      * Procesa la subida de un recurso obteniendo siempre la identidad del usuario autenticado
      * desde SecurityHelper, protegiendo contra IDOR (FILE-01).
+     *
+     * <p><b>Orden de operaciones (C-01):</b>
+     * <ol>
+     *   <li>Subir el nuevo archivo a R2.</li>
+     *   <li>Persistir la nueva URL en BD ({@code userRepository.save}).</li>
+     *   <li>Solo si el save fue exitoso, borrar el archivo anterior con validación de prefijo.</li>
+     * </ol>
+     * De este modo, si el save falla, el logo anterior no se pierde.
      */
     @Transactional
     public RespuestaSubidaRecurso procesarSubidaRecursoSeguro(MultipartFile archivo, TipoRecurso tipoRecurso,
@@ -152,16 +160,21 @@ public class AlmacenamientoService {
         UsersEntity usuario = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
 
+        // Capturar URL anterior ANTES de subir, para borrarla solo si todo fue bien.
+        String logoUrlAnterior = usuario.getLogoUrl();
+
         String urlArchivo = subirArchivoSeguro(archivo, tipoRecurso, userId, eventoId);
 
         if (tipoRecurso == TipoRecurso.LOGO_EMPRESA || tipoRecurso == TipoRecurso.PERFIL_LOGO) {
-            if (usuario.getLogoUrl() != null && !usuario.getLogoUrl().isBlank()) {
-                eliminarArchivoPorUrl(usuario.getLogoUrl());
-            }
-
+            // 1. Persistir primero el nuevo logo (C-01: borrar después de guardar)
             usuario.setLogoUrl(urlArchivo);
             userRepository.save(usuario);
             log.info("Logo de empresa actualizado para el usuario con ID: {}", userId);
+
+            // 2. Solo si save fue exitoso, borrar el logo anterior con validación de pertenencia
+            if (logoUrlAnterior != null && !logoUrlAnterior.isBlank()) {
+                eliminarArchivoPorUrl(logoUrlAnterior, usuario);
+            }
         }
 
         String nombreOriginal = archivo.getOriginalFilename() != null ? archivo.getOriginalFilename() : "archivo";
@@ -192,15 +205,41 @@ public class AlmacenamientoService {
     }
 
     /**
-     * Elimina un archivo de Cloudflare R2 dada su URL pública o su clave interna.
+     * Elimina un archivo de Cloudflare R2 con validación estricta de pertenencia (C-01).
+     *
+     * <p>El borrado se rechaza si:
+     * <ul>
+     *   <li>La URL/clave no puede extraerse o no empieza por la URL pública configurada.</li>
+     *   <li>La clave resultante no comienza con el prefijo del directorio del propietario.</li>
+     *   <li>La clave contiene {@code ..} (path traversal).</li>
+     * </ul>
+     *
+     * @param urlOClave  URL pública o clave interna del objeto a eliminar.
+     * @param propietario Entidad del usuario propietario; la clave debe colgar de su directorio.
      */
-    public void eliminarArchivoPorUrl(String urlOClave) {
+    public void eliminarArchivoPorUrl(String urlOClave, UsersEntity propietario) {
         if (urlOClave == null || urlOClave.isBlank()) {
             return;
         }
 
+        // Extraer clave; devuelve null si la URL no empieza por la base pública configurada
         String clave = extraerClaveDeUrl(urlOClave);
-        if (clave.isBlank()) {
+        if (clave == null || clave.isBlank()) {
+            log.warn("Borrado rechazado: la URL '{}' no pertenece al bucket configurado", urlOClave);
+            return;
+        }
+
+        // Validar que la clave no contenga path traversal
+        if (clave.contains("..")) {
+            log.warn("Borrado rechazado: path traversal detectado en clave '{}'", clave);
+            return;
+        }
+
+        // Validar que la clave cuelga del prefijo del propio usuario
+        String prefijoPropietario = generarDirectorioUsuario(propietario) + "/";
+        if (!clave.startsWith(prefijoPropietario)) {
+            log.warn("Borrado rechazado: clave '{}' fuera del prefijo del usuario {} (prefijo esperado: '{}')",
+                    clave, propietario.getUserId(), prefijoPropietario);
             return;
         }
 
@@ -337,17 +376,28 @@ public class AlmacenamientoService {
         return base + "/" + clave;
     }
 
+    /**
+     * Extrae la clave interna de R2 a partir de una URL pública.
+     *
+     * <p><b>C-01:</b> Devuelve {@code null} si {@code url} no empieza por la URL pública
+     * configurada en {@code cloudflare.r2.public-url}, impidiendo que un valor arbitrario
+     * en BD se use como clave de borrado sobre el bucket compartido.
+     *
+     * @param url URL pública del objeto en R2.
+     * @return clave interna del objeto, o {@code null} si la URL no pertenece al bucket.
+     */
     private String extraerClaveDeUrl(String url) {
         String base = urlPublicaBase.endsWith("/")
                 ? urlPublicaBase.substring(0, urlPublicaBase.length() - 1)
                 : urlPublicaBase;
 
-        if (url.startsWith(base)) {
-            String resto = url.substring(base.length());
-            return resto.startsWith("/") ? resto.substring(1) : resto;
+        if (!url.startsWith(base)) {
+            // La URL no pertenece al bucket configurado: rechazar para evitar borrado arbitrario
+            return null;
         }
 
-        return url;
+        String resto = url.substring(base.length());
+        return resto.startsWith("/") ? resto.substring(1) : resto;
     }
 
     /**
