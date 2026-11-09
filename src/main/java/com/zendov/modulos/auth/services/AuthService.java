@@ -1,6 +1,7 @@
 package com.zendov.modulos.auth.services;
 
 import com.zendov.core.security.RateLimitingService;
+import com.zendov.core.security.jwt.UserSessionService;
 import com.zendov.modulos.auth.dtos.AuthResultDTO;
 import com.zendov.modulos.auth.dtos.ChangePasswordRequest;
 import com.zendov.modulos.auth.dtos.LoginAdminRequestDTO;
@@ -9,8 +10,8 @@ import com.zendov.modulos.usuarios.entities.UsersEntity;
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.modulos.usuarios.repositories.UserRepository;
 import com.zendov.core.security.jwt.JwtUtil;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,12 +22,34 @@ import java.util.UUID;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final RateLimitingService rateLimitingService;
+    private final UserSessionService userSessionService;
+
+    @Autowired
+    public AuthService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            JwtUtil jwtUtil,
+            RateLimitingService rateLimitingService,
+            UserSessionService userSessionService) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtUtil = jwtUtil;
+        this.rateLimitingService = rateLimitingService;
+        this.userSessionService = userSessionService != null ? userSessionService : new UserSessionService(userRepository);
+    }
+
+    public AuthService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            JwtUtil jwtUtil,
+            RateLimitingService rateLimitingService) {
+        this(userRepository, passwordEncoder, jwtUtil, rateLimitingService, new UserSessionService(userRepository));
+    }
 
     public AuthResultDTO login(LoginAdminRequestDTO request) {
         return login(request, "0.0.0.0");
@@ -56,6 +79,7 @@ public class AuthService {
         Map<String, Object> datosExtra = new HashMap<>();
         datosExtra.put("userId", usuario.getUserId().toString());
         datosExtra.put("token_type", "USER");
+        datosExtra.put("tv", usuario.getTokenVersion() != null ? usuario.getTokenVersion() : 1);
 
         String token = jwtUtil.generarToken(usuario.getEmail(), datosExtra);
 
@@ -80,8 +104,15 @@ public class AuthService {
             throw new BadRequestException("La nueva contraseña debe ser diferente a la actual");
         }
 
+        // Incremento de token_version para revocar todas las sesiones previas del usuario (M-16)
+        int currentVersion = usuario.getTokenVersion() != null ? usuario.getTokenVersion() : 1;
+        usuario.setTokenVersion(currentVersion + 1);
         usuario.setPassword(passwordEncoder.encode(request.newPassword()));
         userRepository.save(usuario);
+
+        if (userSessionService != null) {
+            userSessionService.invalidate(userId);
+        }
     }
 
     public UserResponse getUserById(UUID userId) {

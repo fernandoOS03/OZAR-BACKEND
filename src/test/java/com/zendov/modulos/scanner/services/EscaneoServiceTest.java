@@ -3,6 +3,7 @@ package com.zendov.modulos.scanner.services;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,10 +23,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantRunner;
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.SecurityHelper;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
@@ -55,6 +59,9 @@ class EscaneoServiceTest {
 
     @Mock
     private TenantRunner tenantRunner;
+
+    @Mock
+    private SecurityHelper securityHelper;
 
     @InjectMocks
     private EscaneoService escaneoService;
@@ -96,7 +103,7 @@ class EscaneoServiceTest {
     }
 
     @Test
-    @DisplayName("Debe registrar escaneo exitoso cuando el participante y beneficio son válidos")
+    @DisplayName("Debe registrar escaneo exitoso cuando el participante y beneficio son válidos con staff autenticado vía SecurityHelper")
     void registrarEscaneo_primerEscaneoExitoso() {
         RegistrarEscaneoRequestDTO request = new RegistrarEscaneoRequestDTO(
                 beneficio.getId(),
@@ -104,8 +111,10 @@ class EscaneoServiceTest {
                 null,
                 null);
 
+        CustomUserDetails cud = new CustomUserDetails(staff.getId(), "45892019", CustomUserDetails.TOKEN_TYPE_STAFF);
+        when(securityHelper.getCurrentUser()).thenReturn(cud);
+        when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
         when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
-        when(staffRepository.findByDocumentoIdentidadAndActivo("45892019")).thenReturn(Optional.of(staff));
         when(participantRepository.findByNroDocumento("12345678")).thenReturn(Optional.of(participante));
         when(escaneoRepository.findByParticipanteIdAndBeneficioId(participante.getId(), beneficio.getId()))
                 .thenReturn(Optional.empty());
@@ -117,7 +126,7 @@ class EscaneoServiceTest {
             return e;
         });
 
-        RegistrarEscaneoResponseDTO response = escaneoService.registrarEscaneo(request, "45892019");
+        RegistrarEscaneoResponseDTO response = escaneoService.registrarEscaneo(request);
 
         assertNotNull(response);
         assertFalse(response.yaEntregadoPreviamente());
@@ -126,6 +135,92 @@ class EscaneoServiceTest {
         assertEquals("Operador 1", response.staffNombre());
         assertTrue(response.mensaje().contains("Beneficio entregado exitosamente"));
         verify(escaneoRepository).save(any(EscaneoEntity.class));
+    }
+
+    @Test
+    @DisplayName("Debe registrar escaneo exitoso cuando se proporciona staffId explícito por UUID")
+    void registrarEscaneo_conStaffIdExplicito() {
+        RegistrarEscaneoRequestDTO request = new RegistrarEscaneoRequestDTO(
+                beneficio.getId(),
+                "12345678",
+                null,
+                null);
+
+        when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
+        when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
+        when(participantRepository.findByNroDocumento("12345678")).thenReturn(Optional.of(participante));
+        when(escaneoRepository.findByParticipanteIdAndBeneficioId(participante.getId(), beneficio.getId()))
+                .thenReturn(Optional.empty());
+
+        when(escaneoRepository.save(any(EscaneoEntity.class))).thenAnswer(inv -> {
+            EscaneoEntity e = inv.getArgument(0);
+            e.setId(UUID.randomUUID());
+            e.setFechaEscaneo(LocalDateTime.now());
+            return e;
+        });
+
+        RegistrarEscaneoResponseDTO response = escaneoService.registrarEscaneo(request, staff.getId());
+
+        assertNotNull(response);
+        assertFalse(response.yaEntregadoPreviamente());
+        assertEquals("Operador 1", response.staffNombre());
+    }
+
+    @Test
+    @DisplayName("Debe registrar escaneo sin staff cuando el usuario autenticado no es staff (ej. SCOPE_USER)")
+    void registrarEscaneo_cuandoUsuarioNoEsStaff() {
+        RegistrarEscaneoRequestDTO request = new RegistrarEscaneoRequestDTO(
+                beneficio.getId(),
+                "12345678",
+                null,
+                null);
+
+        CustomUserDetails cud = new CustomUserDetails(UUID.randomUUID(), "admin@test.com", CustomUserDetails.TOKEN_TYPE_USER);
+        when(securityHelper.getCurrentUser()).thenReturn(cud);
+        when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
+        when(participantRepository.findByNroDocumento("12345678")).thenReturn(Optional.of(participante));
+        when(escaneoRepository.findByParticipanteIdAndBeneficioId(participante.getId(), beneficio.getId()))
+                .thenReturn(Optional.empty());
+
+        when(escaneoRepository.save(any(EscaneoEntity.class))).thenAnswer(inv -> {
+            EscaneoEntity e = inv.getArgument(0);
+            e.setId(UUID.randomUUID());
+            e.setFechaEscaneo(LocalDateTime.now());
+            return e;
+        });
+
+        RegistrarEscaneoResponseDTO response = escaneoService.registrarEscaneo(request);
+
+        assertNotNull(response);
+        assertNull(response.staffNombre());
+    }
+
+    @Test
+    @DisplayName("Debe registrar escaneo con staff null cuando no hay sesión autenticada en contexto")
+    void registrarEscaneo_sinSesion() {
+        RegistrarEscaneoRequestDTO request = new RegistrarEscaneoRequestDTO(
+                beneficio.getId(),
+                "12345678",
+                null,
+                null);
+
+        when(securityHelper.getCurrentUser()).thenThrow(new AuthenticationCredentialsNotFoundException("No session"));
+        when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
+        when(participantRepository.findByNroDocumento("12345678")).thenReturn(Optional.of(participante));
+        when(escaneoRepository.findByParticipanteIdAndBeneficioId(participante.getId(), beneficio.getId()))
+                .thenReturn(Optional.empty());
+
+        when(escaneoRepository.save(any(EscaneoEntity.class))).thenAnswer(inv -> {
+            EscaneoEntity e = inv.getArgument(0);
+            e.setId(UUID.randomUUID());
+            e.setFechaEscaneo(LocalDateTime.now());
+            return e;
+        });
+
+        RegistrarEscaneoResponseDTO response = escaneoService.registrarEscaneo(request);
+
+        assertNotNull(response);
+        assertNull(response.staffNombre());
     }
 
     @Test
@@ -145,13 +240,15 @@ class EscaneoServiceTest {
         escaneoPrevio.setFechaEscaneo(LocalDateTime.now().minusHours(1));
         escaneoPrevio.setEstado(true);
 
+        CustomUserDetails cud = new CustomUserDetails(staff.getId(), "45892019", CustomUserDetails.TOKEN_TYPE_STAFF);
+        when(securityHelper.getCurrentUser()).thenReturn(cud);
+        when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
         when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
-        when(staffRepository.findByDocumentoIdentidadAndActivo("45892019")).thenReturn(Optional.of(staff));
         when(participantRepository.findByCodigoViaje("VIAJE-999")).thenReturn(Optional.of(participante));
         when(escaneoRepository.findByParticipanteIdAndBeneficioId(participante.getId(), beneficio.getId()))
                 .thenReturn(Optional.of(escaneoPrevio));
 
-        RegistrarEscaneoResponseDTO response = escaneoService.registrarEscaneo(request, "45892019");
+        RegistrarEscaneoResponseDTO response = escaneoService.registrarEscaneo(request);
 
         assertNotNull(response);
         assertTrue(response.yaEntregadoPreviamente());
@@ -171,7 +268,7 @@ class EscaneoServiceTest {
 
         when(beneficioRepository.findById(beneficioInvalido)).thenReturn(Optional.empty());
 
-        assertThrows(ResourceNotFoundException.class, () -> escaneoService.registrarEscaneo(request, "45892019"));
+        assertThrows(ResourceNotFoundException.class, () -> escaneoService.registrarEscaneo(request));
     }
 
     @Test
@@ -186,7 +283,7 @@ class EscaneoServiceTest {
 
         when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
 
-        assertThrows(BadRequestException.class, () -> escaneoService.registrarEscaneo(request, "45892019"));
+        assertThrows(BadRequestException.class, () -> escaneoService.registrarEscaneo(request));
     }
 
     @Test
@@ -199,9 +296,8 @@ class EscaneoServiceTest {
                 null);
 
         when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
-        when(staffRepository.findByDocumentoIdentidadAndActivo("45892019")).thenReturn(Optional.of(staff));
         when(participantRepository.findByNroDocumento("00000000")).thenReturn(Optional.empty());
 
-        assertThrows(ResourceNotFoundException.class, () -> escaneoService.registrarEscaneo(request, "45892019"));
+        assertThrows(ResourceNotFoundException.class, () -> escaneoService.registrarEscaneo(request));
     }
 }

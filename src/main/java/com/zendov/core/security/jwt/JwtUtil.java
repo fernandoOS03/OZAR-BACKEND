@@ -12,7 +12,6 @@ import javax.crypto.SecretKey;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
 
@@ -32,7 +31,7 @@ public class JwtUtil {
      */
     private String CLAVE_SECRETA;
 
-    @Value("${jwt.expiration.ms:${JWT_EXPIRATION_MS:3600000}}")
+    @Value("${jwt.expiration.ms:${JWT_EXPIRATION_MS:86400000}}")
     private long expirationMs;
 
     private SecretKey clave;
@@ -83,22 +82,22 @@ public class JwtUtil {
 
         long now = System.currentTimeMillis();
         return Jwts.builder()
-                .setClaims(claims)
-                .setSubject(sub)
-                .setIssuedAt(new Date(now))
-                .setExpiration(new Date(now + expirationMs))
-                .signWith(clave, SignatureAlgorithm.HS256)
+                .claims(claims)
+                .subject(sub)
+                .issuedAt(new Date(now))
+                .expiration(new Date(now + expirationMs))
+                .signWith(clave)
                 .compact();
     }
 
     public Claims obtenerDatos(String token) {
-        return Jwts.parserBuilder()
-                .setSigningKey(clave)
+        return Jwts.parser()
+                .verifyWith(clave)
                 .requireIssuer(ISSUER)
                 .requireAudience(AUDIENCE)
                 .build()
-                .parseClaimsJws(token)
-                .getBody();
+                .parseSignedClaims(token)
+                .getPayload();
     }
 
     public boolean validarToken(String token, String sub) {

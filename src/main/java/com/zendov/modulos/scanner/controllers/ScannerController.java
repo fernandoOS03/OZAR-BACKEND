@@ -23,7 +23,6 @@ import java.util.UUID;
 import com.zendov.modulos.scanner.dtos.RegistrarEscaneoRequestDTO;
 import com.zendov.modulos.scanner.dtos.RegistrarEscaneoResponseDTO;
 import com.zendov.modulos.scanner.services.EscaneoService;
-import java.security.Principal;
 
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/scanner")
@@ -74,10 +73,8 @@ public class ScannerController {
 
     @PostMapping("/escaneos")
     public ResponseEntity<RegistrarEscaneoResponseDTO> registrarEscaneo(
-            @RequestBody @Valid RegistrarEscaneoRequestDTO request,
-            Principal principal) {
-        String staffDoc = principal != null ? principal.getName() : null;
-        RegistrarEscaneoResponseDTO response = escaneoService.registrarEscaneo(request, staffDoc);
+            @RequestBody @Valid RegistrarEscaneoRequestDTO request) {
+        RegistrarEscaneoResponseDTO response = escaneoService.registrarEscaneo(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 }

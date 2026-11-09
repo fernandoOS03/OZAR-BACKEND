@@ -19,6 +19,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.zendov.core.multitenancy.TenantRunner;
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.SecurityHelper;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
@@ -51,6 +53,9 @@ class SyncServiceTest {
 
         @Mock
         private TenantRunner tenantRunner;
+
+        @Mock
+        private SecurityHelper securityHelper;
 
         @InjectMocks
         private SyncService syncService;
@@ -92,6 +97,11 @@ class SyncServiceTest {
                 staff.setNombreCompleto("Luis Staff");
                 staff.setDocumentoIdentidad("12345678");
                 staff.setEstadoActivo(true);
+                lenient().when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
+
+                CustomUserDetails cud = new CustomUserDetails(staff.getId(), "12345678", CustomUserDetails.TOKEN_TYPE_STAFF);
+                lenient().when(securityHelper.getCurrentUser()).thenReturn(cud);
+                lenient().when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
 
                 lenient().when(tenantRunner.runInTenantContext(eq("tenant_test"), any(Supplier.class)))
                                 .thenAnswer(invocation -> {
@@ -101,7 +111,7 @@ class SyncServiceTest {
         }
 
         @Test
-        @DisplayName("Debe procesar exitosamente un lote de escaneos sin conflictos previos")
+        @DisplayName("Debe procesar exitosamente un lote de escaneos sin conflictos previos y atribuir staff autenticado")
         void testProcesarLoteExitoso() {
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
@@ -117,14 +127,45 @@ class SyncServiceTest {
 
                 SyncUploadRequestDTO request = new SyncUploadRequestDTO(List.of(item), "device_pixel_8");
 
-                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request, "12345678");
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
 
                 assertNotNull(response);
                 assertEquals(1, response.confirmados());
                 assertEquals(0, response.rechazados());
                 assertEquals(1, response.resultados().size());
                 assertTrue(response.resultados().get(0).validado());
-                verify(escaneoRepository).saveAll(any());
+                verify(escaneoRepository).saveAll(argThat(list -> {
+                        for (EscaneoEntity e : list) {
+                                if (e.getStaff() != null && e.getStaff().getId().equals(staff.getId())) {
+                                        return true;
+                                }
+                        }
+                        return false;
+                }));
+        }
+
+        @Test
+        @DisplayName("Debe procesar exitosamente lote de escaneos con staffId explícito por UUID")
+        void testProcesarLoteConStaffIdExplicito() {
+                when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
+                when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
+                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
+
+                long scanTime = System.currentTimeMillis();
+                EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
+                                participanteId.toString(),
+                                scanTime,
+                                beneficioId,
+                                staff.getId().toString(),
+                                "device_pixel_8");
+
+                SyncUploadRequestDTO request = new SyncUploadRequestDTO(List.of(item), "device_pixel_8");
+
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request, staff.getId());
+
+                assertNotNull(response);
+                assertEquals(1, response.confirmados());
+                assertEquals(0, response.rechazados());
         }
 
         @Test
@@ -152,7 +193,7 @@ class SyncServiceTest {
 
                 SyncUploadRequestDTO request = new SyncUploadRequestDTO(List.of(item), "device_pixel_8");
 
-                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request, "12345678");
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
 
                 assertNotNull(response);
                 assertEquals(1, response.confirmados(), "El escaneo mas antiguo debe ganar el conflicto");
@@ -191,7 +232,7 @@ class SyncServiceTest {
 
                 SyncUploadRequestDTO request = new SyncUploadRequestDTO(List.of(item), "device_pixel_8");
 
-                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request, "12345678");
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
 
                 assertNotNull(response);
                 assertEquals(0, response.confirmados());
@@ -215,7 +256,7 @@ class SyncServiceTest {
 
                 SyncUploadRequestDTO request = new SyncUploadRequestDTO(List.of(item), "device_test");
 
-                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request, null);
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
 
                 assertNotNull(response);
                 assertEquals(0, response.confirmados());
@@ -235,7 +276,7 @@ class SyncServiceTest {
                                 "device_test");
 
                 SyncUploadRequestDTO request = new SyncUploadRequestDTO(List.of(item), "device_test");
-                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request, "12345678");
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
 
                 assertNotNull(response);
                 assertEquals(0, response.confirmados());
@@ -275,7 +316,7 @@ class SyncServiceTest {
                                 "device_pixel_8");
 
                 SyncUploadRequestDTO request = new SyncUploadRequestDTO(List.of(item), "device_pixel_8");
-                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request, "12345678");
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
 
                 assertNotNull(response);
                 assertEquals(1, response.confirmados());
@@ -300,7 +341,7 @@ class SyncServiceTest {
                                 "device_pixel_8");
 
                 SyncUploadRequestDTO request = new SyncUploadRequestDTO(List.of(item), "device_pixel_8");
-                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request, "12345678");
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
 
                 assertNotNull(response);
                 assertEquals(1, response.confirmados());
@@ -340,7 +381,7 @@ class SyncServiceTest {
                 when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
 
                 SyncUploadRequestDTO request = new SyncUploadRequestDTO(items, "device_test");
-                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request, "12345678");
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
 
                 assertNotNull(response);
                 assertEquals(50, response.confirmados());

@@ -23,6 +23,8 @@ public class JwtDenylistService {
     // Used only by the no-arg constructor in isolated unit tests.
     private final Map<String, Long> localFallback = new ConcurrentHashMap<>();
 
+    // Guarda únicamente resultados positivos (TRUE) para evitar que un FALSE
+    // cacheado en una réplica mantenga válido un token recién revocado en otra réplica (M-16).
     private final Cache<String, Boolean> denylistCache = Caffeine.newBuilder()
             .maximumSize(10_000)
             .expireAfterWrite(10, TimeUnit.MINUTES)
@@ -54,19 +56,26 @@ public class JwtDenylistService {
 
     public boolean isRevoked(String jti) {
         if (jti == null || jti.isBlank()) return false;
-        Boolean revoked = denylistCache.get(jti, this::consultarEnBaseDeDatos);
-        return Boolean.TRUE.equals(revoked);
+        Boolean cached = denylistCache.getIfPresent(jti);
+        if (Boolean.TRUE.equals(cached)) {
+            return true;
+        }
+        boolean enBd = consultarEnBaseDeDatos(jti);
+        if (enBd) {
+            denylistCache.put(jti, Boolean.TRUE);
+        }
+        return enBd;
     }
 
-    private Boolean consultarEnBaseDeDatos(String key) {
+    private boolean consultarEnBaseDeDatos(String key) {
         if (jdbcTemplate == null) {
             Long expiry = localFallback.get(key);
-            if (expiry == null) return Boolean.FALSE;
+            if (expiry == null) return false;
             if (expiry <= System.currentTimeMillis()) {
                 localFallback.remove(key, expiry);
-                return Boolean.FALSE;
+                return false;
             }
-            return Boolean.TRUE;
+            return true;
         }
         try {
             Boolean revoked = jdbcTemplate.queryForObject(

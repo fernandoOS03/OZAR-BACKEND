@@ -1,15 +1,22 @@
 package com.zendov.core.security;
 
 import com.zendov.core.exceptions.RateLimitExceededException;
+import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.web.util.matcher.IpAddressMatcher;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Shared, persistent fixed-window limiter for sensitive operations. */
@@ -29,13 +36,66 @@ public class RateLimitingService {
     @Value("${security.rate-limit.trusted-proxies:}")
     private String trustedProxies = "";
 
+    private volatile List<IpAddressMatcher> trustedProxyMatchers = Collections.emptyList();
+    private volatile Set<String> literalTrustedProxies = Collections.emptySet();
+
     @Autowired
     public RateLimitingService(JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
+        this(jdbcTemplate, null);
     }
 
     public RateLimitingService() {
-        this.jdbcTemplate = null;
+        this(null, null);
+    }
+
+    public RateLimitingService(String trustedProxies) {
+        this(null, trustedProxies);
+    }
+
+    public RateLimitingService(JdbcTemplate jdbcTemplate, String trustedProxies) {
+        this.jdbcTemplate = jdbcTemplate;
+        if (trustedProxies != null) {
+            setTrustedProxies(trustedProxies);
+        }
+    }
+
+    @PostConstruct
+    public void init() {
+        updateTrustedProxyMatchers();
+    }
+
+    public void setTrustedProxies(String proxies) {
+        this.trustedProxies = proxies != null ? proxies : "";
+        updateTrustedProxyMatchers();
+    }
+
+    private synchronized void updateTrustedProxyMatchers() {
+        if (trustedProxies == null || trustedProxies.isBlank()) {
+            this.trustedProxyMatchers = Collections.emptyList();
+            this.literalTrustedProxies = Collections.emptySet();
+            return;
+        }
+
+        List<IpAddressMatcher> matchers = new ArrayList<>();
+        Set<String> literals = new HashSet<>();
+
+        for (String proxy : trustedProxies.split(",")) {
+            String trimmed = proxy.trim();
+            if (trimmed.isEmpty()) continue;
+            literals.add(trimmed.toLowerCase());
+            String clean = cleanIp(trimmed);
+            if (!clean.isEmpty()) {
+                literals.add(clean.toLowerCase());
+            }
+            try {
+                matchers.add(new IpAddressMatcher(trimmed));
+            } catch (Exception e) {
+                log.debug("[RateLimiter] Proxy confiable no es patrón CIDR/IP estricto ('{}'), usando comparación literal: {}", trimmed, e.getMessage());
+            }
+        }
+
+        this.trustedProxyMatchers = Collections.unmodifiableList(matchers);
+        this.literalTrustedProxies = Collections.unmodifiableSet(literals);
     }
 
     public void checkAllowed(String key) {
@@ -100,20 +160,67 @@ public class RateLimitingService {
         if (forwarded != null && !forwarded.isBlank()) {
             String[] chain = forwarded.split(",");
             for (int i = chain.length - 1; i >= 0; i--) {
-                String candidate = chain[i].trim();
+                String candidate = cleanIp(chain[i]);
                 if (!candidate.isEmpty() && !isTrustedProxy(candidate)) return candidate;
             }
         }
         String realIp = request.getHeader("X-Real-IP");
-        return realIp != null && !realIp.isBlank() ? realIp.trim() : remoteAddr;
+        if (realIp != null && !realIp.isBlank()) {
+            String candidate = cleanIp(realIp);
+            if (!candidate.isEmpty() && !isTrustedProxy(candidate)) return candidate;
+        }
+        return remoteAddr;
     }
 
-    private boolean isTrustedProxy(String address) {
+    public boolean isTrustedProxy(String address) {
+        if (address == null || address.isBlank()) return false;
         if (trustedProxies == null || trustedProxies.isBlank()) return false;
-        for (String proxy : trustedProxies.split(",")) {
-            if (address.equals(proxy.trim())) return true;
+
+        String cleanAddress = cleanIp(address);
+        if (cleanAddress.isEmpty()) return false;
+
+        // Inicialización perezosa si se instanció sin @PostConstruct (p.ej. tests directos)
+        if (this.trustedProxyMatchers.isEmpty() && this.literalTrustedProxies.isEmpty()) {
+            updateTrustedProxyMatchers();
+        }
+
+        String lowerClean = cleanAddress.toLowerCase();
+        if (literalTrustedProxies.contains(lowerClean) || literalTrustedProxies.contains(address.trim().toLowerCase())) {
+            return true;
+        }
+
+        for (IpAddressMatcher matcher : trustedProxyMatchers) {
+            try {
+                if (matcher.matches(cleanAddress)) {
+                    return true;
+                }
+            } catch (Exception ignored) {
+                // Dirección no válida o discrepancia IPv4/IPv6 ignorada
+            }
         }
         return false;
+    }
+
+    private String cleanIp(String ip) {
+        if (ip == null) return "";
+        String trimmed = ip.trim();
+        if (trimmed.isEmpty()) return "";
+
+        // IPv6 en corchetes: [2001:db8::1] o [2001:db8::1]:8080
+        if (trimmed.startsWith("[")) {
+            int closeBracket = trimmed.indexOf(']');
+            if (closeBracket > 0) {
+                return trimmed.substring(1, closeBracket).trim();
+            }
+        }
+
+        // IPv4 con puerto: 192.168.1.1:8080 (exactamente un dos puntos)
+        int colonIdx = trimmed.indexOf(':');
+        if (colonIdx > 0 && colonIdx == trimmed.lastIndexOf(':')) {
+            return trimmed.substring(0, colonIdx).trim();
+        }
+
+        return trimmed;
     }
 
     @Scheduled(fixedRate = 60000)

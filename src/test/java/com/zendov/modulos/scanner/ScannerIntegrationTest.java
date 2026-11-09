@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -43,6 +46,8 @@ import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantFilter;
 import com.zendov.core.multitenancy.TenantMigrationService;
 import com.zendov.core.multitenancy.TenantRunner;
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.SecurityHelper;
 import com.zendov.core.security.jwt.JwtUtil;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
@@ -128,7 +133,7 @@ class ScannerIntegrationTest {
         // Inicializar servicios con componentes reales y mocks
         staffService = new StaffService(staffRepository, eventoRepository, passwordEncoder, jwtUtil, tenantRunner);
         escaneoService = new EscaneoService(beneficioRepository, escaneoRepository, participantRepository,
-                staffRepository, tenantRunner);
+                staffRepository, tenantRunner, new SecurityHelper());
         historialEscaneoService = new HistorialEscaneoService(eventoRepository, escaneoRepository, tenantRunner,
                 participantRepository, beneficioRepository);
         TenantOwnershipGuard tenantOwnershipGuard = new TenantOwnershipGuard(jdbcTemplate);
@@ -177,6 +182,11 @@ class ScannerIntegrationTest {
                     Supplier<?> action = inv.getArgument(1);
                     return action.get();
                 });
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -237,8 +247,17 @@ class ScannerIntegrationTest {
                 null,
                 null);
 
+        CustomUserDetails userDetails = new CustomUserDetails(
+                staff.getId(),
+                staff.getDocumentoIdentidad(),
+                CustomUserDetails.TOKEN_TYPE_STAFF,
+                eventoId,
+                tenantId);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities()));
+
         when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
-        when(staffRepository.findByDocumentoIdentidadAndActivo("47891234")).thenReturn(Optional.of(staff));
+        when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
         when(participantRepository.findByNroDocumento("47891234")).thenReturn(Optional.of(participante));
 
         // Paso A: Primer escaneo exitoso
@@ -252,13 +271,15 @@ class ScannerIntegrationTest {
             return e;
         });
 
-        RegistrarEscaneoResponseDTO primerEscaneo = escaneoService.registrarEscaneo(request, "47891234");
+        RegistrarEscaneoResponseDTO primerEscaneo = escaneoService.registrarEscaneo(request);
 
         assertNotNull(primerEscaneo);
         assertFalse(primerEscaneo.yaEntregadoPreviamente(),
                 "El primer escaneo no debe marcarse como entregado previamente");
         assertEquals("Maria Alvarez", primerEscaneo.participanteNombreCompleto());
         assertEquals("Almuerzo Buffet", primerEscaneo.beneficioNombre());
+        assertEquals("Operador Scanner", primerEscaneo.staffNombre(),
+                "El nombre del staff debe atribuirse correctamente desde CustomUserDetails/SecurityHelper");
         assertTrue(primerEscaneo.mensaje().contains("Beneficio entregado exitosamente"));
         verify(escaneoRepository, times(1)).save(any(EscaneoEntity.class));
 
@@ -274,7 +295,7 @@ class ScannerIntegrationTest {
         when(escaneoRepository.findByParticipanteIdAndBeneficioId(participante.getId(), beneficio.getId()))
                 .thenReturn(Optional.of(escaneoExistente));
 
-        RegistrarEscaneoResponseDTO segundoEscaneo = escaneoService.registrarEscaneo(request, "47891234");
+        RegistrarEscaneoResponseDTO segundoEscaneo = escaneoService.registrarEscaneo(request);
 
         assertNotNull(segundoEscaneo);
         assertTrue(segundoEscaneo.yaEntregadoPreviamente(),
