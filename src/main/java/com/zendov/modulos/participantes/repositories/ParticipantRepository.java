@@ -168,6 +168,9 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     @Query(value = "SELECT p FROM ParticipantsEntity p WHERE p.deletedAt IS NULL ORDER BY p.createdAt ASC")
     List<ParticipantsEntity> findAllActiveOrderByCreatedAtAsc();
 
+    @Query(value = "SELECT p FROM ParticipantsEntity p WHERE p.deletedAt IS NULL AND p.updatedAt > :since ORDER BY p.createdAt ASC")
+    List<ParticipantsEntity> findByUpdatedAtAfterOrderByCreatedAtAsc(@Param("since") java.time.LocalDateTime since);
+
     @Query("""
             SELECT p FROM ParticipantsEntity p
             LEFT JOIN AccountPayEntity a ON a.participante.id = p.id

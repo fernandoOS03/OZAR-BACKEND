@@ -9,5 +9,8 @@ public record BeneficioEstadoDTO(
                 Integer orden,
                 Boolean entregado,
                 LocalDateTime fechaEscaneo,
-                String staffNombre) {
+                Long timestampEscaneo,
+                UUID staffId,
+                String staffNombre,
+                String deviceId) {
 }

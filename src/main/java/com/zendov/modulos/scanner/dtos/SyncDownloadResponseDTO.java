@@ -5,5 +5,8 @@ import java.util.List;
 public record SyncDownloadResponseDTO(
                 List<ParticipanteSyncDTO> participantes,
                 int totalEscaneados,
-                long timestampServidor) {
+                long timestampServidor,
+                String eventoId,
+                List<BeneficioResponseDTO> beneficios,
+                boolean delta) {
 }

@@ -115,7 +115,7 @@ class SyncServiceTest {
         void testProcesarLoteExitoso() {
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
+                when(escaneoRepository.findByParticipanteIdInAll(any())).thenReturn(Collections.emptyList());
 
                 long scanTime = System.currentTimeMillis();
                 EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
@@ -149,7 +149,7 @@ class SyncServiceTest {
         void testProcesarLoteConStaffIdExplicito() {
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
+                when(escaneoRepository.findByParticipanteIdInAll(any())).thenReturn(Collections.emptyList());
 
                 long scanTime = System.currentTimeMillis();
                 EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
@@ -169,8 +169,8 @@ class SyncServiceTest {
         }
 
         @Test
-        @DisplayName("Resolucion de conflicto: Menor timestamp gana y actualiza escaneo previo")
-        void testResolucionDeConflicto_MenorTimestampGana() {
+        @DisplayName("Escaneo existente activo responde idempotente sin duplicar")
+        void testEscaneoExistenteActivoEsIdempotente() {
                 LocalDateTime fechaPreviaServidor = LocalDateTime.now().minusMinutes(5);
                 EscaneoEntity escaneoPrevio = new EscaneoEntity();
                 escaneoPrevio.setId(UUID.randomUUID());
@@ -181,12 +181,11 @@ class SyncServiceTest {
 
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
+                when(escaneoRepository.findByParticipanteIdInAll(any())).thenReturn(List.of(escaneoPrevio));
 
-                long scanTimeOfflineMasAntiguo = System.currentTimeMillis() - (15 * 60 * 1000L);
                 EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
                                 participanteId.toString(),
-                                scanTimeOfflineMasAntiguo,
+                                System.currentTimeMillis(),
                                 beneficioId,
                                 staff.getId().toString(),
                                 "device_pixel_8");
@@ -196,49 +195,48 @@ class SyncServiceTest {
                 SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
 
                 assertNotNull(response);
-                assertEquals(1, response.confirmados(), "El escaneo mas antiguo debe ganar el conflicto");
+                assertEquals(1, response.confirmados());
                 assertEquals(0, response.rechazados());
                 assertTrue(response.resultados().get(0).validado());
-                verify(escaneoRepository).saveAll(argThat(list -> {
-                        for (EscaneoEntity e : list) {
-                                if (e == escaneoPrevio) return true;
-                        }
-                        return false;
-                }));
+                assertEquals(beneficioId, response.resultados().get(0).beneficioId());
+                assertEquals(escaneoPrevio.getFechaEscaneo()
+                                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                        response.resultados().get(0).timestampValidado());
+                verify(escaneoRepository, never()).saveAll(any());
         }
 
         @Test
-        @DisplayName("Resolucion de conflicto: Mayor timestamp pierde y es rechazado")
-        void testResolucionDeConflicto_MayorTimestampPierde() {
-                LocalDateTime fechaPreviaServidor = LocalDateTime.now().minusMinutes(30);
+        @DisplayName("Escaneo inactivo se reactiva y conserva una sola fila")
+        void testEscaneoInactivoSeReactiva() {
                 EscaneoEntity escaneoPrevio = new EscaneoEntity();
                 escaneoPrevio.setId(UUID.randomUUID());
                 escaneoPrevio.setParticipante(participante);
                 escaneoPrevio.setBeneficio(beneficio);
-                escaneoPrevio.setFechaEscaneo(fechaPreviaServidor);
-                escaneoPrevio.setEstado(true);
+                escaneoPrevio.setFechaEscaneo(LocalDateTime.now().minusDays(1));
+                escaneoPrevio.setEstado(false);
 
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
+                when(escaneoRepository.findByParticipanteIdInAll(any())).thenReturn(List.of(escaneoPrevio));
 
-                long scanTimeMasReciente = System.currentTimeMillis() - (5 * 60 * 1000L);
                 EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
                                 participanteId.toString(),
-                                scanTimeMasReciente,
+                                System.currentTimeMillis(),
                                 beneficioId,
                                 staff.getId().toString(),
                                 "device_pixel_8");
 
-                SyncUploadRequestDTO request = new SyncUploadRequestDTO(List.of(item), "device_pixel_8");
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(
+                                new SyncUploadRequestDTO(List.of(item), "device_pixel_8"));
 
-                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
-
-                assertNotNull(response);
-                assertEquals(0, response.confirmados());
-                assertEquals(1, response.rechazados(), "El escaneo posterior debe ser rechazado por doble entrega");
-                assertFalse(response.resultados().get(0).validado());
-                assertTrue(response.resultados().get(0).mensaje().contains("ya fue escaneado previamente"));
+                assertEquals(1, response.confirmados());
+                assertTrue(response.resultados().get(0).validado());
+                assertEquals("device_pixel_8", escaneoPrevio.getDeviceId());
+                assertTrue(escaneoPrevio.getEstado());
+                verify(escaneoRepository).saveAll(argThat(list -> {
+                        Iterator<EscaneoEntity> it = list.iterator();
+                        return it.hasNext() && it.next() == escaneoPrevio && !it.hasNext();
+                }));
         }
 
         @Test
@@ -304,7 +302,7 @@ class SyncServiceTest {
 
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
+                when(escaneoRepository.findByParticipanteIdInAll(any())).thenReturn(List.of(escaneoPrevio));
 
                 // Escaneo offline con timestamp más antiguo enviado por otro staff
                 long scanTimeOfflineMasAntiguo = System.currentTimeMillis() - (15 * 60 * 1000L);
@@ -329,7 +327,7 @@ class SyncServiceTest {
         void testAcotarTimestampEnElFuturo() {
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
+                when(escaneoRepository.findByParticipanteIdInAll(any())).thenReturn(Collections.emptyList());
 
                 // Timestamp 1 día en el futuro
                 long futureTimestamp = System.currentTimeMillis() + (24 * 60 * 60 * 1000L);
@@ -378,7 +376,7 @@ class SyncServiceTest {
 
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(participantsList);
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
+                when(escaneoRepository.findByParticipanteIdInAll(any())).thenReturn(Collections.emptyList());
 
                 SyncUploadRequestDTO request = new SyncUploadRequestDTO(items, "device_test");
                 SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
@@ -390,7 +388,7 @@ class SyncServiceTest {
                 // Verificar que se invocan exactamente 1 vez por lote y NO 50 veces en bucle
                 verify(beneficioRepository, times(1)).findAllById(any());
                 verify(participantRepository, times(1)).findAllById(any());
-                verify(escaneoRepository, times(1)).findByParticipanteIdIn(any());
+                verify(escaneoRepository, times(1)).findByParticipanteIdInAll(any());
                 verify(escaneoRepository, times(1)).saveAll(argThat(list -> {
                         int count = 0;
                         for (Object o : list) count++;

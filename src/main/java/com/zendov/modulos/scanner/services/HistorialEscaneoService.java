@@ -106,32 +106,12 @@ public class HistorialEscaneoService {
 
         List<UUID> partIds = participantes.stream().map(ParticipantsEntity::getId).toList();
         List<EscaneoEntity> escaneos = escaneoRepository.findByParticipanteIdIn(partIds);
-
-        Map<UUID, Map<UUID, EscaneoEntity>> escaneosPorParticipante = new HashMap<>();
-        for (EscaneoEntity e : escaneos) {
-            UUID pId = e.getParticipante() != null ? e.getParticipante().getId() : null;
-            UUID bId = e.getBeneficio() != null ? e.getBeneficio().getId() : null;
-            if (pId != null && bId != null) {
-                escaneosPorParticipante.computeIfAbsent(pId, k -> new HashMap<>()).put(bId, e);
-            }
-        }
+        Map<UUID, Map<UUID, EscaneoEntity>> escaneosPorParticipante = ScannerStateAssembler.indexByParticipantAndBenefit(escaneos);
 
         List<ParticipanteHistorialDTO> resultado = new ArrayList<>(participantes.size());
         for (ParticipantsEntity p : participantes) {
             Map<UUID, EscaneoEntity> escaneosDelPart = escaneosPorParticipante.getOrDefault(p.getId(), Map.of());
-            List<BeneficioEstadoDTO> benList = new ArrayList<>(beneficios.size());
-            for (BeneficioEntity b : beneficios) {
-                EscaneoEntity escaneo = escaneosDelPart.get(b.getId());
-                boolean entregado = (escaneo != null);
-                benList.add(new BeneficioEstadoDTO(
-                        b.getId(),
-                        b.getNombre(),
-                        b.getOrden(),
-                        entregado,
-                        escaneo != null ? escaneo.getFechaEscaneo() : null,
-                        escaneo != null && escaneo.getStaff() != null ? escaneo.getStaff().getNombreCompleto() : null
-                ));
-            }
+            List<BeneficioEstadoDTO> benList = ScannerStateAssembler.buildBeneficioEstados(beneficios, escaneosDelPart);
 
             resultado.add(new ParticipanteHistorialDTO(
                     p.getId(),
@@ -178,7 +158,10 @@ public class HistorialEscaneoService {
                         fila.getBeneficioOrden(),
                         entregado,
                         fila.getFechaEscaneo(),
-                        fila.getStaffNombre()));
+                        ScannerStateAssembler.toEpochMillis(fila.getFechaEscaneo()),
+                        null,
+                        fila.getStaffNombre(),
+                        null));
             }
         }
 

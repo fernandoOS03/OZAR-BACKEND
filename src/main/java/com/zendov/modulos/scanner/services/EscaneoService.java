@@ -130,6 +130,25 @@ public class EscaneoService {
                     staffPrevNombre);
         }
 
+        if (escaneoPrevio.isPresent()) {
+            EscaneoEntity reactivado = escaneoPrevio.get();
+            reactivado.setEstado(true);
+            reactivado.setFechaEscaneo(LocalDateTime.now());
+            reactivado.setStaff(staff);
+            EscaneoEntity guardado = escaneoRepository.save(reactivado);
+            return new RegistrarEscaneoResponseDTO(
+                    guardado.getId(),
+                    participante.getId(),
+                    participante.getNombres() + " " + participante.getApellidos(),
+                    participante.getIdentificador(),
+                    beneficio.getId(),
+                    beneficio.getNombre(),
+                    false,
+                    "Beneficio entregado exitosamente a " + participante.getNombres() + " " + participante.getApellidos(),
+                    guardado.getFechaEscaneo(),
+                    staff != null ? staff.getNombreCompleto() : null);
+        }
+
         EscaneoEntity nuevoEscaneo = new EscaneoEntity();
         nuevoEscaneo.setParticipante(participante);
         nuevoEscaneo.setBeneficio(beneficio);

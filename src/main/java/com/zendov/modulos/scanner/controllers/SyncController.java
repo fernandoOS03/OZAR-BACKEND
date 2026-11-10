@@ -37,9 +37,10 @@ public class SyncController {
 
     @GetMapping({ ApiRoutes.API_V1 + "/scanner/sync/download/{eventoId}", "/sync/download/{eventoId}" })
     public ResponseEntity<SyncDownloadResponseDTO> downloadEstado(
-            @PathVariable UUID eventoId) {
+            @PathVariable UUID eventoId,
+            @RequestParam(required = false) Long since) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
-        SyncDownloadResponseDTO response = syncService.descargarEstadoConsolidado(eventoId);
+        SyncDownloadResponseDTO response = syncService.descargarEstadoConsolidado(eventoId, since);
         return ResponseEntity.ok(response);
     }
 }

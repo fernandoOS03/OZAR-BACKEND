@@ -1,5 +1,6 @@
 package com.zendov.modulos.scanner.repositories;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,6 +32,22 @@ public interface EscaneoRepository extends JpaRepository<EscaneoEntity, UUID> {
             "LEFT JOIN FETCH e.staff s " +
             "WHERE e.participante.id IN (:participanteIds) AND e.estado = true")
     List<EscaneoEntity> findByParticipanteIdIn(@Param("participanteIds") java.util.Collection<UUID> participanteIds);
+
+    @Query("SELECT e FROM EscaneoEntity e " +
+            "JOIN FETCH e.participante p " +
+            "JOIN FETCH e.beneficio b " +
+            "LEFT JOIN FETCH e.staff s " +
+            "WHERE e.participante.id IN (:participanteIds)")
+    List<EscaneoEntity> findByParticipanteIdInAll(@Param("participanteIds") java.util.Collection<UUID> participanteIds);
+
+    @Query("SELECT e FROM EscaneoEntity e " +
+            "JOIN FETCH e.participante p " +
+            "JOIN FETCH e.beneficio b " +
+            "LEFT JOIN FETCH e.staff s " +
+            "WHERE e.updatedAt > :since")
+    List<EscaneoEntity> findByUpdatedAtAfter(@Param("since") LocalDateTime since);
+
+    long countByEstadoTrue();
 
     @Query(value = """
                 SELECT

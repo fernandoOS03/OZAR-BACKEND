@@ -247,7 +247,7 @@ class TenantCrossAccessSecurityIntegrationTest {
                 .andExpect(jsonPath("$.error").value("Forbidden"))
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Tenant inválido o no autorizado")));
 
-        verify(syncService, never()).descargarEstadoConsolidado(any());
+        verify(syncService, never()).descargarEstadoConsolidado(any(), any());
     }
 
     @Test
