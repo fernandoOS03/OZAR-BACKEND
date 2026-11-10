@@ -3,6 +3,7 @@ package com.zendov.core.multitenancy;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.flywaydb.core.Flyway;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -14,11 +15,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -36,23 +40,41 @@ public class TenantMigrationService {
     @Value("${multitenancy.tenant.migration-locations:classpath:db/migration/tenants}")
     private String tenantMigrationLocations = "classpath:db/migration/tenants";
 
+    @Value("${multitenancy.tenant.flyway.baseline-on-migrate:${spring.flyway.baseline-on-migrate:false}}")
+    private boolean flywayBaselineOnMigrate = false;
+
+    @Value("${multitenancy.tenant.flyway.out-of-order:${spring.flyway.out-of-order:false}}")
+    private boolean flywayOutOfOrder = false;
+
     private static record MigrationInfo(int rank, String version, String description, String scriptName,
             String content, int checksum) {
     }
 
     private static final Pattern PATTERN_VERSION_DESC = Pattern.compile("^V(\\d+(?:[_.]\\d+)*)__(.*)\\.sql$");
 
-    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.locks.ReentrantLock> tenantLocks = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Set<String> migratedTenants = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, ReentrantLock> tenantLocks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> migratedTenants = new ConcurrentHashMap<>();
 
     private List<MigrationInfo> cachedMigrations = new java.util.ArrayList<>();
     private String cachedConsolidatedSql;
     private String cachedFlywayHistoryTemplate;
-    private String cachedMaxVersion = "0";
+    private volatile String cachedMaxVersion = "0";
 
+    @Autowired
     public TenantMigrationService(DataSource dataSource, JdbcTemplate jdbcTemplate) {
+        this(dataSource, jdbcTemplate, false, false);
+    }
+
+    public TenantMigrationService(DataSource dataSource, JdbcTemplate jdbcTemplate,
+            boolean flywayBaselineOnMigrate, boolean flywayOutOfOrder) {
         this.dataSource = dataSource;
         this.jdbcTemplate = jdbcTemplate;
+        this.flywayBaselineOnMigrate = flywayBaselineOnMigrate;
+        this.flywayOutOfOrder = flywayOutOfOrder;
+    }
+
+    public TenantMigrationService() {
+        this(null, null);
     }
 
     @PostConstruct
@@ -69,16 +91,82 @@ public class TenantMigrationService {
     }
 
     public Set<String> getMigratedTenants() {
-        return Collections.unmodifiableSet(migratedTenants);
+        return Collections.unmodifiableSet(migratedTenants.keySet());
     }
 
     public boolean isTenantMigrated(String tenantId) {
-        return tenantId != null && migratedTenants.contains(tenantId);
+        if (tenantId == null || tenantId.isBlank()) {
+            return false;
+        }
+        String migratedVer = migratedTenants.get(tenantId);
+        if (migratedVer == null) {
+            return false;
+        }
+        String targetVer = getCachedMaxVersion();
+        if ("0".equals(targetVer)) {
+            return true;
+        }
+        return migratedVer.equals(targetVer);
+    }
+
+    public void evictTenant(String tenantId) {
+        if (tenantId != null && !tenantId.isBlank()) {
+            migratedTenants.remove(tenantId.trim());
+        }
+    }
+
+    public void evictAll() {
+        migratedTenants.clear();
+    }
+
+    public String getCachedMaxVersion() {
+        if (cachedMaxVersion == null || "0".equals(cachedMaxVersion)) {
+            cargarTodasLasMigraciones();
+        }
+        return cachedMaxVersion != null ? cachedMaxVersion : "0";
+    }
+
+    /**
+     * Adquiere un lock distribuido a nivel de sesión en PostgreSQL (pg_advisory_lock).
+     * Devuelve un AutoCloseable que garantiza la liberación en la misma conexión física.
+     */
+    private AutoCloseable acquireDistributedLock(String tenantId) {
+        try {
+            Connection conn = dataSource.getConnection();
+            if (conn == null) {
+                return () -> {};
+            }
+            try (PreparedStatement ps = conn.prepareStatement("SELECT pg_advisory_lock(hashtext(?)::bigint)")) {
+                ps.setString(1, "migrate:" + tenantId);
+                ps.execute();
+            }
+            return () -> {
+                try {
+                    try (PreparedStatement ps = conn.prepareStatement("SELECT pg_advisory_unlock(hashtext(?)::bigint)")) {
+                        ps.setString(1, "migrate:" + tenantId);
+                        ps.execute();
+                    }
+                } catch (Exception e) {
+                    log.warn("[TenantMigration] Error al liberar pg_advisory_lock para '{}': {}", tenantId, e.getMessage());
+                } finally {
+                    try {
+                        conn.close();
+                    } catch (Exception e) {
+                        log.warn("[TenantMigration] Error al cerrar conexión de advisory lock para '{}': {}", tenantId, e.getMessage());
+                    }
+                }
+            };
+        } catch (Exception e) {
+            log.warn("[TenantMigration] No se pudo obtener pg_advisory_lock para '{}' (continuando con lock local): {}",
+                    tenantId, e.getMessage());
+            return () -> {};
+        }
     }
 
     /**
      * Garantiza que el esquema del tenant esté creado y migrado de forma thread-safe
-     * utilizando un ReentrantLock por esquema con single-flight lazy migration (double-checked locking).
+     * y cluster-safe utilizando sincronización local (ReentrantLock) y lock distribuido
+     * en PostgreSQL (pg_advisory_lock) con single-flight lazy migration (double-checked locking).
      */
     public void ensureTenantMigrated(String tenantId) {
         if (tenantId == null || tenantId.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
@@ -86,7 +174,7 @@ public class TenantMigrationService {
         }
 
         // Fast-check en memoria O(1)
-        if (migratedTenants.contains(tenantId)) {
+        if (isTenantMigrated(tenantId)) {
             return;
         }
 
@@ -96,22 +184,29 @@ public class TenantMigrationService {
 
         // Comprobación ultraligera en BD antes del lock y antes de invocar a Flyway
         if (esUltimaVersionMigrada(tenantId)) {
-            migratedTenants.add(tenantId);
-            log.debug("[TenantMigration] Fast-check: esquema '{}' ya se encuentra migrado en la versión '{}'.", tenantId, cachedMaxVersion);
+            migratedTenants.put(tenantId, getCachedMaxVersion());
+            log.debug("[TenantMigration] Fast-check: esquema '{}' ya se encuentra migrado en la versión '{}'.",
+                    tenantId, getCachedMaxVersion());
             return;
         }
 
-        java.util.concurrent.locks.ReentrantLock lock = tenantLocks.computeIfAbsent(tenantId, k -> new java.util.concurrent.locks.ReentrantLock());
+        ReentrantLock lock = tenantLocks.computeIfAbsent(tenantId, k -> new ReentrantLock());
         lock.lock();
         try {
-            if (!migratedTenants.contains(tenantId)) {
-                if (esUltimaVersionMigrada(tenantId)) {
-                    migratedTenants.add(tenantId);
-                    log.debug("[TenantMigration] Fast-check: esquema '{}' ya se encuentra en la última versión.", tenantId);
-                    return;
+            try (AutoCloseable distLock = acquireDistributedLock(tenantId)) {
+                if (!isTenantMigrated(tenantId)) {
+                    if (esUltimaVersionMigrada(tenantId)) {
+                        migratedTenants.put(tenantId, getCachedMaxVersion());
+                        log.debug("[TenantMigration] Fast-check: esquema '{}' ya se encuentra en la última versión.", tenantId);
+                        return;
+                    }
+                    initDatabaseForTenant(tenantId);
+                    migratedTenants.put(tenantId, getCachedMaxVersion());
                 }
-                initDatabaseForTenant(tenantId);
-                migratedTenants.add(tenantId);
+            } catch (RuntimeException re) {
+                throw re;
+            } catch (Exception ex) {
+                throw new IllegalStateException("Error durante la migración del tenant '" + tenantId + "': " + ex.getMessage(), ex);
             }
         } finally {
             lock.unlock();
@@ -119,7 +214,10 @@ public class TenantMigrationService {
     }
 
     private boolean esUltimaVersionMigrada(String tenantId) {
-        String targetVersion = (cachedMaxVersion != null && !cachedMaxVersion.equals("0")) ? cachedMaxVersion : "21";
+        String targetVersion = getCachedMaxVersion();
+        if (targetVersion == null || "0".equals(targetVersion)) {
+            return false;
+        }
         String sql = String.format("SELECT success FROM \"%s\".flyway_schema_history WHERE version = ? LIMIT 1", tenantId);
         try {
             Boolean success = jdbcTemplate.queryForObject(sql, Boolean.class, targetVersion);
@@ -154,6 +252,7 @@ public class TenantMigrationService {
         } else {
             migrarEsquemaExistente(tenantId);
         }
+        migratedTenants.put(tenantId, getCachedMaxVersion());
     }
 
     /**
@@ -197,23 +296,22 @@ public class TenantMigrationService {
         try {
             flyway.migrate();
         } catch (org.flywaydb.core.api.exception.FlywayValidateException e) {
-            log.warn("[TenantMigration] Checksum mismatch detectado en tenant '{}': {}. Ejecutando flyway.repair() automático para alinear el historial...",
-                    tenantId, e.getMessage());
-            flyway.repair();
-            flyway.migrate();
+            log.error("[TenantMigration] Checksum inválido o inconsistencia detectada en migración del tenant '{}': requiere revisión manual",
+                    tenantId, e);
+            throw new IllegalStateException("Migración inconsistente en " + tenantId + ": " + e.getMessage(), e);
         }
         log.info("[TenantMigration] Esquema del tenant '{}' migrado exitosamente.", tenantId);
     }
 
-    private Flyway crearFlyway(String tenantId) {
+    Flyway crearFlyway(String tenantId) {
         return Flyway.configure()
                 .dataSource(dataSource)
                 .locations(tenantMigrationLocations)
                 .schemas(tenantId)
-                .baselineOnMigrate(true)
+                .baselineOnMigrate(flywayBaselineOnMigrate)
                 .baselineVersion("0")
                 .createSchemas(true)
-                .outOfOrder(true)
+                .outOfOrder(flywayOutOfOrder)
                 .load();
     }
 
@@ -366,10 +464,9 @@ public class TenantMigrationService {
     }
 
     /**
-     * Verifica si el esquema del tenant fue previamente baselineado de forma
-     * incompleta
-     * (por ejemplo, si faltan tablas clave como 'grupos' u 'hoteles').
-     * Si detecta esta inconsistencia, ejecuta la creación de tablas faltantes.
+     * Verifica la integridad de las tablas principales del tenant (participantes, grupos, hoteles).
+     * Si detecta tablas faltantes en un esquema existente, emite una alerta diagnóstica
+     * sin ejecutar el script consolidado DDL para no provocar colisiones ni duplicar índices.
      */
     private void asegurarEsquemaValido(String tenantId) {
         try {
@@ -384,9 +481,9 @@ public class TenantMigrationService {
 
             if (count < 3) {
                 log.warn(
-                        "[TenantMigration] El tenant '{}' no contiene todas las tablas principales (encontradas: {}/3). Reparando esquema...",
+                        "[TenantMigration] El tenant '{}' no contiene todas las tablas principales (encontradas: {}/3). "
+                                + "Esquema parcial detectado; Flyway procederá con migración incremental.",
                         tenantId, count);
-                provisionarEsquemaNuevo(tenantId);
             }
         } catch (Exception ex) {
             log.warn("[TenantMigration] No se pudo verificar la integridad del esquema '{}': {}", tenantId,

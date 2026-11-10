@@ -37,11 +37,11 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 /**
- * Suite de Pruebas de Aislamiento de Pool de Conexiones HikariCP y search_path (TENANT-02, TENANT-07, TENANT-08).
+ * Suite de Pruebas de Aislamiento de Pool de Conexiones HikariCP y search_path (TENANT-02, TENANT-07, TENANT-08, M-02).
  * Verifica que tras consultar el dashboard de un tenant (evt_a) en ReportesService:
- * 1. La conexión física/lógica devuelta al pool ejecute RESET search_path.
+ * 1. La conexión devuelta al pool restablece search_path a 'public' en releaseConnection.
  * 2. La consulta posterior 'SHOW search_path' devuelva estrictamente 'public' sin contaminación.
- * 3. En caso de error en releaseConnection, la conexión es abortada y evictada del pool.
+ * 3. En caso de error en reset durante releaseConnection, la conexión es evictada o abortada físicamente.
  */
 @ExtendWith(MockitoExtension.class)
 class ConnectionPoolSearchPathIsolationTest {
@@ -193,6 +193,7 @@ class ConnectionPoolSearchPathIsolationTest {
 
         // Mocks de EntityManager para que agregarResumen() y demás agregaciones de ReportesService no lancen NPE
         lenient().when(entityManager.createQuery(anyString())).thenReturn(mockQuery);
+        lenient().when(entityManager.createNativeQuery(anyString())).thenReturn(mockQuery);
         lenient().when(mockQuery.getSingleResult()).thenReturn(0L);
         lenient().when(mockQuery.getResultList()).thenReturn(Collections.emptyList());
         lenient().when(formularioCampoRepository.findAllByOrderByOrdenAsc()).thenReturn(Collections.emptyList());
@@ -204,7 +205,7 @@ class ConnectionPoolSearchPathIsolationTest {
     }
 
     @Test
-    @DisplayName("1. Tras consultar el dashboard de evt_a en ReportesService, la conexión devuelta al pool tiene SHOW search_path igual a 'public'")
+    @DisplayName("1. Tras consultar el dashboard de evt_a en ReportesService, la conexión devuelta al pool restablece search_path a 'public'")
     void testSearchPathIsResetToPublicAfterDashboardQuery() throws SQLException {
         // Estado inicial de la conexión en el pool antes de la petición
         try (Connection conn = mockDataSource.getConnection();
@@ -229,9 +230,11 @@ class ConnectionPoolSearchPathIsolationTest {
         // Simular liberación de la conexión de vuelta al pool de HikariCP
         connectionProvider.releaseConnection(tenantA, tenantConn);
 
-        // Assert 1: Comprobar que NO se ejecutó 'RESET search_path;' en release (0 RTT overhead)
-        assertFalse(sqlExecutionLog.contains("RESET search_path;"),
-                "No debe ejecutarse 'RESET search_path;' al liberar la conexión");
+        // Assert 1: M-02 Comprobar que SE ejecutó 'SET search_path TO public' al liberar
+        assertTrue(sqlExecutionLog.contains("SET search_path TO public"),
+                "Debe ejecutarse 'SET search_path TO public' al liberar la conexión");
+        assertEquals("public", simulatedPoolSearchPath.get(),
+                "Tras liberar la conexión, search_path debe haber quedado en 'public'");
 
         // Assert 2: Al tomar una conexión del pool para default tenant, ejecuta explícitamente SET search_path TO public
         Connection nextConn = connectionProvider.getConnection(TenantContext.DEFAULT_TENANT);
@@ -264,5 +267,41 @@ class ConnectionPoolSearchPathIsolationTest {
         assertTrue(executedPublicSet, "Debe ejecutar explícitamente SET search_path TO public para default tenant");
 
         connectionProvider.releaseConnection(TenantContext.DEFAULT_TENANT, defaultConn);
+    }
+
+    @Test
+    @DisplayName("4. [M-02] Si falla el restablecimiento de search_path en release, la conexión es abortada/evictada")
+    void testReleaseConnectionAbortsOnResetFailure() throws SQLException {
+        Connection faultyConn = (Connection) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] { Connection.class },
+                (proxy, method, args) -> {
+                    String methodName = method.getName();
+                    switch (methodName) {
+                        case "createStatement" -> {
+                            Statement faultyStmt = mock(Statement.class);
+                            when(faultyStmt.execute(anyString())).thenThrow(new SQLException("Simulated connection failure on reset"));
+                            return faultyStmt;
+                        }
+                        case "isClosed" -> {
+                            return connectionClosed.get();
+                        }
+                        case "close" -> {
+                            connectionClosed.set(true);
+                            return null;
+                        }
+                        case "abort" -> {
+                            connectionAborted.set(true);
+                            connectionClosed.set(true);
+                            return null;
+                        }
+                        default -> {
+                            return null;
+                        }
+                    }
+                });
+
+        assertDoesNotThrow(() -> connectionProvider.releaseConnection(tenantA, faultyConn));
+        assertTrue(connectionAborted.get(), "La conexión debe haber sido abortada físicamente ante el fallo en reset");
     }
 }

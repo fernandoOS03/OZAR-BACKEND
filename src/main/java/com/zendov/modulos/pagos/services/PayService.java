@@ -790,6 +790,10 @@ public class PayService {
             return "\"\"";
         }
         String cleaned = value.replace("\r", " ").replace("\n", " ");
+        // M-07: Mitigación de inyección de fórmulas CSV (CSV Formula Injection)
+        if (!cleaned.isEmpty() && "=+-@\t".indexOf(cleaned.charAt(0)) >= 0) {
+            cleaned = "'" + cleaned;
+        }
         return "\"" + cleaned.replace("\"", "\"\"") + "\"";
     }
 }

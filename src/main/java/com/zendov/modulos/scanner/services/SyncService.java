@@ -2,6 +2,8 @@ package com.zendov.modulos.scanner.services;
 
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantRunner;
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.SecurityHelper;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
@@ -14,6 +16,8 @@ import com.zendov.modulos.scanner.repositories.BeneficioRepository;
 import com.zendov.modulos.scanner.repositories.EscaneoRepository;
 import com.zendov.modulos.scanner.repositories.StaffRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,20 +36,24 @@ public class SyncService {
     private final StaffRepository staffRepository;
     private final EventoRepository eventoRepository;
     private final TenantRunner tenantRunner;
+    private final SecurityHelper securityHelper;
 
+    @Autowired
     public SyncService(
             BeneficioRepository beneficioRepository,
             EscaneoRepository escaneoRepository,
             ParticipantRepository participantRepository,
             StaffRepository staffRepository,
             EventoRepository eventoRepository,
-            TenantRunner tenantRunner) {
-        this.beneficioRepository = beneficioRepository;
-        this.escaneoRepository = escaneoRepository;
-        this.participantRepository = participantRepository;
-        this.staffRepository = staffRepository;
-        this.eventoRepository = eventoRepository;
-        this.tenantRunner = tenantRunner;
+            TenantRunner tenantRunner,
+            SecurityHelper securityHelper) {
+        this.beneficioRepository = Objects.requireNonNull(beneficioRepository, "beneficioRepository no puede ser null");
+        this.escaneoRepository = Objects.requireNonNull(escaneoRepository, "escaneoRepository no puede ser null");
+        this.participantRepository = Objects.requireNonNull(participantRepository, "participantRepository no puede ser null");
+        this.staffRepository = Objects.requireNonNull(staffRepository, "staffRepository no puede ser null");
+        this.eventoRepository = Objects.requireNonNull(eventoRepository, "eventoRepository no puede ser null");
+        this.tenantRunner = Objects.requireNonNull(tenantRunner, "tenantRunner no puede ser null");
+        this.securityHelper = Objects.requireNonNull(securityHelper, "securityHelper no puede ser null");
     }
 
     /**
@@ -54,17 +62,39 @@ public class SyncService {
      * (menor timestamp gana). Realiza prefetch en lote y persistencia con saveAll().
      */
     @Transactional
-    public SyncUploadResponseDTO procesarLoteEscaneos(SyncUploadRequestDTO request, String staffDocumento) {
+    public SyncUploadResponseDTO procesarLoteEscaneos(SyncUploadRequestDTO request) {
         if (request == null || request.escaneos() == null || request.escaneos().isEmpty()) {
             return new SyncUploadResponseDTO(0, 0, Collections.emptyList());
         }
 
-        StaffEntity staff = null;
-        if (staffDocumento != null && !staffDocumento.isBlank()) {
-            staff = staffRepository.findByDocumentoIdentidadAndActivo(staffDocumento).orElse(null);
+        StaffEntity staff = resolverStaffAutenticado();
+        return ejecutarProcesamientoLote(request, staff);
+    }
+
+    @Transactional
+    public SyncUploadResponseDTO procesarLoteEscaneos(SyncUploadRequestDTO request, UUID staffId) {
+        if (request == null || request.escaneos() == null || request.escaneos().isEmpty()) {
+            return new SyncUploadResponseDTO(0, 0, Collections.emptyList());
         }
 
+        StaffEntity staff = staffId != null ? staffRepository.findById(staffId).orElse(null) : null;
         return ejecutarProcesamientoLote(request, staff);
+    }
+
+    private StaffEntity resolverStaffAutenticado() {
+        if (securityHelper == null) {
+            return null;
+        }
+        CustomUserDetails cud = null;
+        try {
+            cud = securityHelper.getCurrentUser();
+        } catch (AuthenticationCredentialsNotFoundException ignored) {
+            cud = securityHelper.getCurrentUserOrNull();
+        }
+        if (cud != null && cud.isStaff() && cud.getUserId() != null) {
+            return staffRepository.findById(cud.getUserId()).orElse(null);
+        }
+        return null;
     }
 
     private SyncUploadResponseDTO ejecutarProcesamientoLote(SyncUploadRequestDTO request, StaffEntity staff) {
@@ -84,12 +114,6 @@ public class SyncService {
             List<BeneficioEntity> listaBeneficios = beneficioRepository.findAllById(beneficioIds);
             for (BeneficioEntity b : listaBeneficios) {
                 beneficiosMap.put(b.getId(), b);
-            }
-            // Fallback para mocks que solo stubbean findById
-            for (UUID bId : beneficioIds) {
-                if (!beneficiosMap.containsKey(bId)) {
-                    beneficioRepository.findById(bId).ifPresent(b -> beneficiosMap.put(b.getId(), b));
-                }
             }
         }
 
@@ -125,15 +149,6 @@ public class SyncService {
             for (ParticipantsEntity p : porId) {
                 participantesPorId.put(p.getId(), p);
                 registrarEnMapas(p, participantesPorDni, participantesPorCodigo);
-            }
-            // Fallback para mocks
-            for (UUID pid : partUuids) {
-                if (!participantesPorId.containsKey(pid)) {
-                    participantRepository.findById(pid).ifPresent(p -> {
-                        participantesPorId.put(p.getId(), p);
-                        registrarEnMapas(p, participantesPorDni, participantesPorCodigo);
-                    });
-                }
             }
         }
         if (!partDnis.isEmpty()) {
@@ -261,10 +276,10 @@ public class SyncService {
                     escaneosExistentesMap.put(key, nuevo);
                     confirmados++;
                     resultados.add(new EscaneoSyncResultadoDTO(
-                            item.idParticipante(),
-                            true,
-                            itemTimestampMs,
-                            "Escaneo sincronizado exitosamente"));
+                                item.idParticipante(),
+                                true,
+                                itemTimestampMs,
+                                "Escaneo sincronizado exitosamente"));
                 }
             } catch (Exception e) {
                 log.error("Error al procesar escaneo de sincronizacion para participante {}: {}", item.idParticipante(),

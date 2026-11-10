@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.zendov.core.security.jwt.UserSessionService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -35,6 +36,8 @@ class AuthServicePasswordChangeTest {
     private JwtUtil jwtUtil;
     @Mock
     private RateLimitingService rateLimitingService;
+    @Mock
+    private UserSessionService userSessionService;
 
     @InjectMocks
     private AuthService authService;
@@ -44,12 +47,13 @@ class AuthServicePasswordChangeTest {
     private final String hashActual = "hash-actual";
 
     @Test
-    void cambiarPassword_actualizaHashCuandoLaContrasenaActualEsCorrecta() {
+    void cambiarPassword_actualizaHashEIncrementaTokenVersionCuandoLaContrasenaActualEsCorrecta() {
         UUID userId = UUID.randomUUID();
         UsersEntity usuario = UsersEntity.builder()
                 .userId(userId)
                 .email("user@test.com")
                 .password(hashActual)
+                .tokenVersion(1)
                 .build();
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(usuario));
@@ -61,7 +65,9 @@ class AuthServicePasswordChangeTest {
                 new ChangePasswordRequest(contrasenaActual, contrasenaNueva));
 
         assertEquals("hash-nuevo", usuario.getPassword());
+        assertEquals(2, usuario.getTokenVersion(), "tokenVersion debe incrementarse para revocar sesiones previas");
         verify(userRepository).save(usuario);
+        verify(userSessionService).invalidate(userId);
     }
 
     @Test

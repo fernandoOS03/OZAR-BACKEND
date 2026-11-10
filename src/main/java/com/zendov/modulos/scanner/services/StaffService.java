@@ -1,13 +1,19 @@
 package com.zendov.modulos.scanner.services;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +36,8 @@ import com.zendov.modulos.scanner.repositories.StaffRepository;
 @Service
 public class StaffService {
 
+    public static final String DUMMY_HASH = "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi9m3k6fQ2k0n0b1k9k8y6bJ0Y0vC1S";
+
     private final StaffRepository staffRepository;
     private final EventoRepository eventoRepository;
     private final PasswordEncoder passwordEncoder;
@@ -38,33 +46,28 @@ public class StaffService {
     private final RateLimitingService rateLimitingService;
 
     @Autowired
-    public StaffService(StaffRepository staffRepository,
+    public StaffService(
+            StaffRepository staffRepository,
             EventoRepository eventoRepository,
             PasswordEncoder passwordEncoder,
             JwtUtil jwtUtil,
-            @Autowired(required = false) TenantRunner tenantRunner,
-            @Autowired(required = false) RateLimitingService rateLimitingService) {
-        this.staffRepository = staffRepository;
-        this.eventoRepository = eventoRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.jwtUtil = jwtUtil;
-        this.tenantRunner = tenantRunner;
-        this.rateLimitingService = rateLimitingService;
+            TenantRunner tenantRunner,
+            RateLimitingService rateLimitingService) {
+        this.staffRepository = Objects.requireNonNull(staffRepository, "staffRepository no puede ser null");
+        this.eventoRepository = Objects.requireNonNull(eventoRepository, "eventoRepository no puede ser null");
+        this.passwordEncoder = Objects.requireNonNull(passwordEncoder, "passwordEncoder no puede ser null");
+        this.jwtUtil = Objects.requireNonNull(jwtUtil, "jwtUtil no puede ser null");
+        this.tenantRunner = Objects.requireNonNull(tenantRunner, "tenantRunner no puede ser null");
+        this.rateLimitingService = Objects.requireNonNull(rateLimitingService, "rateLimitingService no puede ser null");
     }
 
-    public StaffService(StaffRepository staffRepository,
+    public StaffService(
+            StaffRepository staffRepository,
             EventoRepository eventoRepository,
             PasswordEncoder passwordEncoder,
             JwtUtil jwtUtil,
             TenantRunner tenantRunner) {
-        this(staffRepository, eventoRepository, passwordEncoder, jwtUtil, tenantRunner, null);
-    }
-
-    public StaffService(StaffRepository staffRepository,
-            EventoRepository eventoRepository,
-            PasswordEncoder passwordEncoder,
-            JwtUtil jwtUtil) {
-        this(staffRepository, eventoRepository, passwordEncoder, jwtUtil, null, null);
+        this(staffRepository, eventoRepository, passwordEncoder, jwtUtil, tenantRunner, new RateLimitingService());
     }
 
     public CrearStaffResponseDTO crearStaff(UUID eventoId, CrearStaffRequestDTO request) {
@@ -136,27 +139,46 @@ public class StaffService {
     }
 
     public StaffLoginResponseDTO login(StaffLoginRequestDTO request, String clientIp) {
-        String rateLimitKey = "scanner:" + (clientIp != null ? clientIp : "0.0.0.0") + ":" + request.documentoIdentidad().trim();
-        if (rateLimitingService != null) {
-            rateLimitingService.checkAllowed(rateLimitKey);
-        }
+        String ip = (clientIp != null && !clientIp.isBlank()) ? clientIp.trim() : "0.0.0.0";
+        String doc = (request.documentoIdentidad() != null) ? request.documentoIdentidad().trim() : "";
+        String docHash = hashDocumento(doc);
+
+        // M-10: Tres cubos de rate limit independientes:
+        // 1. Por IP (20 req/min): previene abuso de IP fija
+        // 2. Por documento hasheado (5 req/min): protege contra rotación de IPs / proxies
+        // 3. Global (300 req/min): protege contra ataques volumétricos distribuidos
+        rateLimitingService.checkAllowed("scanner:ip:" + ip, 20);
+        rateLimitingService.checkAllowed("scanner:doc:" + docHash, 5);
+        rateLimitingService.checkAllowed("scanner:global", 300);
 
         // Buscar al staff activo asociado al documento de identidad
-        List<StaffEntity> candidatos = staffRepository.findActivosByDocumentoIdentidad(request.documentoIdentidad().trim());
+        List<StaffEntity> candidatos = staffRepository.findActivosByDocumentoIdentidad(doc);
 
         // Si candidatos está vacío, intentar fallback para asegurar compatibilidad
         if (candidatos.isEmpty()) {
-            staffRepository.findByDocumentoIdentidadAndActivo(request.documentoIdentidad().trim())
+            staffRepository.findByDocumentoIdentidadAndActivo(doc)
                     .ifPresent(candidatos::add);
         }
 
-        StaffEntity staff = candidatos.stream()
-                .filter(s -> passwordEncoder.matches(request.pinAcceso().trim(), s.getPinAcceso()))
-                .findFirst()
-                .orElse(null);
+        String rawPin = (request.pinAcceso() != null) ? request.pinAcceso().trim() : "";
+        StaffEntity staff = null;
+        if (!candidatos.isEmpty()) {
+            for (StaffEntity s : candidatos) {
+                String pinHash = (s.getPinAcceso() != null && !s.getPinAcceso().isBlank())
+                        ? s.getPinAcceso()
+                        : DUMMY_HASH;
+                if (passwordEncoder.matches(rawPin, pinHash)) {
+                    staff = s;
+                    break;
+                }
+            }
+        } else {
+            // Protección contra timing attacks: ejecutar siempre BCrypt (B-02)
+            passwordEncoder.matches(rawPin, DUMMY_HASH);
+        }
 
         if (staff == null) {
-            throw new BadRequestException("Credenciales inválidas");
+            throw new BadCredentialsException("Credenciales inválidas");
         }
 
         final EventoEntity finalEvento = staff.getEvento();
@@ -164,21 +186,22 @@ public class StaffService {
             throw new BadRequestException("El evento asignado se encuentra inactivo o no existe");
         }
 
-        if (rateLimitingService != null) {
-            rateLimitingService.reset(rateLimitKey);
-        }
+        final StaffEntity finalStaff = staff;
+
+        // Resetear solo el cubo de documento ante login exitoso para el usuario legítimo
+        rateLimitingService.reset("scanner:doc:" + docHash);
 
         Supplier<StaffLoginResponseDTO> tokenSupplier = () -> {
             Map<String, Object> claims = new HashMap<>();
             claims.put("token_type", "STAFF");
             claims.put("rol", "STAFF_SCANNER");
-            claims.put("sub", staff.getId().toString());
+            claims.put("sub", finalStaff.getId().toString());
             claims.put("evento_id", finalEvento.getId().toString());
             claims.put("tenant_id", finalEvento.getTenantId());
-            claims.put("staffId", staff.getId().toString());
+            claims.put("staffId", finalStaff.getId().toString());
             claims.put("tenantId", finalEvento.getTenantId());
 
-            String token = jwtUtil.generarToken(staff.getId().toString(), claims);
+            String token = jwtUtil.generarToken(finalStaff.getId().toString(), claims);
 
             StaffLoginResponseDTO.EventoInfoDTO eventoDTO = new StaffLoginResponseDTO.EventoInfoDTO(
                     finalEvento.getId(),
@@ -187,9 +210,9 @@ public class StaffService {
                     finalEvento.getTenantId());
 
             StaffLoginResponseDTO.StaffInfoDTO staffDTO = new StaffLoginResponseDTO.StaffInfoDTO(
-                    staff.getId(),
-                    staff.getNombreCompleto(),
-                    staff.getDocumentoIdentidad(),
+                    finalStaff.getId(),
+                    finalStaff.getNombreCompleto(),
+                    finalStaff.getDocumentoIdentidad(),
                     eventoDTO);
 
             return new StaffLoginResponseDTO(token, staffDTO);
@@ -201,9 +224,22 @@ public class StaffService {
         return tokenSupplier.get();
     }
 
+    private String hashDocumento(String doc) {
+        if (doc == null || doc.isBlank()) {
+            return "empty";
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(doc.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            return Integer.toHexString(doc.hashCode());
+        }
+    }
+
     private String generarPin() {
         SecureRandom random = new SecureRandom();
-        int pin = 100000 + random.nextInt(900000);
+        int pin = 10000000 + random.nextInt(90000000);
         return String.valueOf(pin);
     }
 }

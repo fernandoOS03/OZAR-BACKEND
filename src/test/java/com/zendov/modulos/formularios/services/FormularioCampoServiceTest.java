@@ -442,4 +442,25 @@ class FormularioCampoServiceTest {
 
                 assertDoesNotThrow(() -> service.actualizarCamposEnLote(List.of(padre, hijo)));
         }
+
+        @Test
+        void patronRegexExcede500CaracteresLanzaBadRequestException() {
+                when(repository.existsByLlave(any())).thenReturn(false);
+                String longPattern = "a".repeat(501);
+                String reglaJson = "{\"pattern\": \"" + longPattern + "\"}";
+
+                BadRequestException ex = assertThrows(BadRequestException.class,
+                                () -> service.crearCampo(dto("campo_regex_largo", TipoCampoEnum.TEXT, null, reglaJson)));
+                assertTrue(ex.getMessage().contains("500 caracteres"));
+        }
+
+        @Test
+        void patronRegexInvalidoLanzaBadRequestException() {
+                when(repository.existsByLlave(any())).thenReturn(false);
+                String reglaJson = "{\"pattern\": \"[a-z\"}";
+
+                BadRequestException ex = assertThrows(BadRequestException.class,
+                                () -> service.crearCampo(dto("campo_regex_invalido", TipoCampoEnum.TEXT, null, reglaJson)));
+                assertTrue(ex.getMessage().contains("inválido"));
+        }
 }

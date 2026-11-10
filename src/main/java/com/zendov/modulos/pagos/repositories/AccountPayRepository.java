@@ -1,7 +1,9 @@
 package com.zendov.modulos.pagos.repositories;
 
 import com.zendov.modulos.pagos.entities.AccountPayEntity;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Query;
@@ -13,6 +15,14 @@ import java.util.UUID;
 
 public interface AccountPayRepository extends JpaRepository<AccountPayEntity, UUID> {
     Optional<AccountPayEntity> findByParticipanteId(UUID participanteId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT cp FROM AccountPayEntity cp WHERE cp.id = :id")
+    Optional<AccountPayEntity> findByIdForUpdate(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT cp FROM AccountPayEntity cp WHERE cp.participante.id = :participanteId")
+    Optional<AccountPayEntity> findByParticipanteIdForUpdate(@Param("participanteId") UUID participanteId);
 
     @Query("""
             SELECT cp FROM AccountPayEntity cp

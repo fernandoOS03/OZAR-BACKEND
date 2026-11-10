@@ -676,4 +676,31 @@ class PayServiceTest {
         assertEquals("Ana Gomez", result.getContent().get(0).nombreCompleto());
         verify(accountPayRepository).buscarResumenes(eq("COMPLETADO"), eq(null), eq("Ana"), any(Pageable.class));
     }
+
+    @Test
+    // "[M-07] exportarCuentasCSV neutraliza inyeccin de frmulas (=, +, -, @, tab) en celdas")
+    void exportarCuentasCSV_neutralizaInyeccionDeFormulas() {
+        CuentaCobroProjection row = mock(CuentaCobroProjection.class);
+        when(row.getDocumento()).thenReturn("=1+1");
+        when(row.getNombreCompleto()).thenReturn("+HYPERLINK(\"https://evil.com\")");
+        when(row.getCategoriaTarifa()).thenReturn("-CMD|' /C calc'!A0");
+        when(row.getCodigoMoneda()).thenReturn("@SUM(1,1)");
+        when(row.getMontoObjetivo()).thenReturn(new BigDecimal("100.00"));
+        when(row.getTotalAbonado()).thenReturn(new BigDecimal("100.00"));
+        when(row.getSaldoPendiente()).thenReturn(BigDecimal.ZERO);
+        when(row.getEstadoPago()).thenReturn(EstadoPagoEnum.COMPLETADO);
+        when(row.getFechaUltimoMovimiento()).thenReturn(null);
+
+        when(accountPayRepository.buscarTodosResumenes(any(), any(), any())).thenReturn(List.of(row));
+
+        byte[] csvBytes = payService.exportarCuentasCSV(null, null);
+
+        assertNotNull(csvBytes);
+        String csvString = new String(csvBytes, StandardCharsets.UTF_8);
+
+        assertTrue(csvString.contains("\"'=1+1\""), "El documento con '=' debe ser neutralizado con comilla simple");
+        assertTrue(csvString.contains("\"'+HYPERLINK(\"\"https://evil.com\"\")\""), "La frmula HYPERLINK debe ser neutralizada");
+        assertTrue(csvString.contains("\"'-CMD|' /C calc'!A0\""), "El payload de comando con '-' debe ser neutralizado");
+        assertTrue(csvString.contains("\"'@SUM(1,1)\""), "El payload con '@' debe ser neutralizado");
+    }
 }

@@ -73,6 +73,39 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
             """)
     List<ParticipantsEntity> findByHabitacionIsNullWithRelations();
 
+    @Query("""
+            SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.travelInformation
+            LEFT JOIN FETCH p.accountPay
+            LEFT JOIN FETCH p.habitacion h
+            LEFT JOIN FETCH h.hotel
+            WHERE p.grupo IS NULL AND p.estadoGeneral IN (:estados)
+            """)
+    List<ParticipantsEntity> findByGrupoIsNullAndEstadoGeneralInWithRelations(@Param("estados") Collection<EstadoGeneralEnum> estados);
+
+    @Query("""
+            SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.travelInformation
+            LEFT JOIN FETCH p.accountPay
+            LEFT JOIN FETCH p.grupo g
+            LEFT JOIN FETCH g.maestro
+            WHERE p.habitacion IS NULL AND p.estadoGeneral IN (:estados)
+            """)
+    List<ParticipantsEntity> findByHabitacionIsNullAndEstadoGeneralInWithRelations(@Param("estados") Collection<EstadoGeneralEnum> estados);
+
+    @Query(value = """
+            SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.travelInformation
+            """,
+            countQuery = "SELECT count(p) FROM ParticipantsEntity p")
+    Page<ParticipantsEntity> findAllWithTravelInformation(Pageable pageable);
+
+    @Query("""
+            SELECT p FROM ParticipantsEntity p
+            LEFT JOIN FETCH p.travelInformation
+            """)
+    List<ParticipantsEntity> findAllWithTravelInformation();
+
     @Query(value = "SELECT EXISTS(SELECT 1 FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento)", nativeQuery = true)
     boolean existsByNroDocumento(@Param("nroDocumento") String nroDocumento);
 
@@ -98,6 +131,12 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
 
     @EntityGraph(attributePaths = "grupo")
     List<ParticipantsEntity> findByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum estadoGeneral);
+
+    @EntityGraph(attributePaths = "grupo")
+    List<ParticipantsEntity> findByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum estadoGeneral, Pageable pageable);
+
+    @EntityGraph(attributePaths = "grupo")
+    List<ParticipantsEntity> findByEstadoGeneralAndGrupoIdInOrderByCreatedAtAsc(EstadoGeneralEnum estadoGeneral, Collection<UUID> grupoIds, Pageable pageable);
 
     List<ParticipantsEntity> findByGrupoIsNull();
 
@@ -133,7 +172,7 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
             SELECT p FROM ParticipantsEntity p
             LEFT JOIN AccountPayEntity a ON a.participante.id = p.id
             WHERE p.deletedAt IS NULL
-              AND (a.id IS NULL OR a.totalAbonado IS NULL OR a.totalAbonado = 0)
+               AND (a.id IS NULL OR a.totalAbonado IS NULL OR a.totalAbonado = 0)
             ORDER BY p.createdAt ASC
             """)
     List<ParticipantsEntity> findActivePendingSync();

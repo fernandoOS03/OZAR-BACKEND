@@ -15,6 +15,8 @@ import com.zendov.modulos.reportes.dtos.DashboardResponse;
 import com.zendov.modulos.reportes.services.ReportesService;
 import com.zendov.modulos.scanner.controllers.SyncController;
 import com.zendov.modulos.scanner.services.SyncService;
+import com.zendov.modulos.viajes.controllers.ViajeController;
+import com.zendov.modulos.viajes.services.ViajeService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -71,6 +73,9 @@ class TenantCrossAccessSecurityIntegrationTest {
     @Mock
     private SyncService syncService;
 
+    @Mock
+    private ViajeService viajeService;
+
     private JwtUtil jwtUtil;
     private JwtFilter jwtFilter;
     private TenantFilter tenantFilter;
@@ -117,9 +122,10 @@ class TenantCrossAccessSecurityIntegrationTest {
         ParticipantController participantController = new ParticipantController(participantService);
         ReportesController reportesController = new ReportesController(reportesService, tenantOwnershipGuard);
         SyncController syncController = new SyncController(syncService, tenantOwnershipGuard);
+        ViajeController viajeController = new ViajeController(viajeService);
 
         mockMvc = MockMvcBuilders
-                .standaloneSetup(participantController, reportesController, syncController)
+                .standaloneSetup(participantController, reportesController, syncController, viajeController)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(new org.springframework.data.web.PageableHandlerMethodArgumentResolver())
                 .addFilters(jwtFilter, tenantFilter)
@@ -283,5 +289,48 @@ class TenantCrossAccessSecurityIntegrationTest {
                 .andExpect(status().isOk());
 
         verify(reportesService, times(1)).obtenerDashboard(eventoAId);
+    }
+
+    @Test
+    @DisplayName("7. (C-02) Usuario A con X-Tenant-ID: evt_b recibe HTTP 403 Forbidden al llamar a GET /api/v1/participantes/viaje")
+    void testUsuarioACrossTenantHeaderEvtBEnParticipantesViajeRecibe403() throws Exception {
+        mockMvc.perform(get("/api/v1/participantes/viaje")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenUserA)
+                        .header("X-Tenant-ID", tenantB)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden())
+                .andExpect(content().json("{\"error\": \"Tenant inválido o no autorizado\"}"));
+
+        assertNull(TenantContext.getCurrentTenant(), "TenantContext no debe quedar contaminado tras rechazo 403");
+        verify(viajeService, never()).listarViajes();
+    }
+
+    @Test
+    @DisplayName("8. (C-02) Usuario A con X-Tenant-ID: evt_b recibe HTTP 403 Forbidden al llamar a GET /api/v1/viajes")
+    void testUsuarioACrossTenantHeaderEvtBEnViajesRecibe403() throws Exception {
+        mockMvc.perform(get("/api/v1/viajes")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenUserA)
+                        .header("X-Tenant-ID", tenantB)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden())
+                .andExpect(content().json("{\"error\": \"Tenant inválido o no autorizado\"}"));
+
+        assertNull(TenantContext.getCurrentTenant(), "TenantContext no debe quedar contaminado tras rechazo 403");
+        verify(viajeService, never()).listarViajes();
+    }
+
+    @Test
+    @DisplayName("9. (C-02) Usuario A accediendo a GET /api/v1/participantes/viaje en su propio eventoA es autorizado")
+    void testUsuarioAAccessOwnTenantEvtAEnViajesIsAuthorized() throws Exception {
+        when(viajeService.listarViajes()).thenReturn(Collections.emptyList());
+
+        mockMvc.perform(get("/api/v1/participantes/viaje")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenUserA)
+                        .header("X-Tenant-ID", tenantA)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk());
+
+        verify(viajeService, times(1)).listarViajes();
+        assertNull(TenantContext.getCurrentTenant(), "TenantContext debe quedar limpio tras la petición exitosa");
     }
 }

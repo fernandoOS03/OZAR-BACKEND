@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -21,6 +22,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.security.SafeAssetUrlValidator;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.modulos.eventos.dtos.EventoResponseDTO;
 import com.zendov.modulos.eventos.entities.EventConfiguration;
@@ -37,6 +40,9 @@ class EventoBannerServiceTest {
 
     @Mock
     private EventConfigurationRepository eventConfigurationRepository;
+
+    @Mock
+    private SafeAssetUrlValidator safeAssetUrlValidator;
 
     @InjectMocks
     private EventoService eventoService;
@@ -56,6 +62,7 @@ class EventoBannerServiceTest {
         entidad.setFechaFin(LocalDate.now().plusDays(7));
         entidad.setConfiguration(new EventConfiguration());
 
+        when(safeAssetUrlValidator.isValid(bannerUrl)).thenReturn(true);
         when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(entidad));
         when(eventoRepository.save(any(EventoEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -98,9 +105,22 @@ class EventoBannerServiceTest {
     @DisplayName("actualizarBanner debe lanzar ResourceNotFoundException si el evento no existe")
     void testEventoNoEncontrado() {
         UUID eventoId = UUID.randomUUID();
+        when(safeAssetUrlValidator.isValid(anyString())).thenReturn(true);
         when(eventoRepository.findById(eventoId)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () ->
                 eventoService.actualizarBanner(eventoId, "https://cdn.example.com/banner.png"));
+    }
+
+    @Test
+    @DisplayName("actualizarBanner debe lanzar BadRequestException si bannerUrl no es segura o autorizada")
+    void testActualizarBannerUrlInvalida() {
+        UUID eventoId = UUID.randomUUID();
+        String invalidUrl = "http://malicious.com/banner.png";
+        when(safeAssetUrlValidator.isValid(invalidUrl)).thenReturn(false);
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> eventoService.actualizarBanner(eventoId, invalidUrl));
+        assertEquals("La URL del banner no es válida o no pertenece al dominio autorizado", ex.getMessage());
     }
 }

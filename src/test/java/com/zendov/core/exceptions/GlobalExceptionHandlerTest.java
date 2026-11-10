@@ -1,29 +1,56 @@
 package com.zendov.core.exceptions;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.mapping.PropertyReferenceException;
+import org.springframework.data.util.TypeInformation;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Path;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.zendov.core.exceptions.dto.ErrorResponse;
+import com.zendov.modulos.eventos.entities.EventoEntity;
+import com.zendov.modulos.pagos.entities.AccountPayEntity;
 
 class GlobalExceptionHandlerTest {
 
     private GlobalExceptionHandler exceptionHandler;
     private ObjectMapper objectMapper;
+    private WebRequest mockWebRequest;
 
     @BeforeEach
     void setUp() {
         exceptionHandler = new GlobalExceptionHandler();
         objectMapper = new ObjectMapper();
         objectMapper.registerModule(new JavaTimeModule());
+        mockWebRequest = mock(WebRequest.class);
     }
 
     @Test
@@ -144,5 +171,180 @@ class GlobalExceptionHandlerTest {
         assertNotNull(response);
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
         assertEquals(500, response.getBody().status());
+    }
+
+    // ==========================================================
+    // NUEVAS PRUEBAS M-05: Errores de cliente y conflictos
+    // ==========================================================
+
+    @Test
+    @DisplayName("M-05: OptimisticLockingFailureException debe devolver HTTP 409 Conflict con mensaje amigable")
+    void testHandleOptimisticLocking_DaoException() {
+        OptimisticLockingFailureException ex = new OptimisticLockingFailureException("Fila modificada concurrentemente");
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleOptimisticLocking(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        ErrorResponse body = response.getBody();
+        assertNotNull(body);
+        assertEquals(409, body.status());
+        assertEquals("Conflict", body.error());
+        assertEquals("Otro usuario modificó el recurso; recarga e inténtalo de nuevo", body.mensaje());
+    }
+
+    @Test
+    @DisplayName("M-05: ObjectOptimisticLockingFailureException debe devolver HTTP 409 Conflict")
+    void testHandleOptimisticLocking_OrmException() {
+        ObjectOptimisticLockingFailureException ex =
+                new ObjectOptimisticLockingFailureException(AccountPayEntity.class, "id-123");
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleOptimisticLocking(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals(409, response.getBody().status());
+        assertEquals("Otro usuario modificó el recurso; recarga e inténtalo de nuevo", response.getBody().mensaje());
+    }
+
+    @Test
+    @DisplayName("M-05: ConstraintViolationException de Jakarta Validation debe devolver HTTP 400 Bad Request")
+    void testHandleConstraintViolation_Returns400() {
+        ConstraintViolation<?> violation = mock(ConstraintViolation.class);
+        Path path = mock(Path.class);
+        when(path.toString()).thenReturn("monto");
+        when(violation.getPropertyPath()).thenReturn(path);
+        when(violation.getMessage()).thenReturn("debe ser mayor a 0");
+
+        ConstraintViolationException ex = new ConstraintViolationException(Set.of(violation));
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleConstraintViolation(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        ErrorResponse body = response.getBody();
+        assertNotNull(body);
+        assertEquals(400, body.status());
+        assertEquals("Bad Request", body.error());
+        assertTrue(body.mensaje().contains("monto: debe ser mayor a 0"));
+    }
+
+    @Test
+    @DisplayName("M-05: PropertyReferenceException de Spring Data debe devolver HTTP 400 Bad Request")
+    void testHandlePropertyReferenceException_Returns400() {
+        PropertyReferenceException ex = new PropertyReferenceException(
+                "campoInexistente", TypeInformation.of(EventoEntity.class), List.of());
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handlePropertyReferenceException(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        ErrorResponse body = response.getBody();
+        assertNotNull(body);
+        assertEquals(400, body.status());
+        assertEquals("Bad Request", body.error());
+        assertTrue(body.mensaje().contains("campoInexistente"));
+    }
+
+    @Test
+    @DisplayName("M-05: HttpRequestMethodNotSupportedException de Spring MVC debe devolver HTTP 405 Method Not Allowed")
+    void testHandleHttpRequestMethodNotSupported_Returns405() {
+        HttpRequestMethodNotSupportedException ex =
+                new HttpRequestMethodNotSupportedException("POST", List.of("GET", "PUT"));
+
+        ResponseEntity<Object> response = exceptionHandler.handleHttpRequestMethodNotSupported(
+                ex, new HttpHeaders(), HttpStatus.METHOD_NOT_ALLOWED, mockWebRequest);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.METHOD_NOT_ALLOWED, response.getStatusCode());
+        assertTrue(response.getBody() instanceof ErrorResponse);
+        ErrorResponse body = (ErrorResponse) response.getBody();
+        assertEquals(405, body.status());
+        assertEquals("Method Not Allowed", body.error());
+        assertTrue(body.mensaje().contains("POST"));
+    }
+
+    @Test
+    @DisplayName("M-05: HttpMediaTypeNotSupportedException de Spring MVC debe devolver HTTP 415 Unsupported Media Type")
+    void testHandleHttpMediaTypeNotSupported_Returns415() {
+        HttpMediaTypeNotSupportedException ex =
+                new HttpMediaTypeNotSupportedException(MediaType.APPLICATION_XML, List.of(MediaType.APPLICATION_JSON));
+
+        ResponseEntity<Object> response = exceptionHandler.handleHttpMediaTypeNotSupported(
+                ex, new HttpHeaders(), HttpStatus.UNSUPPORTED_MEDIA_TYPE, mockWebRequest);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.UNSUPPORTED_MEDIA_TYPE, response.getStatusCode());
+        assertTrue(response.getBody() instanceof ErrorResponse);
+        ErrorResponse body = (ErrorResponse) response.getBody();
+        assertEquals(415, body.status());
+        assertEquals("Unsupported Media Type", body.error());
+    }
+
+    @Test
+    @DisplayName("M-05: MissingServletRequestParameterException debe devolver HTTP 400 Bad Request")
+    void testHandleMissingServletRequestParameter_Returns400() {
+        MissingServletRequestParameterException ex =
+                new MissingServletRequestParameterException("slug", "String");
+
+        ResponseEntity<Object> response = exceptionHandler.handleMissingServletRequestParameter(
+                ex, new HttpHeaders(), HttpStatus.BAD_REQUEST, mockWebRequest);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertTrue(response.getBody() instanceof ErrorResponse);
+        ErrorResponse body = (ErrorResponse) response.getBody();
+        assertEquals(400, body.status());
+        assertTrue(body.mensaje().contains("slug"));
+    }
+
+    @Test
+    @DisplayName("M-05: NoResourceFoundException de Spring MVC debe devolver HTTP 404 Not Found")
+    void testHandleNoResourceFoundException_Returns404() {
+        NoResourceFoundException ex =
+                new NoResourceFoundException(HttpMethod.GET, "static/unknown.css");
+
+        ResponseEntity<Object> response = exceptionHandler.handleNoResourceFoundException(
+                ex, new HttpHeaders(), HttpStatus.NOT_FOUND, mockWebRequest);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertTrue(response.getBody() instanceof ErrorResponse);
+        ErrorResponse body = (ErrorResponse) response.getBody();
+        assertEquals(404, body.status());
+        assertTrue(body.mensaje().contains("static/unknown.css"));
+    }
+
+    @Test
+    @DisplayName("M-05: MaxUploadSizeExceededException de Spring MVC debe devolver HTTP 413 Payload Too Large")
+    void testHandleMaxUploadSizeExceededException_Returns413() {
+        MaxUploadSizeExceededException ex = new MaxUploadSizeExceededException(10485760L);
+
+        ResponseEntity<Object> response = exceptionHandler.handleMaxUploadSizeExceededException(
+                ex, new HttpHeaders(), HttpStatus.PAYLOAD_TOO_LARGE, mockWebRequest);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, response.getStatusCode());
+        assertTrue(response.getBody() instanceof ErrorResponse);
+        ErrorResponse body = (ErrorResponse) response.getBody();
+        assertEquals(413, body.status());
+        assertEquals("Payload Too Large", body.error());
+        assertEquals("El archivo supera el tamaño máximo permitido", body.mensaje());
+    }
+
+    @Test
+    @DisplayName("B-02: BadCredentialsException debe devolver HTTP 401 Unauthorized con formato ErrorResponse estándar")
+    void testHandleBadCredentialsException_Returns401() {
+        org.springframework.security.authentication.BadCredentialsException ex =
+                new org.springframework.security.authentication.BadCredentialsException("Credenciales inválidas");
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleAuthenticationException(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals(401, response.getBody().status());
+        assertEquals("Unauthorized", response.getBody().error());
+        assertEquals("Credenciales inválidas", response.getBody().mensaje());
     }
 }

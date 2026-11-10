@@ -30,7 +30,6 @@ public class BeneficioService {
         this.tenantRunner = tenantRunner;
     }
 
-    @Transactional
     public BeneficioResponseDTO crearBeneficio(UUID eventoId, CrearBeneficioRequestDTO request) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
@@ -46,7 +45,6 @@ public class BeneficioService {
         });
     }
 
-    @Transactional(readOnly = true)
     public List<BeneficioResponseDTO> listarPorEvento(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
@@ -58,7 +56,6 @@ public class BeneficioService {
                         .toList());
     }
 
-    @Transactional(readOnly = true)
     public List<BeneficioResponseDTO> listarActivosPorEvento(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));

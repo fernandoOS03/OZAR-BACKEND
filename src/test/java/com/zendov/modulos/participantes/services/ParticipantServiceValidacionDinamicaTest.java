@@ -2,6 +2,8 @@ package com.zendov.modulos.participantes.services;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
@@ -89,7 +91,7 @@ class ParticipantServiceValidacionDinamicaTest {
     }
 
     private void validar(Map<String, Object> respuestas, FormularioCampoEntity... campos) {
-        when(formularioCampoRepository.findAllByOrderByOrdenAsc()).thenReturn(List.of(campos));
+        org.mockito.Mockito.lenient().when(formularioCampoRepository.findAllByOrderByOrdenAsc()).thenReturn(List.of(campos));
         ReflectionTestUtils.invokeMethod(service, "validarRespuestasDinamicas", respuestas);
     }
 
@@ -420,5 +422,129 @@ class ParticipantServiceValidacionDinamicaTest {
         respEstandar.put("menu_opcion_adicional", "Dato residual");
         validar(respEstandar, campoMenu);
         org.junit.jupiter.api.Assertions.assertFalse(respEstandar.containsKey("menu_opcion_adicional"));
+    }
+
+    @Test
+    void m09_reDoS_longitudMaximaParaRegexExcedida_lanzaBadRequestException() throws Exception {
+        String reglasJson = """
+            {
+                "pattern": "^[0-9]+$"
+            }
+            """;
+        FormularioCampoEntity campoTexto = campo("texto_regex", TipoCampoEnum.TEXT, true, null, reglasJson);
+
+        Map<String, Object> respuestas = new HashMap<>();
+        respuestas.put("texto_regex", "1".repeat(501));
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> validar(respuestas, campoTexto));
+        assertTrue(ex.getMessage().contains("500 caracteres"));
+    }
+
+    @Test
+    void m09_timeBoundedCharSequence_excedidoTimeout_lanzaRegexTimeoutException() throws Exception {
+        com.zendov.shared.utils.TimeBoundedCharSequence seq =
+                new com.zendov.shared.utils.TimeBoundedCharSequence("cadena-prueba", 1);
+        Thread.sleep(10);
+        assertThrows(com.zendov.shared.utils.TimeBoundedCharSequence.RegexTimeoutException.class,
+                () -> seq.charAt(0));
+    }
+
+    @Test
+    void m09_matchEquals_igualdadEstricta_noCoincidePorPrefijoNiSubfijo() throws Exception {
+        String reglaHijo = """
+            {
+                "condicion": {
+                    "campoPadreLlave": "asistencia",
+                    "operador": "EQUALS",
+                    "valorEsperado": "si"
+                }
+            }
+            """;
+        FormularioCampoEntity padre = campo("asistencia", TipoCampoEnum.TEXT, true, null, null);
+        FormularioCampoEntity hijo = campo("motivo_asistencia", TipoCampoEnum.TEXT, true, null, reglaHijo);
+
+        // Caso 1: valor padre es "s" (prefijo de "si") -> hijo NO debe ser visible, no se exige
+        Map<String, Object> respPrefijo = new HashMap<>();
+        respPrefijo.put("asistencia", "s");
+        assertDoesNotThrow(() -> validar(respPrefijo, padre, hijo));
+
+        // Caso 2: valor padre es "sin" ("si" es prefijo de "sin") -> hijo NO debe ser visible, no se exige
+        Map<String, Object> respSubfijo = new HashMap<>();
+        respSubfijo.put("asistencia", "sin");
+        assertDoesNotThrow(() -> validar(respSubfijo, padre, hijo));
+
+        // Caso 3: valor padre es "si" -> hijo SI es visible y por ser requerido debe fallar si falta
+        Map<String, Object> respExacta = new HashMap<>();
+        respExacta.put("asistencia", "si");
+        assertThrows(BadRequestException.class, () -> validar(respExacta, padre, hijo));
+    }
+
+    @Test
+    void m09_nroDocumentoNoString_lanzaBadRequestException() throws Exception {
+        FormularioCampoEntity campoDoc = campo("doc", TipoCampoEnum.DOCUMENTO, true, null, null);
+        org.mockito.Mockito.lenient().when(catalogoService.tipoDocumentoPorCodigo("DNI"))
+                .thenReturn(Optional.of(new CatalogoService.TipoDocumento("DNI", "DNI", "\\d{8}", 8, 8, "Error")));
+
+        Map<String, Object> respNumero = new HashMap<>();
+        respNumero.put("tipoDocumento", "DNI");
+        respNumero.put("nroDocumento", 12345678);
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> validar(respNumero, campoDoc));
+        assertEquals("nroDocumento debe ser texto", ex.getMessage());
+
+        Map<String, Object> respArray = new HashMap<>();
+        respArray.put("tipoDocumento", "DNI");
+        respArray.put("nroDocumento", List.of("12345678"));
+
+        BadRequestException ex2 = assertThrows(BadRequestException.class, () -> validar(respArray, campoDoc));
+        assertEquals("nroDocumento debe ser texto", ex2.getMessage());
+    }
+
+    @Test
+    void m09_tipoDocumentoNoString_lanzaBadRequestException() throws Exception {
+        FormularioCampoEntity campoDoc = campo("doc", TipoCampoEnum.DOCUMENTO, true, null, null);
+
+        Map<String, Object> respTipoNumero = new HashMap<>();
+        respTipoNumero.put("tipoDocumento", 1);
+        respTipoNumero.put("nroDocumento", "12345678");
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> validar(respTipoNumero, campoDoc));
+        assertEquals("tipoDocumento debe ser texto", ex.getMessage());
+    }
+
+    @Test
+    void m09_limitesPayload_profundidadMayorA2_lanzaBadRequestException() throws Exception {
+        FormularioCampoEntity campo1 = campo("campo1", TipoCampoEnum.TEXT, false, null, null);
+
+        Map<String, Object> nivel3 = Map.of("profundo", "valor");
+        Map<String, Object> nivel2 = Map.of("medio", nivel3);
+        Map<String, Object> nivel1 = new HashMap<>();
+        nivel1.put("campo1", nivel2);
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> validar(nivel1, campo1));
+        assertTrue(ex.getMessage().contains("profundidad"));
+    }
+
+    @Test
+    void m09_limitesPayload_longitudStringMayorA2000_lanzaBadRequestException() throws Exception {
+        FormularioCampoEntity campo1 = campo("campo1", TipoCampoEnum.TEXT, false, null, null);
+
+        Map<String, Object> respLarga = new HashMap<>();
+        respLarga.put("campo1", "a".repeat(2001));
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> validar(respLarga, campo1));
+        assertTrue(ex.getMessage().contains("longitud máxima"));
+    }
+
+    @Test
+    void m09_limitesPayload_cantidadCamposMayorA100_lanzaBadRequestException() throws Exception {
+        Map<String, Object> muchasRespuestas = new HashMap<>();
+        for (int i = 0; i <= 100; i++) {
+            muchasRespuestas.put("campo_" + i, "valor");
+        }
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> ReflectionTestUtils.invokeMethod(service, "validarRespuestasDinamicas", muchasRespuestas));
+        assertTrue(ex.getMessage().contains("excede el límite permitido"));
     }
 }

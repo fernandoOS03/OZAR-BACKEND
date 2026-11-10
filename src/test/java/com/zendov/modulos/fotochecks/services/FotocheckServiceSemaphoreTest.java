@@ -67,7 +67,7 @@ class FotocheckServiceSemaphoreTest {
                 evento.setRequiereFotochecks(true);
 
                 when(eventoRepository.findById(eventId)).thenReturn(Optional.of(evento));
-                when(participantRepository.findByEstadoGeneralOrderByCreatedAtAsc(any()))
+                when(participantRepository.findByEstadoGeneralOrderByCreatedAtAsc(any(), any()))
                                 .thenReturn(Collections.emptyList());
 
                 FotocheckLayoutDTO layout = new FotocheckLayoutDTO(8, 2, 4, "A4");
@@ -142,7 +142,7 @@ class FotocheckServiceSemaphoreTest {
                                 "apellidos", "Perez",
                                 "fotoUrl", "https://pub-r2.example.com/participantes/foto.jpg"));
 
-                when(participantRepository.findByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum.COMPLETADO))
+                when(participantRepository.findByEstadoGeneralOrderByCreatedAtAsc(any(), any()))
                                 .thenReturn(List.of(p));
 
                 FotocheckLayoutDTO layout = new FotocheckLayoutDTO(8, 2, 4, "A4");

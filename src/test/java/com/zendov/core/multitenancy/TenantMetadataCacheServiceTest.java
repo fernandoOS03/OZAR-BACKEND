@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.cache.caffeine.CaffeineCacheManager;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
@@ -44,7 +45,7 @@ class TenantMetadataCacheServiceTest {
                 Set.of(ModuloEnum.PAGOS, ModuloEnum.GRUPOS, ModuloEnum.HOSPEDAJE)
         );
 
-        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(), any(), any(), any()))
+        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any()))
                 .thenReturn(dummy);
 
         Optional<TenantMetadataCacheService.TenantMetadata> metaOpt = service.getTenantMetadata("evt_test");
@@ -78,6 +79,59 @@ class TenantMetadataCacheServiceTest {
         assertNull(cacheManager.getCache(CacheConfig.TENANT_METADATA_CACHE).get("evt_test"));
         assertNull(cacheManager.getCache(CacheConfig.TENANT_METADATA_CACHE).get(eventoId.toString()));
         assertNull(cacheManager.getCache(CacheConfig.TENANT_METADATA_CACHE).get("test-slug"));
+    }
+
+    @Test
+    @DisplayName("M-01: Consultas negativas se cachean en Caffeine y evitan reconsultas repetidas a BD")
+    @SuppressWarnings("unchecked")
+    void testConsultasNegativasSeCachean() {
+        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any()))
+                .thenThrow(new EmptyResultDataAccessException(1));
+
+        for (int i = 0; i < 10; i++) {
+            Optional<TenantMetadataCacheService.TenantMetadata> result = service.getTenantMetadata("evt_no_existe");
+            assertTrue(result.isEmpty(), "Debe retornar Optional.empty()");
+        }
+
+        // Assert: La base de datos solo se consulta 1 vez; las siguientes 9 veces se sirven desde la caché
+        verify(jdbcTemplate, times(1)).queryForObject(anyString(), any(RowMapper.class), any());
+    }
+
+    @Test
+    @DisplayName("M-01: Búsqueda segregada usa consultas sin CAST ni OR para UUID, tenant_id y slug")
+    @SuppressWarnings("unchecked")
+    void testBusquedaSegregadaPorTipo() {
+        UUID eventoId = UUID.randomUUID();
+        TenantMetadataCacheService.TenantMetadata dummy = new TenantMetadataCacheService.TenantMetadata(
+                eventoId, "evt_segregado", "slug-segregado", UUID.randomUUID(), true,
+                Set.of(ModuloEnum.PAGOS)
+        );
+
+        when(jdbcTemplate.queryForObject(contains("e.id = ?"), any(RowMapper.class), eq(eventoId)))
+                .thenReturn(dummy);
+        when(jdbcTemplate.queryForObject(contains("e.tenant_id = ?"), any(RowMapper.class), eq("evt_segregado")))
+                .thenReturn(dummy);
+        when(jdbcTemplate.queryForObject(contains("e.slug = ?"), any(RowMapper.class), eq("slug-segregado")))
+                .thenReturn(dummy);
+
+        // Búsqueda por UUID
+        Optional<TenantMetadataCacheService.TenantMetadata> porId = service.getTenantMetadata(eventoId.toString());
+        assertTrue(porId.isPresent());
+        verify(jdbcTemplate).queryForObject(contains("e.id = ?"), any(RowMapper.class), eq(eventoId));
+
+        service.evictAll();
+
+        // Búsqueda por tenant_id
+        Optional<TenantMetadataCacheService.TenantMetadata> porTenant = service.getTenantMetadata("evt_segregado");
+        assertTrue(porTenant.isPresent());
+        verify(jdbcTemplate).queryForObject(contains("e.tenant_id = ?"), any(RowMapper.class), eq("evt_segregado"));
+
+        service.evictAll();
+
+        // Búsqueda por slug
+        Optional<TenantMetadataCacheService.TenantMetadata> porSlug = service.getTenantMetadata("slug-segregado");
+        assertTrue(porSlug.isPresent());
+        verify(jdbcTemplate).queryForObject(contains("e.slug = ?"), any(RowMapper.class), eq("slug-segregado"));
     }
 
     @Test

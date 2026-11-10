@@ -45,7 +45,7 @@ public class SecurityConfig {
 				.authorizeHttpRequests(auth -> {
 					// 1. Preflight OPTIONS y Health Check
 					auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
-					auth.requestMatchers(HttpMethod.GET, "/api/v1/health", "/health").permitAll();
+					auth.requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll();
 
 					// 2. Swagger condicional según entorno (LEAK-07)
 					if (swaggerEnabled) {
@@ -60,10 +60,8 @@ public class SecurityConfig {
 					// 3. Autenticación pública acotada (AUTH-02)
 					auth.requestMatchers(HttpMethod.POST,
 							"/api/v1/auth/login",
-							"/auth/login",
-							"/auth",
-							"/api/v1/auth/logout",
-							"/auth/logout"
+							"/api/v1/auth",
+							"/api/v1/auth/logout"
 					).permitAll();
 					auth.requestMatchers(HttpMethod.POST, "/api/v1/scanner/auth").permitAll();
 
@@ -77,32 +75,33 @@ public class SecurityConfig {
 							"/api/v1/viaje/verificar"
 					).permitAll();
 					auth.requestMatchers(HttpMethod.PATCH,
-							"/api/v1/participantes/viaje/**",
-							"/api/v1/viajes/**",
-							"/api/v1/viaje/**"
+							"/api/v1/viajes/{id}",
+							"/api/v1/viaje/{id}",
+							"/api/v1/participantes/viaje/{id}"
 					).permitAll();
 					auth.requestMatchers(HttpMethod.GET, "/api/v1/eventos/slug/**").permitAll();
 					auth.requestMatchers("/api/v1/catalogos/**").permitAll();
 
 					// 5. Migraciones de infraestructura (AUTH-08, TENANT-04)
-					auth.requestMatchers("/api/v1/admin/migrations/**").permitAll();
+					// Retirado del servicio HTTP público anónimo. Queda bajo /api/v1/admin/** (SCOPE_USER + clave interna)
+					// o ejecutable como Job / pipeline CLI.
 
 					// 6. Rutas autorizadas para Staff Scanner (SCOPE_STAFF y SCOPE_USER)
 					auth.requestMatchers(HttpMethod.POST, "/api/v1/scanner/escaneos/**").hasAnyAuthority("SCOPE_STAFF", "SCOPE_USER");
-					auth.requestMatchers("/api/v1/sync/**", "/sync/**").hasAnyAuthority("SCOPE_STAFF", "SCOPE_USER");
+					auth.requestMatchers("/api/v1/scanner/sync/**", "/sync/**").hasAnyAuthority("SCOPE_STAFF", "SCOPE_USER");
 
 					// 7. Rutas restringidas exclusivamente para Usuarios de plataforma (SCOPE_USER)
 					// Tokens STAFF intentando acceder aquí reciben 403 Forbidden
 					auth.requestMatchers("/api/v1/usuarios/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/eventos/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/participantes/**").hasAuthority("SCOPE_USER");
-					auth.requestMatchers("/api/v1/viajes/**").hasAuthority("SCOPE_USER");
+					auth.requestMatchers("/api/v1/viajes/**", "/api/v1/viaje/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/reportes/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/scanner/staff/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/scanner/beneficios/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/scanner/eventos/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/admin/**").hasAuthority("SCOPE_USER");
-					auth.requestMatchers("/api/v1/auth/me", "/auth/me").hasAuthority("SCOPE_USER");
+					auth.requestMatchers("/api/v1/auth/me").hasAuthority("SCOPE_USER");
 
 					// 8. Cualquier otra petición autenticada requiere SCOPE_USER
 					auth.anyRequest().hasAuthority("SCOPE_USER");
@@ -158,13 +157,13 @@ public class SecurityConfig {
 					"cors.allowed-origins está vacío. Define CORS_ALLOWED_ORIGINS con orígenes concretos (ej: http://localhost:5173).");
 		}
 
-		// '*' es inválido en setAllowedOrigins con allowCredentials(true);
-		// allowedOriginPatterns lo admite explícitamente (AUTH-14)
+		// M-22: '*' con allowCredentials(true) refleja cualquier origen con credenciales
+		// y expone la API a peticiones autenticadas cross-site.
 		if (origins.contains("*")) {
-			configuration.setAllowedOriginPatterns(origins);
-		} else {
-			configuration.setAllowedOrigins(origins);
+			throw new IllegalStateException("CORS_ALLOWED_ORIGINS no admite '*' con credenciales");
 		}
+
+		configuration.setAllowedOrigins(origins);
 
 		configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
 		configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Tenant-ID", "Accept", "X-Internal-Migration-Key"));

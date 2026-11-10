@@ -10,9 +10,11 @@ import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.lang.reflect.Method;
+import java.util.Objects;
 
 /**
  * Aspecto AOP que intercepta cualquier petición a métodos o clases anotados
@@ -25,19 +27,17 @@ import java.lang.reflect.Method;
 @Component
 public class ModuleGuardAspect {
 
-    private final com.zendov.core.multitenancy.TenantMetadataCacheService tenantMetadataCacheService;
     private final EventModuleCapabilityService moduleCapabilityService;
 
-    @org.springframework.beans.factory.annotation.Autowired
-    public ModuleGuardAspect(
-            @org.springframework.beans.factory.annotation.Autowired(required = false) com.zendov.core.multitenancy.TenantMetadataCacheService tenantMetadataCacheService,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) EventModuleCapabilityService moduleCapabilityService) {
-        this.tenantMetadataCacheService = tenantMetadataCacheService;
-        this.moduleCapabilityService = moduleCapabilityService;
+    @Autowired
+    public ModuleGuardAspect(EventModuleCapabilityService moduleCapabilityService) {
+        this.moduleCapabilityService = Objects.requireNonNull(moduleCapabilityService, "moduleCapabilityService no puede ser null");
     }
 
-    public ModuleGuardAspect(EventModuleCapabilityService moduleCapabilityService) {
-        this(null, moduleCapabilityService);
+    public ModuleGuardAspect(
+            com.zendov.core.multitenancy.TenantMetadataCacheService tenantMetadataCacheService,
+            EventModuleCapabilityService moduleCapabilityService) {
+        this(moduleCapabilityService);
     }
 
     @Before("@annotation(com.zendov.core.security.annotations.RequiresModule) || @within(com.zendov.core.security.annotations.RequiresModule)")
@@ -54,16 +54,7 @@ public class ModuleGuardAspect {
             throw new BadRequestException("Se requiere un contexto de tenant válido para acceder a este módulo");
         }
 
-        boolean isEnabled;
-        if (tenantMetadataCacheService != null) {
-            isEnabled = tenantMetadataCacheService.getTenantMetadata(currentTenant)
-                    .map(metadata -> metadata.isModuleEnabled(annotation.value()))
-                    .orElse(false);
-        } else if (moduleCapabilityService != null) {
-            isEnabled = moduleCapabilityService.isCurrentTenantModuleEnabled(annotation.value());
-        } else {
-            isEnabled = false;
-        }
+        boolean isEnabled = moduleCapabilityService.isCurrentTenantModuleEnabled(annotation.value());
 
         if (!isEnabled) {
             log.warn("[ModuleGuard] Acceso bloqueado en {}: El módulo '{}' está deshabilitado.",
@@ -73,16 +64,14 @@ public class ModuleGuardAspect {
     }
 
     private RequiresModule extractAnnotation(JoinPoint joinPoint) {
-        MethodSignature signature = (MethodSignature) joinPoint.getSignature();
-        Method method = signature.getMethod();
-
-        // 1. Buscar primero en la anotación del método
-        RequiresModule annotation = method.getAnnotation(RequiresModule.class);
-        if (annotation != null) {
-            return annotation;
+        if (joinPoint.getSignature() instanceof MethodSignature signature) {
+            Method method = signature.getMethod();
+            RequiresModule methodAnnotation = method.getAnnotation(RequiresModule.class);
+            if (methodAnnotation != null) {
+                return methodAnnotation;
+            }
+            return method.getDeclaringClass().getAnnotation(RequiresModule.class);
         }
-
-        // 2. Buscar en la anotación de la clase
-        return method.getDeclaringClass().getAnnotation(RequiresModule.class);
+        return joinPoint.getTarget() != null ? joinPoint.getTarget().getClass().getAnnotation(RequiresModule.class) : null;
     }
 }

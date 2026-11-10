@@ -33,7 +33,7 @@ import java.util.Date;
 
 @Slf4j
 @RestController
-@RequestMapping({"/auth", ApiRoutes.API_V1 + "/auth"})
+@RequestMapping(ApiRoutes.API_V1 + "/auth")
 public class AuthController {
 
     private final AuthService authService;
@@ -41,13 +41,19 @@ public class AuthController {
     private final JwtDenylistService jwtDenylistService;
     private final JwtUtil jwtUtil;
 
+    @Value("${app.cookie.name:${COOKIE_NAME:zendov_token}}")
+    private String cookieName;
+
     @Value("${app.cookie.secure:${COOKIE_SECURE:true}}")
     private boolean cookieSecure;
 
-    @Value("${app.cookie.same-site:${COOKIE_SAME_SITE:Strict}}")
+    @Value("${app.cookie.same-site:${COOKIE_SAME_SITE:Lax}}")
     private String cookieSameSite;
 
-    @Value("${jwt.expiration.ms:${JWT_EXPIRATION_MS:3600000}}")
+    @Value("${app.cookie.path:${COOKIE_PATH:/}}")
+    private String cookiePath;
+
+    @Value("${jwt.expiration.ms:${JWT_EXPIRATION_MS:86400000}}")
     private long expirationMs;
 
     public AuthController(
@@ -61,6 +67,14 @@ public class AuthController {
         this.jwtUtil = jwtUtil;
     }
 
+    private String resolveCookieName() {
+        return (cookieName != null && !cookieName.isBlank()) ? cookieName : "zendov_token";
+    }
+
+    private String resolveCookiePath() {
+        return (cookiePath != null && !cookiePath.isBlank()) ? cookiePath : "/";
+    }
+
     @PostMapping({"", "/login"})
     public ResponseEntity<LoginAdminResponseDTO> login(
             @RequestBody @Valid LoginAdminRequestDTO request,
@@ -69,10 +83,10 @@ public class AuthController {
         String clientIp = rateLimitingService.resolveClientIp(httpRequest);
         AuthResultDTO result = authService.login(request, clientIp);
 
-        ResponseCookie cookie = ResponseCookie.from("zendov_token", result.token())
+        ResponseCookie cookie = ResponseCookie.from(resolveCookieName(), result.token())
                 .httpOnly(true)
                 .secure(cookieSecure)
-                .path("/")
+                .path(resolveCookiePath())
                 .maxAge(expirationMs / 1000)
                 .sameSite(cookieSameSite)
                 .build();
@@ -137,10 +151,10 @@ public class AuthController {
     }
 
     private void limpiarCookieAutenticacion(HttpServletResponse response) {
-        ResponseCookie cookie = ResponseCookie.from("zendov_token", "")
+        ResponseCookie cookie = ResponseCookie.from(resolveCookieName(), "")
                 .httpOnly(true)
                 .secure(cookieSecure)
-                .path("/")
+                .path(resolveCookiePath())
                 .maxAge(0)
                 .sameSite(cookieSameSite)
                 .build();
@@ -152,9 +166,10 @@ public class AuthController {
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             return authHeader.substring(7).trim();
         }
+        String cookieToMatch = resolveCookieName();
         if (request.getCookies() != null) {
             for (jakarta.servlet.http.Cookie c : request.getCookies()) {
-                if ("zendov_token".equals(c.getName())) {
+                if (cookieToMatch.equals(c.getName())) {
                     return c.getValue();
                 }
             }

@@ -5,14 +5,20 @@ import java.io.InputStream;
 import java.text.Normalizer;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.RateLimitingService;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.usuarios.entities.UsersEntity;
@@ -20,13 +26,15 @@ import com.zendov.modulos.usuarios.repositories.UserRepository;
 import com.zendov.shared.dtos.RespuestaSubidaRecurso;
 import com.zendov.shared.enums.TipoRecurso;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.S3Object;
 
 /**
  * Servicio centralizado para la gestión de almacenamiento de archivos en Cloudflare R2
@@ -35,7 +43,6 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AlmacenamientoService {
 
     public enum DetectedFileType {
@@ -65,12 +72,55 @@ public class AlmacenamientoService {
     private final UserRepository userRepository;
     private final SecurityHelper securityHelper;
     private final TenantOwnershipGuard tenantOwnershipGuard;
+    private final RateLimitingService rateLimitingService;
+    private final TransactionTemplate transactionTemplate;
 
     @Value("${cloudflare.r2.bucket-name}")
     private String nombreBucket;
 
     @Value("${cloudflare.r2.public-url}")
     private String urlPublicaBase;
+
+    @Value("${almacenamiento.cuota-maxima-bytes:52428800}")
+    private long cuotaMaximaBytes = 52428800L;
+
+    @Autowired
+    public AlmacenamientoService(
+            S3Client s3Client,
+            UserRepository userRepository,
+            SecurityHelper securityHelper,
+            TenantOwnershipGuard tenantOwnershipGuard,
+            RateLimitingService rateLimitingService,
+            @Autowired(required = false) PlatformTransactionManager transactionManager) {
+        this.s3Client = s3Client;
+        this.userRepository = userRepository;
+        this.securityHelper = securityHelper;
+        this.tenantOwnershipGuard = tenantOwnershipGuard;
+        this.rateLimitingService = rateLimitingService != null ? rateLimitingService : new RateLimitingService();
+        if (transactionManager != null) {
+            this.transactionTemplate = new TransactionTemplate(transactionManager);
+            this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        } else {
+            this.transactionTemplate = null;
+        }
+    }
+
+    public AlmacenamientoService(
+            S3Client s3Client,
+            UserRepository userRepository,
+            SecurityHelper securityHelper,
+            TenantOwnershipGuard tenantOwnershipGuard) {
+        this(s3Client, userRepository, securityHelper, tenantOwnershipGuard, new RateLimitingService(), null);
+    }
+
+    public AlmacenamientoService(
+            S3Client s3Client,
+            UserRepository userRepository,
+            SecurityHelper securityHelper,
+            TenantOwnershipGuard tenantOwnershipGuard,
+            RateLimitingService rateLimitingService) {
+        this(s3Client, userRepository, securityHelper, tenantOwnershipGuard, rateLimitingService, null);
+    }
 
     /**
      * Sube un archivo a Cloudflare R2 aplicando validaciones de cabeceras binarias (magic bytes),
@@ -101,6 +151,8 @@ public class AlmacenamientoService {
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
 
         String prefijoUsuario = generarDirectorioUsuario(usuario);
+        validarCuotaAlmacenamiento(prefijoUsuario, archivo.getSize());
+
         String nombreUnico = UUID.randomUUID() + "." + extensionDeclarada;
         String claveDestino = prefijoUsuario + "/" + tipoRecurso.getDirectorioDestino() + "/" + nombreUnico;
         String tipoContenido = tipoDetectado.getMimeType();
@@ -143,25 +195,56 @@ public class AlmacenamientoService {
     /**
      * Procesa la subida de un recurso obteniendo siempre la identidad del usuario autenticado
      * desde SecurityHelper, protegiendo contra IDOR (FILE-01).
+     *
+     * <p><b>Orden de operaciones (C-01, M-25):</b>
+     * <ol>
+     *   <li>Verificar límite de tasa (rate limiting) y cuota de almacenamiento por usuario.</li>
+     *   <li>Validar y subir el nuevo archivo a R2 sin transacción activa de base de datos.</li>
+     *   <li>Persistir la nueva URL en BD en una transacción corta ({@code guardarLogoUrlEnTransaccion}).
+     *       Si el guardado falla, compensar borrando el archivo recién subido en R2 para prevenir huérfanos.</li>
+     *   <li>Solo tras la confirmación del guardado (afterCommit), borrar el archivo anterior fuera de la transacción.</li>
+     * </ol>
      */
-    @Transactional
     public RespuestaSubidaRecurso procesarSubidaRecursoSeguro(MultipartFile archivo, TipoRecurso tipoRecurso,
             UUID eventoId) {
         UUID userId = resolverUserIdAutenticado();
 
+        if (rateLimitingService != null) {
+            rateLimitingService.checkAllowed("upload:" + userId, 20);
+        }
+
         UsersEntity usuario = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
+
+        // Capturar URL anterior ANTES de subir, para borrarla solo si todo fue bien.
+        String logoUrlAnterior = usuario.getLogoUrl();
 
         String urlArchivo = subirArchivoSeguro(archivo, tipoRecurso, userId, eventoId);
 
         if (tipoRecurso == TipoRecurso.LOGO_EMPRESA || tipoRecurso == TipoRecurso.PERFIL_LOGO) {
-            if (usuario.getLogoUrl() != null && !usuario.getLogoUrl().isBlank()) {
-                eliminarArchivoPorUrl(usuario.getLogoUrl());
+            // 1. Persistir el nuevo logo en transacción corta. Si falla, compensar borrando de R2
+            try {
+                guardarLogoUrlEnTransaccion(userId, urlArchivo);
+                log.info("Logo de empresa actualizado para el usuario con ID: {}", userId);
+            } catch (Exception ex) {
+                log.error("Fallo al persistir logoUrl en BD. Eliminando archivo huérfano recién subido en R2: {}", urlArchivo, ex);
+                eliminarArchivoPorUrl(urlArchivo, usuario);
+                throw ex;
             }
 
-            usuario.setLogoUrl(urlArchivo);
-            userRepository.save(usuario);
-            log.info("Logo de empresa actualizado para el usuario con ID: {}", userId);
+            // 2. Solo si save fue confirmado (afterCommit), borrar el logo anterior fuera de la tx
+            if (logoUrlAnterior != null && !logoUrlAnterior.isBlank()) {
+                if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            eliminarArchivoPorUrl(logoUrlAnterior, usuario);
+                        }
+                    });
+                } else {
+                    eliminarArchivoPorUrl(logoUrlAnterior, usuario);
+                }
+            }
         }
 
         String nombreOriginal = archivo.getOriginalFilename() != null ? archivo.getOriginalFilename() : "archivo";
@@ -177,7 +260,6 @@ public class AlmacenamientoService {
     /**
      * Procesa la subida de un recurso. Ignora cualquier usuarioId no auténtico enviado por el cliente.
      */
-    @Transactional
     public RespuestaSubidaRecurso procesarSubidaRecurso(MultipartFile archivo, TipoRecurso tipoRecurso,
             UUID usuarioIdIgnorado) {
         return procesarSubidaRecursoSeguro(archivo, tipoRecurso, null);
@@ -186,21 +268,46 @@ public class AlmacenamientoService {
     /**
      * Sube y asocia el logo de empresa / marca de agua al usuario autenticado.
      */
-    @Transactional
     public RespuestaSubidaRecurso subirLogoEmpresa(MultipartFile archivo, UUID usuarioIdIgnorado) {
         return procesarSubidaRecursoSeguro(archivo, TipoRecurso.LOGO_EMPRESA, null);
     }
 
     /**
-     * Elimina un archivo de Cloudflare R2 dada su URL pública o su clave interna.
+     * Elimina un archivo de Cloudflare R2 con validación estricta de pertenencia (C-01).
+     *
+     * <p>El borrado se rechaza si:
+     * <ul>
+     *   <li>La URL/clave no puede extraerse o no empieza por la URL pública configurada.</li>
+     *   <li>La clave resultante no comienza con el prefijo del directorio del propietario.</li>
+     *   <li>La clave contiene {@code ..} (path traversal).</li>
+     * </ul>
+     *
+     * @param urlOClave  URL pública o clave interna del objeto a eliminar.
+     * @param propietario Entidad del usuario propietario; la clave debe colgar de su directorio.
      */
-    public void eliminarArchivoPorUrl(String urlOClave) {
+    public void eliminarArchivoPorUrl(String urlOClave, UsersEntity propietario) {
         if (urlOClave == null || urlOClave.isBlank()) {
             return;
         }
 
+        // Extraer clave; devuelve null si la URL no empieza por la base pública configurada
         String clave = extraerClaveDeUrl(urlOClave);
-        if (clave.isBlank()) {
+        if (clave == null || clave.isBlank()) {
+            log.warn("Borrado rechazado: la URL '{}' no pertenece al bucket configurado", urlOClave);
+            return;
+        }
+
+        // Validar que la clave no contenga path traversal
+        if (clave.contains("..")) {
+            log.warn("Borrado rechazado: path traversal detectado en clave '{}'", clave);
+            return;
+        }
+
+        // Validar que la clave cuelga del prefijo del propio usuario
+        String prefijoPropietario = generarDirectorioUsuario(propietario) + "/";
+        if (!clave.startsWith(prefijoPropietario)) {
+            log.warn("Borrado rechazado: clave '{}' fuera del prefijo del usuario {} (prefijo esperado: '{}')",
+                    clave, propietario.getUserId(), prefijoPropietario);
             return;
         }
 
@@ -337,17 +444,28 @@ public class AlmacenamientoService {
         return base + "/" + clave;
     }
 
+    /**
+     * Extrae la clave interna de R2 a partir de una URL pública.
+     *
+     * <p><b>C-01:</b> Devuelve {@code null} si {@code url} no empieza por la URL pública
+     * configurada en {@code cloudflare.r2.public-url}, impidiendo que un valor arbitrario
+     * en BD se use como clave de borrado sobre el bucket compartido.
+     *
+     * @param url URL pública del objeto en R2.
+     * @return clave interna del objeto, o {@code null} si la URL no pertenece al bucket.
+     */
     private String extraerClaveDeUrl(String url) {
         String base = urlPublicaBase.endsWith("/")
                 ? urlPublicaBase.substring(0, urlPublicaBase.length() - 1)
                 : urlPublicaBase;
 
-        if (url.startsWith(base)) {
-            String resto = url.substring(base.length());
-            return resto.startsWith("/") ? resto.substring(1) : resto;
+        if (!url.startsWith(base)) {
+            // La URL no pertenece al bucket configurado: rechazar para evitar borrado arbitrario
+            return null;
         }
 
-        return url;
+        String resto = url.substring(base.length());
+        return resto.startsWith("/") ? resto.substring(1) : resto;
     }
 
     /**
@@ -373,5 +491,72 @@ public class AlmacenamientoService {
         String shortId = idStr.length() >= 8 ? idStr.substring(0, 8) : (!idStr.isBlank() ? idStr : "user");
 
         return slug.isBlank() ? "usuario-" + shortId : slug + "-" + shortId;
+    }
+
+    /**
+     * Calcula la suma total en bytes de los objetos almacenados bajo el prefijo del usuario en R2.
+     */
+    public long calcularAlmacenamientoUsadoPorUsuario(String prefijoUsuario) {
+        if (s3Client == null || nombreBucket == null || prefijoUsuario == null || prefijoUsuario.isBlank()) {
+            return 0L;
+        }
+        long totalBytes = 0;
+        String continuationToken = null;
+        try {
+            do {
+                ListObjectsV2Request.Builder builder = ListObjectsV2Request.builder()
+                        .bucket(nombreBucket)
+                        .prefix(prefijoUsuario + "/");
+                if (continuationToken != null) {
+                    builder.continuationToken(continuationToken);
+                }
+                ListObjectsV2Response respuesta = s3Client.listObjectsV2(builder.build());
+                if (respuesta == null || respuesta.contents() == null) {
+                    break;
+                }
+                for (S3Object obj : respuesta.contents()) {
+                    if (obj.size() != null) {
+                        totalBytes += obj.size();
+                    }
+                }
+                continuationToken = Boolean.TRUE.equals(respuesta.isTruncated()) ? respuesta.nextContinuationToken() : null;
+            } while (continuationToken != null);
+        } catch (Exception e) {
+            log.warn("No se pudo verificar la cuota en R2 para el prefijo '{}': {}", prefijoUsuario, e.getMessage());
+        }
+        return totalBytes;
+    }
+
+    /**
+     * Valida que la subida del nuevo archivo no sobrepase la cuota de almacenamiento permitida por usuario.
+     */
+    public void validarCuotaAlmacenamiento(String prefijoUsuario, long tamanoArchivoNuevo) {
+        long espacioUsado = calcularAlmacenamientoUsadoPorUsuario(prefijoUsuario);
+        if (espacioUsado + tamanoArchivoNuevo > cuotaMaximaBytes) {
+            long cuotaMb = cuotaMaximaBytes / (1024 * 1024);
+            long usadoMb = espacioUsado / (1024 * 1024);
+            log.warn("Cuota de almacenamiento excedida para '{}': usado={} MB, intentando subir={} bytes, cuota={} MB",
+                    prefijoUsuario, usadoMb, tamanoArchivoNuevo, cuotaMb);
+            throw new BadRequestException("Ha superado la cuota máxima de almacenamiento permitida (" + cuotaMb + " MB). Espacio usado: " + usadoMb + " MB.");
+        }
+    }
+
+    /**
+     * Ejecuta la actualización de logoUrl del usuario en una transacción de base de datos corta y aislada.
+     */
+    public void guardarLogoUrlEnTransaccion(UUID userId, String urlArchivo) {
+        if (transactionTemplate != null) {
+            transactionTemplate.executeWithoutResult(status -> {
+                UsersEntity u = userRepository.findById(userId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
+                u.setLogoUrl(urlArchivo);
+                userRepository.save(u);
+            });
+        } else {
+            UsersEntity u = userRepository.findById(userId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
+            u.setLogoUrl(urlArchivo);
+            userRepository.save(u);
+        }
     }
 }

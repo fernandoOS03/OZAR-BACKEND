@@ -11,7 +11,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.security.Principal;
 import java.util.UUID;
 
 @RestController
@@ -27,10 +26,8 @@ public class SyncController {
 
     @PostMapping({ ApiRoutes.API_V1 + "/scanner/sync/upload", "/sync/upload" })
     public ResponseEntity<SyncUploadResponseDTO> uploadEscaneosBatch(
-            @RequestBody @Valid SyncUploadRequestDTO request,
-            Principal principal) {
-        String staffDoc = principal != null ? principal.getName() : null;
-        SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request, staffDoc);
+            @RequestBody @Valid SyncUploadRequestDTO request) {
+        SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
         return ResponseEntity.ok(response);
     }
 

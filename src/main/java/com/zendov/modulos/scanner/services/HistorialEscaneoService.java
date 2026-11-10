@@ -89,6 +89,9 @@ public class HistorialEscaneoService {
         return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
             if (participantRepository != null && beneficioRepository != null) {
                 List<ParticipantsEntity> participantes = participantRepository.findAllActiveOrderByCreatedAtAsc();
+                if (participantes.size() > 100) {
+                    participantes = participantes.subList(0, 100);
+                }
                 List<BeneficioEntity> beneficios = beneficioRepository.findByEstadoTrueOrderByOrdenAsc();
                 return armarHistorial(participantes, beneficios);
             }

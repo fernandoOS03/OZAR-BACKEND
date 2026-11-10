@@ -7,7 +7,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -18,6 +17,10 @@ import com.zendov.core.security.guards.TenantOwnershipGuard;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Filtro HTTP que resuelve y valida el tenant del request (TENANT-01, TENANT-03, TENANT-08).
@@ -31,26 +34,39 @@ public class TenantFilter extends OncePerRequestFilter {
     private static final String TENANT_HEADER = "X-Tenant-ID";
     private static final String ERROR_FORBIDDEN_JSON = "{\"error\": \"Tenant inválido o no autorizado\"}";
 
-    private final JdbcTemplate jdbcTemplate;
+    private static final Pattern FOTOCHECKS_EXPORT_PATTERN = Pattern.compile("^/(?:api/v1/eventos|api/tickets/events)/([0-9a-fA-F\\-]{36})/fotochecks/export.*$");
+
     private final TenantMigrationService tenantMigrationService;
     private final TenantOwnershipGuard tenantOwnershipGuard;
     private final TenantMetadataCacheService tenantMetadataCacheService;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public TenantFilter(JdbcTemplate jdbcTemplate,
+    public TenantFilter(
             @Lazy TenantMigrationService tenantMigrationService,
             @Lazy TenantOwnershipGuard tenantOwnershipGuard,
             @Lazy TenantMetadataCacheService tenantMetadataCacheService) {
-        this.jdbcTemplate = jdbcTemplate;
-        this.tenantMigrationService = tenantMigrationService;
-        this.tenantOwnershipGuard = tenantOwnershipGuard;
-        this.tenantMetadataCacheService = tenantMetadataCacheService;
+        this.tenantMigrationService = Objects.requireNonNull(tenantMigrationService, "tenantMigrationService no puede ser null");
+        this.tenantOwnershipGuard = Objects.requireNonNull(tenantOwnershipGuard, "tenantOwnershipGuard no puede ser null");
+        this.tenantMetadataCacheService = Objects.requireNonNull(tenantMetadataCacheService, "tenantMetadataCacheService no puede ser null");
     }
 
-    public TenantFilter(JdbcTemplate jdbcTemplate,
+    public TenantFilter(
+            org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
             TenantMigrationService tenantMigrationService,
             TenantOwnershipGuard tenantOwnershipGuard) {
-        this(jdbcTemplate, tenantMigrationService, tenantOwnershipGuard, null);
+        this.tenantMigrationService = tenantMigrationService;
+        this.tenantOwnershipGuard = tenantOwnershipGuard != null ? tenantOwnershipGuard : (jdbcTemplate != null ? new TenantOwnershipGuard(jdbcTemplate) : null);
+        this.tenantMetadataCacheService = jdbcTemplate != null ? new TenantMetadataCacheService(jdbcTemplate) : null;
+    }
+
+    public TenantFilter(
+            org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
+            TenantMigrationService tenantMigrationService,
+            TenantOwnershipGuard tenantOwnershipGuard,
+            TenantMetadataCacheService tenantMetadataCacheService) {
+        this.tenantMigrationService = tenantMigrationService;
+        this.tenantOwnershipGuard = tenantOwnershipGuard;
+        this.tenantMetadataCacheService = tenantMetadataCacheService != null ? tenantMetadataCacheService : (jdbcTemplate != null ? new TenantMetadataCacheService(jdbcTemplate) : null);
     }
 
     @Override
@@ -88,13 +104,6 @@ public class TenantFilter extends OncePerRequestFilter {
 
         String resolvedTenantId = null;
         if (hasTenantHeader) {
-            // El alta pública no pasa por TenantOwnershipGuard. Reconsultamos el estado
-            // activo para impedir que el cache admita registros tras desactivar el evento.
-            if (isPublicRegistrationOrFormPath(uri, method)) {
-                if (tenantMetadataCacheService != null) {
-                    tenantMetadataCacheService.evictByTenant(rawTenant.trim());
-                }
-            }
             resolvedTenantId = resolveTenantWithoutJpa(rawTenant);
         }
 
@@ -198,6 +207,10 @@ public class TenantFilter extends OncePerRequestFilter {
         if (tenantHeader != null && !tenantHeader.isBlank()) {
             return tenantHeader.trim();
         }
+        Matcher fotocheckMatcher = FOTOCHECKS_EXPORT_PATTERN.matcher(request.getRequestURI());
+        if (fotocheckMatcher.matches()) {
+            return fotocheckMatcher.group(1);
+        }
         String paramEvento = request.getParameter("evento");
         if (paramEvento != null && !paramEvento.isBlank()) {
             return paramEvento.trim();
@@ -219,21 +232,15 @@ public class TenantFilter extends OncePerRequestFilter {
     public void evict(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) return;
         String key = tenantId.trim();
-        if (tenantMetadataCacheService != null) {
-            tenantMetadataCacheService.evictByTenant(key);
-        }
-        if (tenantOwnershipGuard != null) {
-            tenantOwnershipGuard.evictByTenant(key);
-        }
+        tenantMetadataCacheService.evictByTenant(key);
+        tenantOwnershipGuard.evictByTenant(key);
+        tenantMigrationService.evictTenant(key);
     }
 
     public void evictAll() {
-        if (tenantMetadataCacheService != null) {
-            tenantMetadataCacheService.evictAll();
-        }
-        if (tenantOwnershipGuard != null) {
-            tenantOwnershipGuard.evictAll();
-        }
+        tenantMetadataCacheService.evictAll();
+        tenantOwnershipGuard.evictAll();
+        tenantMigrationService.evictAll();
     }
 
     public String resolveTenantWithoutJpa(String tenantHeader) {
@@ -242,56 +249,31 @@ public class TenantFilter extends OncePerRequestFilter {
         }
 
         String cleanHeader = tenantHeader.trim();
-
-        if (tenantMetadataCacheService != null) {
-            return tenantMetadataCacheService.getTenantMetadata(cleanHeader)
-                    .filter(TenantMetadataCacheService.TenantMetadata::activo)
-                    .map(TenantMetadataCacheService.TenantMetadata::schemaName)
-                    .orElse(null);
-        }
-
-        String slugFallback = null;
-        if (cleanHeader.startsWith("evt_")) {
-            slugFallback = cleanHeader.substring(4).replace('_', '-');
-        }
-
-        String sql = """
-                    SELECT tenant_id FROM public.eventos
-                    WHERE (tenant_id = ? OR CAST(id AS text) = ? OR slug = ? OR slug = ?)
-                      AND activo = true
-                    ORDER BY activo DESC
-                    LIMIT 1
-                """;
-
-        List<String> results = jdbcTemplate.query(
-                sql,
-                (rs, rowNum) -> rs.getString("tenant_id"),
-                cleanHeader, cleanHeader, cleanHeader, slugFallback != null ? slugFallback : cleanHeader);
-
-        return !results.isEmpty() ? results.get(0) : null;
+        return tenantMetadataCacheService.getTenantMetadata(cleanHeader)
+                .filter(TenantMetadataCacheService.TenantMetadata::activo)
+                .map(TenantMetadataCacheService.TenantMetadata::schemaName)
+                .orElse(null);
     }
 
+    // C-02: Lista cerrada de (metodo, ruta)
+    private static final Set<String> PUBLICAS = Set.of(
+            "POST /api/v1/participantes",
+            "GET /api/v1/formularios/campos",
+            "POST /api/v1/scanner/auth",
+            "POST /api/v1/participantes/viaje/verificar",
+            "POST /api/v1/viajes/verificar",
+            "POST /api/v1/viaje/verificar");
+
+    private static final Pattern PATCH_VIAJE = Pattern.compile("^/api/v1/(viajes|viaje|participantes/viaje)/[0-9a-fA-F\\-]{36}$");
+    private static final Pattern FORMULARIO_SLUG = Pattern.compile("^/api/v1/eventos/slug/[^/]+/formulario$");
+
     private boolean isPublicRegistrationOrFormPath(String uri, String method) {
-        if (uri == null) return false;
-        if ("POST".equalsIgnoreCase(method) && uri.equals("/api/v1/participantes")) {
-            return true;
+        if (uri == null || method == null) {
+            return false;
         }
-        if ("GET".equalsIgnoreCase(method) && uri.equals("/api/v1/formularios/campos")) {
-            return true;
-        }
-        if ("POST".equalsIgnoreCase(method) && uri.equals("/api/v1/scanner/auth")) {
-            return true;
-        }
-        if (uri.startsWith("/api/v1/eventos/slug/") && uri.endsWith("/formulario")) {
-            return true;
-        }
-        if (uri.startsWith("/api/v1/participantes/viaje") || uri.startsWith("/api/v1/viajes/verificar") || uri.startsWith("/api/v1/viaje/verificar")) {
-            return true;
-        }
-        if ((uri.startsWith("/api/v1/viajes/") || uri.startsWith("/api/v1/viaje/")) && "PATCH".equalsIgnoreCase(method)) {
-            return true;
-        }
-        return false;
+        return PUBLICAS.contains(method.toUpperCase() + " " + uri)
+                || ("PATCH".equalsIgnoreCase(method) && PATCH_VIAJE.matcher(uri).matches())
+                || ("GET".equalsIgnoreCase(method) && FORMULARIO_SLUG.matcher(uri).matches());
     }
 
     private boolean isTenantScopedPath(String uri) {
@@ -303,6 +285,9 @@ public class TenantFilter extends OncePerRequestFilter {
     }
 
     private boolean isGlobalPublicPath(String uri) {
+        if (uri != null && uri.contains("/fotochecks/export")) {
+            return false;
+        }
         return uri.startsWith("/api/v1/eventos")
                 || uri.startsWith("/api/v1/admin/eventos")
                 || uri.startsWith("/api/v1/usuarios")

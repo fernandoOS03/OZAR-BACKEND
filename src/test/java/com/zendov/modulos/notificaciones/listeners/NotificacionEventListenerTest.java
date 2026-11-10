@@ -183,4 +183,56 @@ class NotificacionEventListenerTest {
 
         verify(plantillaNotificacionService).resolverYEnviar(TipoDisparadorEnum.CONFIRMACION_PAGO, participante, evento);
     }
+
+    @Test
+    void anotacionesAsyncVerificanExecutorPropioEnTodosLosListeners() throws Exception {
+        var m1 = NotificacionEventListener.class.getMethod("handleParticipanteConfirmado", ParticipanteConfirmadoEvent.class);
+        var m2 = NotificacionEventListener.class.getMethod("handleParticipanteRegistrado", ParticipanteRegistradoEvent.class);
+        var m3 = NotificacionEventListener.class.getMethod("handleCorreoDisparador", CorreoDisparadorEvent.class);
+
+        org.springframework.scheduling.annotation.Async a1 = m1.getAnnotation(org.springframework.scheduling.annotation.Async.class);
+        org.springframework.scheduling.annotation.Async a2 = m2.getAnnotation(org.springframework.scheduling.annotation.Async.class);
+        org.springframework.scheduling.annotation.Async a3 = m3.getAnnotation(org.springframework.scheduling.annotation.Async.class);
+
+        org.junit.jupiter.api.Assertions.assertNotNull(a1);
+        org.junit.jupiter.api.Assertions.assertEquals("notificacionesExecutor", a1.value());
+
+        org.junit.jupiter.api.Assertions.assertNotNull(a2);
+        org.junit.jupiter.api.Assertions.assertEquals("notificacionesExecutor", a2.value());
+
+        org.junit.jupiter.api.Assertions.assertNotNull(a3);
+        org.junit.jupiter.api.Assertions.assertEquals("notificacionesExecutor", a3.value());
+    }
+
+    @Test
+    void handleParticipanteRegistradoCapturaExcepcionesSinRelanzar() {
+        UUID participanteId = UUID.randomUUID();
+        UUID eventoId = UUID.randomUUID();
+        EventoEntity evento = new EventoEntity();
+        evento.setId(eventoId);
+        evento.setTenantId(TENANT);
+
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        org.mockito.Mockito.doThrow(new RuntimeException("Fallo en BD")).when(tenantRunner).runInTenantContext(anyString(), any(Runnable.class));
+
+        ParticipanteRegistradoEvent event = new ParticipanteRegistradoEvent(this, participanteId, null, eventoId);
+
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> listener.handleParticipanteRegistrado(event));
+    }
+
+    @Test
+    void handleCorreoDisparadorCapturaExcepcionesSinRelanzar() {
+        UUID participanteId = UUID.randomUUID();
+        UUID eventoId = UUID.randomUUID();
+        EventoEntity evento = new EventoEntity();
+        evento.setId(eventoId);
+        evento.setTenantId(TENANT);
+
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        org.mockito.Mockito.doThrow(new RuntimeException("Fallo en BD")).when(tenantRunner).runInTenantContext(anyString(), any(Runnable.class));
+
+        CorreoDisparadorEvent event = new CorreoDisparadorEvent(this, TipoDisparadorEnum.CONFIRMACION_PAGO, participanteId, eventoId);
+
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> listener.handleCorreoDisparador(event));
+    }
 }

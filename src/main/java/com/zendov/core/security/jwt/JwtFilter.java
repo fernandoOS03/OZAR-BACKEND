@@ -22,8 +22,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Filtro JWT responsable de extraer y validar credenciales de autorización (AUTH-04, AUTH-06, AUTH-09).
- * Valida la firma del token, claims de emisor/audiencia, denylist de revocación y asigna authorities.
+ * Filtro JWT responsable de extraer y validar credenciales de autorización (AUTH-04, AUTH-06, AUTH-09, M-16, B-01).
+ * Valida la firma del token, claims de emisor/audiencia, denylist de revocación, versión de token y asigna authorities.
+ * Ante tokens expirados, revocados o inválidos deja el contexto anónimo para que Spring Security permita rutas públicas (B-01)
+ * o aplique 401 mediante AuthenticationEntryPoint en rutas protegidas.
  */
 @Slf4j
 @Component
@@ -35,6 +37,12 @@ public class JwtFilter extends OncePerRequestFilter {
     @Autowired
     private JwtDenylistService jwtDenylistService;
 
+    @Autowired(required = false)
+    private UserSessionService userSessionService;
+
+    @org.springframework.beans.factory.annotation.Value("${app.cookie.name:${COOKIE_NAME:zendov_token}}")
+    private String cookieName = "zendov_token";
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
@@ -44,8 +52,9 @@ public class JwtFilter extends OncePerRequestFilter {
         if (encabezadoAutorizacion != null && encabezadoAutorizacion.startsWith("Bearer ")) {
             token = encabezadoAutorizacion.substring(7).trim();
         } else if (request.getCookies() != null) {
+            String resolvedCookieName = (cookieName != null && !cookieName.isBlank()) ? cookieName : "zendov_token";
             for (jakarta.servlet.http.Cookie cookie : request.getCookies()) {
-                if ("zendov_token".equals(cookie.getName())) {
+                if (resolvedCookieName.equals(cookie.getName())) {
                     token = cookie.getValue();
                     break;
                 }
@@ -61,11 +70,11 @@ public class JwtFilter extends OncePerRequestFilter {
             Claims datos = jwtUtil.obtenerDatos(token);
             String jti = datos.getId();
 
-            // 1. Verificación de revocación en denylist (AUTH-06)
+            // 1. Verificación de revocación en denylist (AUTH-06, M-16, B-01)
             if (jti != null && jwtDenylistService.isRevoked(jti)) {
                 log.warn("[JwtFilter] Acceso denegado: Token revocado jti={}", jti);
                 SecurityContextHolder.clearContext();
-                sendUnauthorizedResponse(response);
+                filterChain.doFilter(request, response);
                 return;
             }
 
@@ -130,6 +139,15 @@ public class JwtFilter extends OncePerRequestFilter {
                         }
                     }
 
+                    // 2. Control de versión de token por cambio de credenciales (M-16)
+                    Integer tv = datos.get("tv", Integer.class);
+                    if (userSessionService != null && usuarioId != null && !userSessionService.isTokenVersionValid(usuarioId, tv)) {
+                        log.warn("[JwtFilter] Acceso denegado: Versión de token obsoleta para userId={}", usuarioId);
+                        SecurityContextHolder.clearContext();
+                        filterChain.doFilter(request, response);
+                        return;
+                    }
+
                     CustomUserDetails detallesUsuario = new CustomUserDetails(
                             usuarioId,
                             sub,
@@ -145,11 +163,11 @@ public class JwtFilter extends OncePerRequestFilter {
             SecurityContextHolder.clearContext();
             sendServiceUnavailableResponse(response);
             return;
-        } catch (JwtException e) {
-            // Registro WARN sin imprimir el token recibido (AUTH-09)
+        } catch (JwtException | IllegalArgumentException e) {
+            // Registro WARN sin imprimir el token recibido (AUTH-09, B-01)
             log.warn("[JwtFilter] Fallo en la validación o firma del token JWT: {}", e.getMessage());
             SecurityContextHolder.clearContext();
-            sendUnauthorizedResponse(response);
+            filterChain.doFilter(request, response);
             return;
         } catch (Exception e) {
             if (isDatabaseException(e)) {
@@ -160,18 +178,12 @@ public class JwtFilter extends OncePerRequestFilter {
             } else {
                 log.warn("[JwtFilter] Error no esperado procesando el token JWT: {}", e.getMessage());
                 SecurityContextHolder.clearContext();
-                sendUnauthorizedResponse(response);
+                filterChain.doFilter(request, response);
                 return;
             }
         }
 
         filterChain.doFilter(request, response);
-    }
-
-    private void sendUnauthorizedResponse(HttpServletResponse response) throws IOException {
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write("{\"status\":401,\"code\":\"SESSION_EXPIRED\",\"message\":\"Tu sesión ha expirado o es inválida. Inicia sesión nuevamente.\"}");
     }
 
     private void sendServiceUnavailableResponse(HttpServletResponse response) throws IOException {

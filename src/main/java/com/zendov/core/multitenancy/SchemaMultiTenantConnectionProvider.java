@@ -1,5 +1,6 @@
 package com.zendov.core.multitenancy;
 
+import com.zaxxer.hikari.HikariDataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.engine.jdbc.connections.spi.MultiTenantConnectionProvider;
 import org.springframework.stereotype.Component;
@@ -11,9 +12,9 @@ import java.sql.Statement;
 import java.util.regex.Pattern;
 
 /**
- * Proveedor de conexiones multi-tenant por esquemas (TENANT-02, TENANT-07, TENANT-08).
- * Configura 'SET search_path TO "<safeTenant>", public;' al adquirir y 'RESET search_path;' al liberar,
- * abortando físicamente la conexión ante cualquier fallo de rollback o reset para evitar contaminación
+ * Proveedor de conexiones multi-tenant por esquemas (TENANT-02, TENANT-07, TENANT-08, M-02).
+ * Configura 'SET search_path TO "<safeTenant>", public;' al adquirir y 'SET search_path TO public' al liberar,
+ * evictando o abortando físicamente la conexión ante cualquier fallo de reset para evitar contaminación
  * del pool de conexiones HikariCP.
  */
 @Slf4j
@@ -82,7 +83,22 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
 
     @Override
     public void releaseConnection(String tenantIdentifier, Connection connection) throws SQLException {
-        if (connection != null) {
+        if (connection == null) {
+            return;
+        }
+
+        try {
+            if (!connection.isClosed()) {
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("SET search_path TO public");
+                } catch (SQLException e) {
+                    log.error("[MultiTenancy] No se pudo restablecer search_path; descartando conexión contaminada", e);
+                    evictOrAbortConnection(connection);
+                }
+            }
+        } catch (SQLException e) {
+            log.warn("[MultiTenancy] Error verificando estado de la conexión JDBC: {}", e.getMessage());
+        } finally {
             try {
                 if (!connection.isClosed()) {
                     connection.close();
@@ -90,6 +106,29 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
             } catch (SQLException e) {
                 log.warn("[MultiTenancy] Error cerrando conexión JDBC: {}", e.getMessage());
             }
+        }
+    }
+
+    private void evictOrAbortConnection(Connection connection) {
+        try {
+            if (dataSource instanceof HikariDataSource hikariDs) {
+                hikariDs.evictConnection(connection);
+                return;
+            }
+            if (dataSource.isWrapperFor(HikariDataSource.class)) {
+                HikariDataSource unwrapped = dataSource.unwrap(HikariDataSource.class);
+                unwrapped.evictConnection(connection);
+                return;
+            }
+        } catch (Throwable t) {
+            log.warn("[MultiTenancy] No fue posible evictar conexión en HikariDataSource: {}", t.getMessage());
+        }
+
+        // Fallback robusto en caso de que el DataSource no sea Hikari o falle el unwrap
+        try {
+            connection.abort(Runnable::run);
+        } catch (Throwable abortEx) {
+            log.error("[MultiTenancy] Error al abortar físicamente la conexión: {}", abortEx.getMessage());
         }
     }
 
