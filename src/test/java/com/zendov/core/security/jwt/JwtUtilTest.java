@@ -35,8 +35,7 @@ class JwtUtilTest {
 
         String token = jwtUtil.generarToken("test-user-id");
         assertNotNull(token);
-        assertTrue(jwtUtil.validarToken(token, "test-user-id"));
-        assertFalse(jwtUtil.validarToken(token, "otro-user-id"));
+        assertEquals("test-user-id", jwtUtil.obtenerSubject(token));
 
         Claims claims = jwtUtil.obtenerDatos(token);
         assertEquals("test-user-id", claims.getSubject());
@@ -81,7 +80,7 @@ class JwtUtilTest {
     void testInitRetrocompatibilidadConClaveSecreta() {
         ReflectionTestUtils.setField(jwtUtil, "CLAVE_SECRETA", CLAVE_VALIDA_BASE64);
         assertDoesNotThrow(() -> jwtUtil.init());
-        assertTrue(jwtUtil.validarToken(jwtUtil.generarToken("user-compat"), "user-compat"));
+        assertEquals("user-compat", jwtUtil.obtenerSubject(jwtUtil.generarToken("user-compat")));
     }
 
     @Test

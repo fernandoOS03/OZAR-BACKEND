@@ -99,13 +99,4 @@ public class JwtUtil {
                 .parseSignedClaims(token)
                 .getPayload();
     }
-
-    public boolean validarToken(String token, String sub) {
-        try {
-            Claims claims = obtenerDatos(token);
-            return claims.getSubject().equals(sub);
-        } catch (JwtException | IllegalArgumentException e) {
-            return false;
-        }
-    }
 }
