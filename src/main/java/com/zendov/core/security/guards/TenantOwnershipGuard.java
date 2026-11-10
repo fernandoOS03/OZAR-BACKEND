@@ -31,11 +31,7 @@ public class TenantOwnershipGuard {
             UUID id,
             String tenantId,
             UUID organizadorId,
-            boolean activo,
-            long timestamp) {
-        public boolean isExpired() {
-            return false;
-        }
+            boolean activo) {
     }
 
     @Autowired
@@ -162,7 +158,7 @@ public class TenantOwnershipGuard {
             return null;
         }
         return tenantMetadataCacheService.getTenantMetadata(tenantId)
-                .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo(), System.currentTimeMillis()))
+                .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo()))
                 .orElse(null);
     }
 
@@ -171,7 +167,7 @@ public class TenantOwnershipGuard {
             return null;
         }
         return tenantMetadataCacheService.getTenantMetadata(eventoId.toString())
-                .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo(), System.currentTimeMillis()))
+                .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo()))
                 .orElse(null);
     }
 

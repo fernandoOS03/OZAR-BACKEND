@@ -178,7 +178,7 @@ class TenantOwnershipGuardTest {
         TenantOwnershipGuard standaloneGuard = new TenantOwnershipGuard(jdbcTemplate, null);
 
         TenantOwnershipGuard.EventMetadata dummy = new TenantOwnershipGuard.EventMetadata(
-                eventoId, TENANT_ID, ownerId, true, System.currentTimeMillis()
+                eventoId, TENANT_ID, ownerId, true
         );
         when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(), any()))
                 .thenReturn(dummy);

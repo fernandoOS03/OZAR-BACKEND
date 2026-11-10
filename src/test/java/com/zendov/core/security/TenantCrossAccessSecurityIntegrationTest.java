@@ -172,9 +172,9 @@ class TenantCrossAccessSecurityIntegrationTest {
                     Object key = args.length > 2 ? args[2] : null;
 
                     if (eventoAId.equals(key) || tenantA.equalsIgnoreCase(String.valueOf(key))) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoAId, tenantA, userAId, true, System.currentTimeMillis());
+                        return new TenantOwnershipGuard.EventMetadata(eventoAId, tenantA, userAId, true);
                     } else if (eventoBId.equals(key) || tenantB.equalsIgnoreCase(String.valueOf(key))) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoBId, tenantB, userBId, true, System.currentTimeMillis());
+                        return new TenantOwnershipGuard.EventMetadata(eventoBId, tenantB, userBId, true);
                     }
                     throw new org.springframework.dao.EmptyResultDataAccessException(1);
                 });
@@ -183,9 +183,9 @@ class TenantCrossAccessSecurityIntegrationTest {
                 .thenAnswer(invocation -> {
                     UUID key = invocation.getArgument(2);
                     if (eventoAId.equals(key)) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoAId, tenantA, userAId, true, System.currentTimeMillis());
+                        return new TenantOwnershipGuard.EventMetadata(eventoAId, tenantA, userAId, true);
                     } else if (eventoBId.equals(key)) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoBId, tenantB, userBId, true, System.currentTimeMillis());
+                        return new TenantOwnershipGuard.EventMetadata(eventoBId, tenantB, userBId, true);
                     }
                     throw new org.springframework.dao.EmptyResultDataAccessException(1);
                 });
@@ -194,9 +194,9 @@ class TenantCrossAccessSecurityIntegrationTest {
                 .thenAnswer(invocation -> {
                     String key = invocation.getArgument(2);
                     if (tenantA.equalsIgnoreCase(key)) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoAId, tenantA, userAId, true, System.currentTimeMillis());
+                        return new TenantOwnershipGuard.EventMetadata(eventoAId, tenantA, userAId, true);
                     } else if (tenantB.equalsIgnoreCase(key)) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoBId, tenantB, userBId, true, System.currentTimeMillis());
+                        return new TenantOwnershipGuard.EventMetadata(eventoBId, tenantB, userBId, true);
                     }
                     throw new org.springframework.dao.EmptyResultDataAccessException(1);
                 });

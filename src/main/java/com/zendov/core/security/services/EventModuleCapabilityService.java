@@ -48,36 +48,6 @@ public class EventModuleCapabilityService {
         this(null, eventoRepository, null);
     }
 
-    public record CachedModuleConfig(
-            UUID eventoId,
-            String tenantId,
-            boolean pagosActivo,
-            boolean viajesActivo,
-            boolean hotelesActivo,
-            boolean gruposActivo,
-            boolean fotochecksActivo,
-            boolean boletosActivo,
-            boolean notificacionesActivo,
-            long timestamp) {
-        public boolean isExpired(long ttlMs) {
-            return false;
-        }
-
-        public boolean isModuleEnabled(ModuloEnum modulo) {
-            if (modulo == null)
-                return false;
-            return switch (modulo) {
-                case PAGOS -> pagosActivo;
-                case GRUPOS -> gruposActivo;
-                case HOSPEDAJE -> hotelesActivo;
-                case VIAJES -> viajesActivo;
-                case BOLETOS -> boletosActivo;
-                case CORREOS, NOTIFICACIONES -> notificacionesActivo;
-                case FOTOCHECKS -> fotochecksActivo;
-            };
-        }
-    }
-
     /**
      * Invalida la caché asociada a un evento por su ID delegando en TenantMetadataCacheService.
      */
