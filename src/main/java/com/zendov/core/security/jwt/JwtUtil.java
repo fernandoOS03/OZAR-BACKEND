@@ -99,4 +99,8 @@ public class JwtUtil {
                 .parseSignedClaims(token)
                 .getPayload();
     }
+
+    public String obtenerSubject(String token) {
+        return obtenerDatos(token).getSubject();
+    }
 }
