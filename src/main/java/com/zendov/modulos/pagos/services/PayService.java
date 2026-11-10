@@ -79,11 +79,6 @@ public class PayService {
     private final com.zendov.modulos.reportes.services.ReportesService reportesService;
     private final CanalPagoService canalPagoService;
 
-    @Cacheable(value = CacheConfig.TENANT_TARIFAS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
-    public List<TarifaConfigEntity> obtenerTarifasTenant() {
-        return tarifaConfigRepository.findAll();
-    }
-
     @Transactional(readOnly = true)
     public Page<CuentaCobroResumenDTO> listarCuentas(EstadoPagoEnum estadoPago, String search, Pageable pageable) {
         return listarCuentas(estadoPago, null, search, pageable);
@@ -97,9 +92,7 @@ public class PayService {
                 ? org.springframework.data.domain.PageRequest.of(pageable.getPageNumber(), pageable.getPageSize())
                 : org.springframework.data.domain.PageRequest.of(0, 20);
 
-        List<TarifaConfigEntity> todasTarifas = (tarifaConfigService != null)
-                ? tarifaConfigService.obtenerTarifasTenant()
-                : obtenerTarifasTenant();
+        List<TarifaConfigEntity> todasTarifas = tarifaConfigService.obtenerTarifasTenant();
         Map<String, Map<String, BigDecimal>> preciosPorTarifa = new HashMap<>();
         Map<String, BigDecimal> preciosBase = new HashMap<>();
 
@@ -535,46 +528,27 @@ public class PayService {
                 transaccionRepository.buscarMovimientosProyeccion(
                         canalPagoId, tipoCanalStr, estadoStr, inicio, fin, normalizedSearch, effectivePageable);
 
-        List<MovimientoArqueoDTO> contenido;
-        long totalElements;
-        int totalPages;
-        int pageNumber;
-        int pageSize;
-
-        if (pageProy != null) {
-            contenido = pageProy.getContent().stream()
-                    .map(MovimientoArqueoDTO::new)
-                    .toList();
-            totalElements = pageProy.getTotalElements();
-            totalPages = pageProy.getTotalPages();
-            pageNumber = pageProy.getNumber();
-            pageSize = pageProy.getSize();
-        } else {
-            Page<TransaccionEntity> page = transaccionRepository.buscarMovimientos(
-                    canalPagoId, tipoCanalStr, estadoStr, inicio, fin, normalizedSearch, effectivePageable);
-            contenido = (page != null)
-                    ? page.getContent().stream().map(MovimientoArqueoDTO::new).toList()
-                    : List.of();
-            totalElements = page != null ? page.getTotalElements() : 0;
-            totalPages = page != null ? page.getTotalPages() : 0;
-            pageNumber = page != null ? page.getNumber() : 0;
-            pageSize = page != null ? page.getSize() : 20;
-        }
+        List<MovimientoArqueoDTO> contenido = pageProy.getContent().stream()
+                .map(MovimientoArqueoDTO::new)
+                .toList();
+        long totalElements = pageProy.getTotalElements();
+        int totalPages = pageProy.getTotalPages();
+        int pageNumber = pageProy.getNumber();
+        int pageSize = pageProy.getSize();
 
         List<com.zendov.modulos.pagos.repositories.ResumenArqueoAgregadoProjection> agregados =
                 transaccionRepository.obtenerResumenAgregado(
                         canalPagoId, tipoCanalStr, estadoStr, inicio, fin, normalizedSearch);
 
-        ResumenArqueoDTO resumen;
-        if (agregados != null && !agregados.isEmpty()) {
-            long totalTransacciones = 0;
-            long totalAbonosActivos = 0;
-            long totalAnuladas = 0;
-            Map<String, BigDecimal> totalNetoPorMoneda = new HashMap<>();
-            Map<String, BigDecimal> totalPorCanal = new HashMap<>();
-            Map<String, Long> operacionesPorCanal = new HashMap<>();
-            Map<String, Map<String, BigDecimal>> totalPorCanalYMoneda = new HashMap<>();
+        long totalTransacciones = 0;
+        long totalAbonosActivos = 0;
+        long totalAnuladas = 0;
+        Map<String, BigDecimal> totalNetoPorMoneda = new HashMap<>();
+        Map<String, BigDecimal> totalPorCanal = new HashMap<>();
+        Map<String, Long> operacionesPorCanal = new HashMap<>();
+        Map<String, Map<String, BigDecimal>> totalPorCanalYMoneda = new HashMap<>();
 
+        if (agregados != null) {
             for (com.zendov.modulos.pagos.repositories.ResumenArqueoAgregadoProjection agg : agregados) {
                 long cant = agg.getCantidad() != null ? agg.getCantidad() : 0L;
                 totalTransacciones += cant;
@@ -604,67 +578,17 @@ public class PayService {
                             .merge(moneda, signo, BigDecimal::add);
                 }
             }
-            resumen = new ResumenArqueoDTO(
-                    totalTransacciones,
-                    totalAbonosActivos,
-                    totalAnuladas,
-                    totalNetoPorMoneda,
-                    totalPorCanal,
-                    operacionesPorCanal,
-                    totalPorCanalYMoneda
-            );
-        } else {
-            List<TransaccionEntity> todos = transaccionRepository.buscarTodosMovimientos(
-                    canalPagoId, tipoCanalStr, estadoStr, inicio, fin, normalizedSearch);
-            if (todos == null) todos = List.of();
-
-            long totalTransacciones = todos.size();
-            long totalAbonosActivos = 0;
-            long totalAnuladas = 0;
-            Map<String, BigDecimal> totalNetoPorMoneda = new HashMap<>();
-            Map<String, BigDecimal> totalPorCanal = new HashMap<>();
-            Map<String, Long> operacionesPorCanal = new HashMap<>();
-            Map<String, Map<String, BigDecimal>> totalPorCanalYMoneda = new HashMap<>();
-
-            for (TransaccionEntity t : todos) {
-                if (t.getEstado() == EstadoTransaccionEnum.ANULADA) {
-                    totalAnuladas++;
-                } else if (t.getEstado() == EstadoTransaccionEnum.ACTIVA) {
-                    if (t.getTipo() == TipoTransaccionEnum.ABONO) {
-                        totalAbonosActivos++;
-                    }
-                    String moneda = t.getCodigoMoneda();
-                    if (moneda == null || moneda.isBlank()) {
-                        moneda = (t.getAccountPay() != null && t.getAccountPay().getCodigoMoneda() != null)
-                                ? t.getAccountPay().getCodigoMoneda().name()
-                                : "PEN";
-                    }
-                    BigDecimal monto = t.getMonto() != null ? t.getMonto() : BigDecimal.ZERO;
-                    BigDecimal signo = (t.getTipo() == TipoTransaccionEnum.DEVOLUCION) ? monto.negate() : monto;
-
-                    totalNetoPorMoneda.merge(moneda, signo, BigDecimal::add);
-
-                    String canal = (t.getCanalPago() != null && t.getCanalPago().getNombre() != null)
-                            ? t.getCanalPago().getNombre()
-                            : "Sin canal";
-                    totalPorCanal.merge(canal, signo, BigDecimal::add);
-                    operacionesPorCanal.merge(canal, 1L, Long::sum);
-
-                    totalPorCanalYMoneda
-                            .computeIfAbsent(canal, k -> new HashMap<>())
-                            .merge(moneda, signo, BigDecimal::add);
-                }
-            }
-            resumen = new ResumenArqueoDTO(
-                    totalTransacciones,
-                    totalAbonosActivos,
-                    totalAnuladas,
-                    totalNetoPorMoneda,
-                    totalPorCanal,
-                    operacionesPorCanal,
-                    totalPorCanalYMoneda
-            );
         }
+
+        ResumenArqueoDTO resumen = new ResumenArqueoDTO(
+                totalTransacciones,
+                totalAbonosActivos,
+                totalAnuladas,
+                totalNetoPorMoneda,
+                totalPorCanal,
+                operacionesPorCanal,
+                totalPorCanalYMoneda
+        );
 
         return new PaginaMovimientosArqueoDTO(
                 contenido,

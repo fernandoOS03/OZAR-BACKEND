@@ -538,13 +538,52 @@ class PayServiceTest {
         t3.setEstado(EstadoTransaccionEnum.ANULADA);
         t3.setFechaRegistro(LocalDateTime.now());
 
-        List<TransaccionEntity> todos = List.of(t1, t2, t3);
-        List<TransaccionEntity> pageContent = List.of(t1, t2);
+        com.zendov.modulos.pagos.repositories.ResumenArqueoAgregadoProjection agg1 =
+                mock(com.zendov.modulos.pagos.repositories.ResumenArqueoAgregadoProjection.class);
+        when(agg1.getCantidad()).thenReturn(1L);
+        when(agg1.getEstado()).thenReturn(EstadoTransaccionEnum.ACTIVA);
+        when(agg1.getTipo()).thenReturn(TipoTransaccionEnum.ABONO);
+        when(agg1.getCodigoMoneda()).thenReturn("PEN");
+        when(agg1.getTotalMonto()).thenReturn(new BigDecimal("100.00"));
+        when(agg1.getNombreCanal()).thenReturn("BCP Soles");
 
-        when(transaccionRepository.buscarMovimientos(any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(new PageImpl<>(pageContent, PageRequest.of(0, 20), 2));
-        when(transaccionRepository.buscarTodosMovimientos(any(), any(), any(), any(), any(), any()))
-                .thenReturn(todos);
+        com.zendov.modulos.pagos.repositories.ResumenArqueoAgregadoProjection agg2 =
+                mock(com.zendov.modulos.pagos.repositories.ResumenArqueoAgregadoProjection.class);
+        when(agg2.getCantidad()).thenReturn(1L);
+        when(agg2.getEstado()).thenReturn(EstadoTransaccionEnum.ACTIVA);
+        when(agg2.getTipo()).thenReturn(TipoTransaccionEnum.ABONO);
+        when(agg2.getCodigoMoneda()).thenReturn("USD");
+        when(agg2.getTotalMonto()).thenReturn(new BigDecimal("50.00"));
+        when(agg2.getNombreCanal()).thenReturn("Sin canal");
+
+        com.zendov.modulos.pagos.repositories.ResumenArqueoAgregadoProjection agg3 =
+                mock(com.zendov.modulos.pagos.repositories.ResumenArqueoAgregadoProjection.class);
+        when(agg3.getCantidad()).thenReturn(1L);
+        when(agg3.getEstado()).thenReturn(EstadoTransaccionEnum.ANULADA);
+
+        when(transaccionRepository.obtenerResumenAgregado(any(), any(), any(), any(), any(), any()))
+                .thenReturn(List.of(agg1, agg2, agg3));
+
+        com.zendov.modulos.pagos.repositories.MovimientoArqueoProjection proj1 =
+                mock(com.zendov.modulos.pagos.repositories.MovimientoArqueoProjection.class);
+        when(proj1.getId()).thenReturn(t1.getId());
+        when(proj1.getMonto()).thenReturn(t1.getMonto());
+        when(proj1.getCodigoMoneda()).thenReturn(t1.getCodigoMoneda());
+        when(proj1.getTipo()).thenReturn(t1.getTipo());
+        when(proj1.getEstado()).thenReturn(t1.getEstado());
+        when(proj1.getFechaRegistro()).thenReturn(t1.getFechaRegistro());
+
+        com.zendov.modulos.pagos.repositories.MovimientoArqueoProjection proj2 =
+                mock(com.zendov.modulos.pagos.repositories.MovimientoArqueoProjection.class);
+        when(proj2.getId()).thenReturn(t2.getId());
+        when(proj2.getMonto()).thenReturn(t2.getMonto());
+        when(proj2.getCodigoMoneda()).thenReturn(t2.getCodigoMoneda());
+        when(proj2.getTipo()).thenReturn(t2.getTipo());
+        when(proj2.getEstado()).thenReturn(t2.getEstado());
+        when(proj2.getFechaRegistro()).thenReturn(t2.getFechaRegistro());
+
+        when(transaccionRepository.buscarMovimientosProyeccion(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new PageImpl<>(List.of(proj1, proj2), PageRequest.of(0, 20), 2));
 
         PaginaMovimientosArqueoDTO resultado = payService.obtenerMovimientosArqueo(
                 null, null, LocalDate.now().minusDays(1), LocalDate.now(), null, PageRequest.of(0, 20));
