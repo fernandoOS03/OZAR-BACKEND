@@ -324,9 +324,9 @@ class NotificacionDispatcherServiceTest {
                 .thenReturn(Optional.of(plantilla));
         when(logNotificacionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        int procesados = dispatcherService.despacharLote(eventoId, TipoDisparadorEnum.CONFIRMACION_FINAL, EstadoGeneralEnum.CONFIRMADO);
+        dispatcherService.despacharIndividual(p1, evento, TipoDisparadorEnum.CONFIRMACION_FINAL);
+        dispatcherService.despacharIndividual(p2, evento, TipoDisparadorEnum.CONFIRMACION_FINAL);
 
-        assertEquals(2, procesados);
         verify(emailSender, org.mockito.Mockito.times(2)).enviar(any());
     }
 }

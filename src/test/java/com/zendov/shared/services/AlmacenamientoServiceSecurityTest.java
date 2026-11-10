@@ -516,11 +516,6 @@ class AlmacenamientoServiceSecurityTest {
         assertNull(procesarSeguro.getAnnotation(Transactional.class),
                 "procesarSubidaRecursoSeguro no debe tener @Transactional");
 
-        Method procesarCompat = AlmacenamientoService.class.getMethod(
-                "procesarSubidaRecurso", org.springframework.web.multipart.MultipartFile.class, TipoRecurso.class, UUID.class);
-        assertNull(procesarCompat.getAnnotation(Transactional.class),
-                "procesarSubidaRecurso no debe tener @Transactional");
-
         Method subirLogo = AlmacenamientoService.class.getMethod(
                 "subirLogoEmpresa", org.springframework.web.multipart.MultipartFile.class, UUID.class);
         assertNull(subirLogo.getAnnotation(Transactional.class),

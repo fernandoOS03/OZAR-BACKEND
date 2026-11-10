@@ -185,14 +185,6 @@ public class AlmacenamientoService {
     }
 
     /**
-     * Método público para compatibilidad retroactiva, delegando a la subida segura.
-     */
-    public String subirArchivo(MultipartFile archivo, TipoRecurso tipoRecurso) {
-        UUID userId = resolverUserIdAutenticado();
-        return subirArchivoSeguro(archivo, tipoRecurso, userId, null);
-    }
-
-    /**
      * Procesa la subida de un recurso obteniendo siempre la identidad del usuario autenticado
      * desde SecurityHelper, protegiendo contra IDOR (FILE-01).
      *
@@ -255,14 +247,6 @@ public class AlmacenamientoService {
                 tipoRecurso,
                 userId,
                 "Recurso subido exitosamente");
-    }
-
-    /**
-     * Procesa la subida de un recurso. Ignora cualquier usuarioId no auténtico enviado por el cliente.
-     */
-    public RespuestaSubidaRecurso procesarSubidaRecurso(MultipartFile archivo, TipoRecurso tipoRecurso,
-            UUID usuarioIdIgnorado) {
-        return procesarSubidaRecursoSeguro(archivo, tipoRecurso, null);
     }
 
     /**
