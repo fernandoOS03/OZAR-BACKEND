@@ -89,6 +89,8 @@ public class SecurityConfig {
 					// 6. Rutas autorizadas para Staff Scanner (SCOPE_STAFF y SCOPE_USER)
 					auth.requestMatchers(HttpMethod.POST, "/api/v1/scanner/escaneos/**").hasAnyAuthority("SCOPE_STAFF", "SCOPE_USER");
 					auth.requestMatchers("/api/v1/scanner/sync/**", "/sync/**").hasAnyAuthority("SCOPE_STAFF", "SCOPE_USER");
+					auth.requestMatchers(HttpMethod.GET, "/api/v1/scanner/eventos/*/beneficios/activos")
+							.hasAnyAuthority("SCOPE_STAFF", "SCOPE_USER");
 
 					// 7. Rutas restringidas exclusivamente para Usuarios de plataforma (SCOPE_USER)
 					// Tokens STAFF intentando acceder aquí reciben 403 Forbidden
