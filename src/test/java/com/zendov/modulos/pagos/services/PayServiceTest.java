@@ -108,6 +108,9 @@ class PayServiceTest {
     @Mock
     private CanalPagoService canalPagoService;
 
+    @Mock
+    private TarifaConfigService tarifaConfigService;
+
     @InjectMocks
     private PayService payService;
 
@@ -566,7 +569,7 @@ class PayServiceTest {
 
         com.zendov.modulos.pagos.repositories.MovimientoArqueoProjection proj1 =
                 mock(com.zendov.modulos.pagos.repositories.MovimientoArqueoProjection.class);
-        when(proj1.getId()).thenReturn(t1.getId());
+        when(proj1.getTransaccionId()).thenReturn(t1.getId());
         when(proj1.getMonto()).thenReturn(t1.getMonto());
         when(proj1.getCodigoMoneda()).thenReturn(t1.getCodigoMoneda());
         when(proj1.getTipo()).thenReturn(t1.getTipo());
@@ -575,7 +578,7 @@ class PayServiceTest {
 
         com.zendov.modulos.pagos.repositories.MovimientoArqueoProjection proj2 =
                 mock(com.zendov.modulos.pagos.repositories.MovimientoArqueoProjection.class);
-        when(proj2.getId()).thenReturn(t2.getId());
+        when(proj2.getTransaccionId()).thenReturn(t2.getId());
         when(proj2.getMonto()).thenReturn(t2.getMonto());
         when(proj2.getCodigoMoneda()).thenReturn(t2.getCodigoMoneda());
         when(proj2.getTipo()).thenReturn(t2.getTipo());
