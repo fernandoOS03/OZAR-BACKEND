@@ -16,15 +16,7 @@ public interface EventoRepository extends JpaRepository<EventoEntity, UUID> {
 
     Optional<EventoEntity> findBySlug(String slug);
 
-    Optional<EventoEntity> findBySlugAndActivoTrue(String slug);
-
     Optional<EventoEntity> findByTenantId(String tenantId);
-
-    Optional<EventoEntity> findByTenantIdAndActivoTrue(String tenantId);
-
-    Optional<EventoEntity> findByIdAndActivoTrue(UUID id);
-
-    boolean existsByTenantIdAndActivoTrue(String tenantId);
 
     @Query("SELECT DISTINCT e FROM EventoEntity e LEFT JOIN FETCH e.configuration WHERE e.activo = true")
     List<EventoEntity> findByActivoTrueWithConfiguration();
@@ -34,6 +26,4 @@ public interface EventoRepository extends JpaRepository<EventoEntity, UUID> {
 
     @Query("SELECT DISTINCT e FROM EventoEntity e LEFT JOIN FETCH e.configuration WHERE e.id = :id AND e.activo = true")
     Optional<EventoEntity> findByIdAndActivoTrueWithConfiguration(@Param("id") UUID id);
-
-    List<EventoEntity> findByActivoTrue();
 }

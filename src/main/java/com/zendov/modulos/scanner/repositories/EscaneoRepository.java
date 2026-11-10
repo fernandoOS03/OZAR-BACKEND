@@ -16,11 +16,6 @@ import com.zendov.modulos.scanner.entities.EscaneoEntity;
 public interface EscaneoRepository extends JpaRepository<EscaneoEntity, UUID> {
 
     @Query("SELECT e FROM EscaneoEntity e " +
-            "JOIN FETCH e.beneficio b " +
-            "LEFT JOIN FETCH e.staff s")
-    List<EscaneoEntity> findAllWithFetch();
-
-    @Query("SELECT e FROM EscaneoEntity e " +
             "WHERE e.participante.id = :participanteId AND e.beneficio.id = :beneficioId")
     Optional<EscaneoEntity> findByParticipanteIdAndBeneficioId(
             @Param("participanteId") UUID participanteId,

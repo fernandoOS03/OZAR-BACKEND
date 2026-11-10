@@ -19,8 +19,6 @@ public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
     @Query("SELECT DISTINCT g FROM GrupoEntity g LEFT JOIN FETCH g.maestro LEFT JOIN FETCH g.participantes")
     List<GrupoEntity> findAllWithMaestroAndParticipantes();
 
-    List<GrupoEntity> findByGenero(String genero);
-
     @Query("""
             SELECT g FROM GrupoEntity g
             WHERE (g.genero = :genero OR g.genero = 'MIXTO')

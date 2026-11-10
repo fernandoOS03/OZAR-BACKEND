@@ -13,10 +13,6 @@ import java.util.UUID;
 public interface UserRepository extends JpaRepository<UsersEntity, UUID> {
     Optional<UsersEntity> findByEmail(String email);
 
-    boolean existsByEmailIgnoreCase(String email);
-
-    boolean existsByEmailIgnoreCaseAndUserIdNot(String email, UUID userId);
-
     @Query("SELECT u.tokenVersion FROM UsersEntity u WHERE u.userId = :userId")
     Optional<Integer> findTokenVersionByUserId(@Param("userId") UUID userId);
 }

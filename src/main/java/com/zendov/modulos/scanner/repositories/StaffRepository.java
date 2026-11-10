@@ -26,10 +26,4 @@ public interface StaffRepository extends JpaRepository<StaffEntity, UUID> {
     List<StaffEntity> findByEventoId(@Param("eventoId") UUID eventoId);
 
     boolean existsByDocumentoIdentidadAndEventoId(String documentoIdentidad, UUID eventoId);
-
-    Optional<StaffEntity> findByDocumentoIdentidad(String documentoIdentidad);
-
-    List<StaffEntity> findAllByOrderByNombreCompletoAsc();
-
-    boolean existsByDocumentoIdentidad(String documentoIdentidad);
 }

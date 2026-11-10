@@ -15,7 +15,4 @@ public interface TravelInformationRepository extends JpaRepository<TravelInforma
 
     Optional<TravelInformationEntity> findByParticipanteId(UUID id);
 
-    @Query("SELECT t FROM TravelInformationEntity t JOIN FETCH t.participante")
-    List<TravelInformationEntity> findAllWithParticipante();
-
 }

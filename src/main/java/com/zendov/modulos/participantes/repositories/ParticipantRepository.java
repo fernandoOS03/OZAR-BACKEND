@@ -111,9 +111,6 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
 
     Optional<ParticipantsEntity> findById(UUID id);
 
-    @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nombres' = :nombres LIMIT 1", nativeQuery = true)
-    Optional<ParticipantsEntity> findByNombres(@Param("nombres") String nombres);
-
     @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento AND codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
     Optional<ParticipantsEntity> findByNroDocumentoAndCodigoViaje(@Param("nroDocumento") String nroDocumento,
             @Param("codigoViaje") String codigoViaje);
@@ -123,9 +120,6 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
 
     @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
     Optional<ParticipantsEntity> findByCodigoViaje(@Param("codigoViaje") String codigoViaje);
-
-    @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND LOWER(respuestas_dinamicas ->> 'pais') = LOWER(:pais)", nativeQuery = true)
-    List<ParticipantsEntity> findByPaisIgnoreCase(@Param("pais") String pais);
 
     List<ParticipantsEntity> findByEstadoGeneral(EstadoGeneralEnum estadoGeneral);
 
@@ -161,9 +155,6 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
 
     @Query("SELECT p.habitacion.id, COUNT(p) FROM ParticipantsEntity p WHERE p.habitacion IS NOT NULL GROUP BY p.habitacion.id")
     List<Object[]> countParticipantesPorHabitacion();
-
-    @Query("SELECT p.grupo.id, COUNT(p) FROM ParticipantsEntity p WHERE p.grupo IS NOT NULL GROUP BY p.grupo.id")
-    List<Object[]> countParticipantesPorGrupo();
 
     @Query(value = "SELECT p FROM ParticipantsEntity p WHERE p.deletedAt IS NULL ORDER BY p.createdAt ASC")
     List<ParticipantsEntity> findAllActiveOrderByCreatedAtAsc();
