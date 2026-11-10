@@ -66,7 +66,7 @@ public class BoletoService {
             ParticipantRepository participantRepository,
             EventoRepository eventoRepository,
             QrGeneratorService qrGeneratorService) {
-        this(participantRepository, eventoRepository, qrGeneratorService, new SafeAssetUrlValidator(), new TenantOwnershipGuard(new com.zendov.core.multitenancy.TenantMetadataCacheService(null)), 2, 30);
+        this(participantRepository, eventoRepository, qrGeneratorService, new SafeAssetUrlValidator("https://pub-r2.example.com"), new TenantOwnershipGuard(new com.zendov.core.multitenancy.TenantMetadataCacheService(null)), 2, 30);
     }
 
     private static final SpringTemplateEngine BOLETO_TEMPLATE_ENGINE = crearBoletoTemplateEngine();
