@@ -32,6 +32,7 @@ import com.zendov.modulos.scanner.entities.StaffEntity;
 import com.zendov.modulos.scanner.repositories.BeneficioRepository;
 import com.zendov.modulos.scanner.repositories.EscaneoRepository;
 import com.zendov.modulos.scanner.repositories.StaffRepository;
+import com.zendov.shared.enums.EstadoGeneralEnum;
 
 @ExtendWith(MockitoExtension.class)
 class SyncServiceTest {
@@ -351,6 +352,72 @@ class SyncServiceTest {
                         }
                         return true;
                 }));
+        }
+
+        @Test
+        @DisplayName("SCANNER-SYNC: Descarga consolidada (full) expone unicamente participantes con estadoGeneral COMPLETADO")
+        void testDescargarEstadoConsolidadoFullSoloCompletados() {
+                participante.setEstadoGeneral(EstadoGeneralEnum.COMPLETADO);
+
+                when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+                when(participantRepository.findActiveByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum.COMPLETADO))
+                                .thenReturn(List.of(participante));
+                when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(List.of(beneficio));
+                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
+                when(escaneoRepository.countByEstadoTrue()).thenReturn(0L);
+
+                SyncDownloadResponseDTO response = syncService.descargarEstadoConsolidado(eventoId, null);
+
+                assertNotNull(response);
+                assertFalse(response.delta());
+                assertEquals(1, response.participantes().size());
+                assertEquals(participanteId.toString(), response.participantes().get(0).idParticipante());
+                verify(participantRepository).findActiveByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum.COMPLETADO);
+                verify(participantRepository, never()).findAllActiveOrderByCreatedAtAsc();
+        }
+
+        @Test
+        @DisplayName("SCANNER-SYNC: Descarga consolidada (delta) filtra a COMPLETADO tambien al rehidratar por ID")
+        void testDescargarEstadoConsolidadoDeltaFiltraNoCompletados() {
+                participante.setEstadoGeneral(EstadoGeneralEnum.COMPLETADO);
+
+                ParticipantsEntity confirmado = new ParticipantsEntity();
+                confirmado.setId(UUID.randomUUID());
+                confirmado.setRespuestasDinamicas(Map.of("nroDocumento", "87654321"));
+                confirmado.setEstadoGeneral(EstadoGeneralEnum.CONFIRMADO);
+
+                ParticipantsEntity inscrito = new ParticipantsEntity();
+                inscrito.setId(UUID.randomUUID());
+                inscrito.setRespuestasDinamicas(Map.of("nroDocumento", "11223344"));
+                inscrito.setEstadoGeneral(EstadoGeneralEnum.INSCRITO);
+
+                participante.setCreatedAt(LocalDateTime.now().minusMinutes(10));
+                confirmado.setCreatedAt(LocalDateTime.now().minusMinutes(9));
+                inscrito.setCreatedAt(LocalDateTime.now().minusMinutes(8));
+
+                long since = System.currentTimeMillis() - 60_000L;
+
+                when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+                when(participantRepository.findActiveByUpdatedAtAfterAndEstadoGeneralOrderByCreatedAtAsc(
+                                any(LocalDateTime.class), eq(EstadoGeneralEnum.COMPLETADO)))
+                                .thenReturn(List.of(participante));
+                when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(List.of(beneficio));
+                when(beneficioRepository.findByUpdatedAtAfterOrderByOrdenAsc(any(LocalDateTime.class)))
+                                .thenReturn(Collections.emptyList());
+                when(escaneoRepository.findByUpdatedAtAfter(any(LocalDateTime.class)))
+                                .thenReturn(Collections.emptyList());
+                when(participantRepository.findAllById(any())).thenReturn(List.of(participante, confirmado, inscrito));
+                when(escaneoRepository.findByParticipanteIdInAll(any())).thenReturn(Collections.emptyList());
+                when(escaneoRepository.countByEstadoTrue()).thenReturn(0L);
+
+                SyncDownloadResponseDTO response = syncService.descargarEstadoConsolidado(eventoId, since);
+
+                assertNotNull(response);
+                assertTrue(response.delta());
+                assertEquals(1, response.participantes().size());
+                assertEquals(participanteId.toString(), response.participantes().get(0).idParticipante());
+                verify(participantRepository, never()).findAllActiveOrderByCreatedAtAsc();
+                verify(participantRepository, never()).findByUpdatedAtAfterOrderByCreatedAtAsc(any());
         }
 
         @Test

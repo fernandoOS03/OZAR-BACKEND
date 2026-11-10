@@ -15,6 +15,7 @@ import com.zendov.modulos.scanner.entities.StaffEntity;
 import com.zendov.modulos.scanner.repositories.BeneficioRepository;
 import com.zendov.modulos.scanner.repositories.EscaneoRepository;
 import com.zendov.modulos.scanner.repositories.StaffRepository;
+import com.zendov.shared.enums.EstadoGeneralEnum;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
@@ -349,6 +350,7 @@ public class SyncService {
 
     /**
      * Descarga el estado de acreditación consolidado del servidor para un evento.
+     * Solo expone participantes con estadoGeneral COMPLETADO (requisito duro del scanner).
      */
     public SyncDownloadResponseDTO descargarEstadoConsolidado(UUID eventoId, Long since) {
         EventoEntity evento = eventoRepository.findById(eventoId)
@@ -361,8 +363,8 @@ public class SyncService {
                     : null;
 
             List<ParticipantsEntity> participantes = delta
-                    ? participantRepository.findByUpdatedAtAfterOrderByCreatedAtAsc(sinceDate)
-                    : participantRepository.findAllActiveOrderByCreatedAtAsc();
+                    ? participantRepository.findActiveByUpdatedAtAfterAndEstadoGeneralOrderByCreatedAtAsc(sinceDate, EstadoGeneralEnum.COMPLETADO)
+                    : participantRepository.findActiveByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum.COMPLETADO);
             List<BeneficioEntity> beneficiosActivos = beneficioRepository.findByEstadoTrueOrderByOrdenAsc();
             List<BeneficioEntity> beneficios = delta
                     ? mergeBeneficios(beneficiosActivos,
@@ -386,6 +388,7 @@ public class SyncService {
                 participantRepository.findAllById(participanteIds)
                         .stream()
                         .filter(p -> p.getDeletedAt() == null)
+                        .filter(p -> p.getEstadoGeneral() == EstadoGeneralEnum.COMPLETADO)
                         .forEach(p -> porId.put(p.getId(), p));
                 participantes = porId.values().stream()
                         .sorted(Comparator.comparing(ParticipantsEntity::getCreatedAt))
