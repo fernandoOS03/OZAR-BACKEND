@@ -297,9 +297,8 @@ class NotificacionDispatcherServiceTest {
     }
 
     @Test
-    @DisplayName("Despacho en lote: itera participantes y retorna cantidad procesada")
-    void despachoEnLoteRetornaCantidadProcesada() {
-        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+    @DisplayName("Despacho individual a participantes envía correos correctamente")
+    void despachoIndividualParticipantes() {
         when(moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.NOTIFICACIONES)).thenReturn(true);
 
         ParticipantsEntity p1 = new ParticipantsEntity();
@@ -310,9 +309,6 @@ class NotificacionDispatcherServiceTest {
         p2.setId(UUID.randomUUID());
         p2.setRespuestasDinamicas(Map.of("email", "p2@test.com", "nombres", "P2"));
 
-        when(participantRepository.findByEstadoGeneral(EstadoGeneralEnum.CONFIRMADO))
-                .thenReturn(List.of(p1, p2));
-
         PlantillaNotificacionEntity plantilla = PlantillaNotificacionEntity.builder()
                 .tipoDisparador(TipoDisparadorEnum.CONFIRMACION_FINAL)
                 .canalNotificacion(CanalNotificacionEnum.EMAIL)
@@ -322,6 +318,10 @@ class NotificacionDispatcherServiceTest {
                 .build();
         when(plantillaRepository.findByTipoDisparadorAndCanalNotificacion(TipoDisparadorEnum.CONFIRMACION_FINAL, CanalNotificacionEnum.EMAIL))
                 .thenReturn(Optional.of(plantilla));
+        when(logNotificacionRepository.existsByParticipanteIdAndTipoDisparadorAndCanalAndEstadoEnvio(any(), any(), any(), any()))
+                .thenReturn(false);
+        when(logNotificacionRepository.findByParticipanteIdAndTipoDisparadorAndCanal(any(), any(), any()))
+                .thenReturn(Optional.empty());
         when(logNotificacionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         dispatcherService.despacharIndividual(p1, evento, TipoDisparadorEnum.CONFIRMACION_FINAL);
