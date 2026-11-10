@@ -98,6 +98,27 @@ public class ReportesService {
                 .build();
     }
 
+    public DashboardResponse obtenerDashboard(UUID eventoId) {
+        DashboardResponse cached = dashboardCache.get(eventoId);
+        if (cached != null) {
+            return cached;
+        }
+
+        EventoEntity evento = eventoRepository.findById(eventoId)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
+
+        if (evento.getTenantId() == null || evento.getTenantId().isBlank()) {
+            return new DashboardResponse(
+                    new DashboardResumen(0, 0, 0, 0.0, 0.0),
+                    new DashboardEstados(Map.of(), Map.of(), Map.of(), Map.of(), Map.of()),
+                    List.of(),
+                    new DashboardDemografia(List.of(), List.of(), List.of()),
+                    List.of(),
+                    List.of(),
+                    new ReporteModulosDTO(List.of(), List.of(), List.of(), List.of()),
+                    false);
+        }
+
         DashboardResponse response = tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
             DashboardQueryRepository repo = queryRepository;
             DashboardAssembler asm = assembler;
