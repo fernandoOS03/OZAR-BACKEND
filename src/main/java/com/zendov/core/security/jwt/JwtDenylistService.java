@@ -28,10 +28,6 @@ public class JwtDenylistService {
             .build();
 
     @Autowired
-    public JwtDenylistService() {
-        this.jdbcTemplate = null;
-    }
-
     public JwtDenylistService(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate no puede ser null");
     }
