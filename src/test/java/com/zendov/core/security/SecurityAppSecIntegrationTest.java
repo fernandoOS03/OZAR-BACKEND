@@ -34,6 +34,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -81,6 +82,9 @@ class SecurityAppSecIntegrationTest {
     private TenantMigrationService tenantMigrationService;
 
     @Mock
+    private JdbcTemplate jdbcTemplate;
+
+    @Mock
     private ViajeService viajeService;
 
     private UserService userService;
@@ -103,7 +107,7 @@ class SecurityAppSecIntegrationTest {
         ReflectionTestUtils.setField(jwtUtil, "expirationMs", 3600000L);
         jwtUtil.init();
 
-        jwtDenylistService = new JwtDenylistService();
+        jwtDenylistService = new JwtDenylistService(jdbcTemplate);
         rateLimitingService = new RateLimitingService();
         securityHelper = new SecurityHelper();
 
@@ -235,10 +239,16 @@ class SecurityAppSecIntegrationTest {
         MockHttpServletRequest logoutReq = new MockHttpServletRequest();
         logoutReq.addHeader("Authorization", "Bearer " + token);
         MockHttpServletResponse logoutResp = new MockHttpServletResponse();
-        authController.logout(logoutReq, logoutResp);
+        ResponseEntity<Void> logoutResult = authController.logout(logoutReq, logoutResp);
 
+        assertEquals(HttpStatus.OK, logoutResult.getStatusCode());
         // Verificar que el token ahora está revocado en la denylist
         assertTrue(jwtDenylistService.isRevoked(jti), "Tras logout el jti debe figurar en la denylist");
+        String logoutCookie = logoutResp.getHeader(HttpHeaders.SET_COOKIE);
+        assertNotNull(logoutCookie, "Logout debe enviar Set-Cookie para eliminar la cookie");
+        assertTrue(logoutCookie.startsWith("zendov_token="), "Logout debe limpiar la cookie de autenticación");
+        assertTrue(logoutCookie.contains("Max-Age=0"), "La cookie debe expirar inmediatamente");
+        assertTrue(logoutCookie.contains("Path=/"), "La cookie debe eliminarse en la misma ruta donde fue creada");
 
         // Procesar petición subsiguiente con el mismo token a través de JwtFilter
         JwtFilter jwtFilter = new JwtFilter();
@@ -324,14 +334,14 @@ class SecurityAppSecIntegrationTest {
         LoginAdminRequestDTO badRequest = new LoginAdminRequestDTO(testEmail, "WrongPassword123!");
         String requestJson = objectMapper.writeValueAsString(badRequest);
 
-        // Intentos 1 a 5 deben retornar 400 Bad Request ("Credenciales inválidas")
+        // Intentos 1 a 5 deben retornar 401 Unauthorized con mensaje genérico
         for (int i = 1; i <= 5; i++) {
             mockMvc.perform(post("/api/v1/auth/login")
                             .header("X-Forwarded-For", clientIp)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(requestJson))
                     .andExpect(status().isUnauthorized())
-                    .andExpect(jsonPath("$.message").value("Credenciales inválidas"));
+                    .andExpect(jsonPath("$.message").value("Usuario o contraseña incorrectos"));
         }
 
         // Intento 6 debe ser bloqueado por Rate Limiting retornando 429 Too Many Requests

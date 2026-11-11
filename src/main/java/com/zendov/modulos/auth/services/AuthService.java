@@ -8,6 +8,7 @@ import com.zendov.modulos.auth.dtos.LoginAdminRequestDTO;
 import com.zendov.modulos.auth.dtos.UserResponse;
 import com.zendov.modulos.usuarios.entities.UsersEntity;
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.UserNotRegisteredException;
 import com.zendov.modulos.usuarios.repositories.UserRepository;
 import com.zendov.core.security.jwt.JwtUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -67,7 +68,6 @@ public class AuthService {
 
         UsersEntity usuario = userRepository.findByEmail(email).orElse(null);
 
-        // Protección contra timing attacks y enumeración de usuarios (B-02, LEAK-03, AUTH-15)
         String rawPassword = (request.password() != null) ? request.password() : "";
         String hash = (usuario != null && usuario.getPassword() != null && !usuario.getPassword().isBlank())
                 ? usuario.getPassword()
@@ -75,9 +75,14 @@ public class AuthService {
 
         boolean passwordMatches = passwordEncoder.matches(rawPassword, hash);
 
-        if (usuario == null || usuario.getEstado() == null || usuario.getEstado() != 1 || !passwordMatches) {
+        if (usuario == null) {
+            log.warn("[AuthService] Intento de login con usuario no registrado para email={} desde IP={}", email, clientIp);
+            throw new UserNotRegisteredException("Usuario no registrado");
+        }
+
+        if (usuario.getEstado() == null || usuario.getEstado() != 1 || !passwordMatches) {
             log.warn("[AuthService] Intento fallido de login para email={} desde IP={}", email, clientIp);
-            throw new BadCredentialsException("Credenciales inválidas");
+            throw new BadCredentialsException("Usuario o contraseña incorrectos");
         }
 
         // Éxito: restablecer ventana de rate limiting

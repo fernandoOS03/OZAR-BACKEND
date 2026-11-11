@@ -21,6 +21,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.BadCredentialsException;
+import com.zendov.core.exceptions.UserNotRegisteredException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.zendov.core.security.RateLimitingService;
@@ -61,20 +62,17 @@ class AuthServiceLoginConstantTimeTest {
     }
 
     @Test
-    @DisplayName("B-02: Usuario inexistente ejecuta BCrypt con DUMMY_HASH para mitigar timing attacks y lanza BadCredentialsException (401)")
-    void login_usuarioInexistente_ejecutaDummyHashYLanzaBadCredentialsException() {
+    @DisplayName("Usuario inexistente devuelve UserNotRegisteredException (404)")
+    void login_usuarioInexistente_lanzaUserNotRegisteredException() {
         String email = "noexiste@zendov.com";
         String password = "Password123!";
         LoginAdminRequestDTO request = new LoginAdminRequestDTO(email, password);
 
         when(userRepository.findByEmail(email)).thenReturn(Optional.empty());
-        when(passwordEncoder.matches(eq(password), eq(AuthService.DUMMY_HASH))).thenReturn(false);
-
-        BadCredentialsException ex = assertThrows(BadCredentialsException.class,
+        UserNotRegisteredException ex = assertThrows(UserNotRegisteredException.class,
                 () -> authService.login(request, "192.168.1.10"));
 
-        assertEquals("Credenciales inválidas", ex.getMessage());
-        // Verificación crítica: siempre se evaluó el passwordEncoder con el dummy hash
+        assertEquals("Usuario no registrado", ex.getMessage());
         verify(passwordEncoder, times(1)).matches(eq(password), eq(AuthService.DUMMY_HASH));
         verify(rateLimitingService, never()).reset(anyString());
     }
@@ -103,7 +101,7 @@ class AuthServiceLoginConstantTimeTest {
         BadCredentialsException ex = assertThrows(BadCredentialsException.class,
                 () -> authService.login(request, "192.168.1.10"));
 
-        assertEquals("Credenciales inválidas", ex.getMessage());
+        assertEquals("Usuario o contraseña incorrectos", ex.getMessage());
         verify(passwordEncoder, times(1)).matches(eq(password), eq(userHash));
         verify(rateLimitingService, never()).reset(anyString());
     }
@@ -132,7 +130,7 @@ class AuthServiceLoginConstantTimeTest {
         BadCredentialsException ex = assertThrows(BadCredentialsException.class,
                 () -> authService.login(request, "192.168.1.10"));
 
-        assertEquals("Credenciales inválidas", ex.getMessage());
+        assertEquals("Usuario o contraseña incorrectos", ex.getMessage());
         verify(passwordEncoder, times(1)).matches(eq(password), eq(userHash));
         verify(rateLimitingService, never()).reset(anyString());
     }

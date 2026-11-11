@@ -336,7 +336,7 @@ class GlobalExceptionHandlerTest {
     @DisplayName("B-02: BadCredentialsException debe devolver HTTP 401 Unauthorized con formato ErrorResponse estándar")
     void testHandleBadCredentialsException_Returns401() {
         org.springframework.security.authentication.BadCredentialsException ex =
-                new org.springframework.security.authentication.BadCredentialsException("Credenciales inválidas");
+                new org.springframework.security.authentication.BadCredentialsException("Usuario o contraseña incorrectos");
 
         ResponseEntity<ErrorResponse> response = exceptionHandler.handleAuthenticationException(ex);
 
@@ -345,6 +345,6 @@ class GlobalExceptionHandlerTest {
         assertNotNull(response.getBody());
         assertEquals(401, response.getBody().status());
         assertEquals("Unauthorized", response.getBody().error());
-        assertEquals("Credenciales inválidas", response.getBody().mensaje());
+        assertEquals("Usuario o contraseña incorrectos", response.getBody().mensaje());
     }
 }
