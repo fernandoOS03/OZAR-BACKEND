@@ -73,7 +73,7 @@ class AuthServiceLoginConstantTimeTest {
         BadCredentialsException ex = assertThrows(BadCredentialsException.class,
                 () -> authService.login(request, "192.168.1.10"));
 
-        assertEquals("Credenciales inválidas", ex.getMessage());
+        assertEquals("El usuario o la contraseña son incorrectos", ex.getMessage());
         // Verificación crítica: siempre se evaluó el passwordEncoder con el dummy hash
         verify(passwordEncoder, times(1)).matches(eq(password), eq(AuthService.DUMMY_HASH));
         verify(rateLimitingService, never()).reset(anyString());
@@ -103,7 +103,7 @@ class AuthServiceLoginConstantTimeTest {
         BadCredentialsException ex = assertThrows(BadCredentialsException.class,
                 () -> authService.login(request, "192.168.1.10"));
 
-        assertEquals("Credenciales inválidas", ex.getMessage());
+        assertEquals("El usuario o la contraseña son incorrectos", ex.getMessage());
         verify(passwordEncoder, times(1)).matches(eq(password), eq(userHash));
         verify(rateLimitingService, never()).reset(anyString());
     }
@@ -132,7 +132,7 @@ class AuthServiceLoginConstantTimeTest {
         BadCredentialsException ex = assertThrows(BadCredentialsException.class,
                 () -> authService.login(request, "192.168.1.10"));
 
-        assertEquals("Credenciales inválidas", ex.getMessage());
+        assertEquals("El usuario o la contraseña son incorrectos", ex.getMessage());
         verify(passwordEncoder, times(1)).matches(eq(password), eq(userHash));
         verify(rateLimitingService, never()).reset(anyString());
     }
