@@ -290,6 +290,7 @@ public class TenantFilter extends OncePerRequestFilter {
         }
         return uri.startsWith("/api/v1/eventos")
                 || uri.startsWith("/api/v1/admin/eventos")
+                || uri.startsWith("/api/v1/auth")
                 || uri.startsWith("/api/v1/usuarios")
                 || uri.startsWith("/api/v1/reportes")
                 || uri.startsWith("/api/v1/scanner/sync/download")

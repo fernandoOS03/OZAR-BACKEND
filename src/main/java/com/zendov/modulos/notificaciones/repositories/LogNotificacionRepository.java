@@ -25,6 +25,4 @@ public interface LogNotificacionRepository extends JpaRepository<LogNotificacion
             TipoDisparadorEnum tipoDisparador,
             CanalNotificacionEnum canal,
             EstadoEnvioNotificacionEnum estadoEnvio);
-
-    List<LogNotificacionEntity> findByEstadoEnvio(EstadoEnvioNotificacionEnum estadoEnvio);
 }

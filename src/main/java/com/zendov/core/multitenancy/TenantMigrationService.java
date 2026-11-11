@@ -131,8 +131,9 @@ public class TenantMigrationService {
      * Devuelve un AutoCloseable que garantiza la liberación en la misma conexión física.
      */
     private AutoCloseable acquireDistributedLock(String tenantId) {
+        Connection conn = null;
         try {
-            Connection conn = dataSource.getConnection();
+            conn = dataSource.getConnection();
             if (conn == null) {
                 return () -> {};
             }
@@ -140,9 +141,10 @@ public class TenantMigrationService {
                 ps.setString(1, "migrate:" + tenantId);
                 ps.execute();
             }
+            final Connection lockConnection = conn;
             return () -> {
                 try {
-                    try (PreparedStatement ps = conn.prepareStatement("SELECT pg_advisory_unlock(hashtext(?)::bigint)")) {
+                    try (PreparedStatement ps = lockConnection.prepareStatement("SELECT pg_advisory_unlock(hashtext(?)::bigint)")) {
                         ps.setString(1, "migrate:" + tenantId);
                         ps.execute();
                     }
@@ -150,13 +152,20 @@ public class TenantMigrationService {
                     log.warn("[TenantMigration] Error al liberar pg_advisory_lock para '{}': {}", tenantId, e.getMessage());
                 } finally {
                     try {
-                        conn.close();
+                        lockConnection.close();
                     } catch (Exception e) {
                         log.warn("[TenantMigration] Error al cerrar conexión de advisory lock para '{}': {}", tenantId, e.getMessage());
                     }
                 }
             };
         } catch (Exception e) {
+            if (conn != null) {
+                try {
+                    conn.close();
+                } catch (Exception closeEx) {
+                    e.addSuppressed(closeEx);
+                }
+            }
             log.warn("[TenantMigration] No se pudo obtener pg_advisory_lock para '{}' (continuando con lock local): {}",
                     tenantId, e.getMessage());
             return () -> {};

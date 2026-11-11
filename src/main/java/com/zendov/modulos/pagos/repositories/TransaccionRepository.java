@@ -163,6 +163,7 @@ public interface TransaccionRepository extends JpaRepository<TransaccionEntity, 
                    OR lower(coalesce(p.respuestas_dinamicas ->> 'nombres', '')) LIKE lower(concat('%', :search, '%'))
                    OR lower(coalesce(p.respuestas_dinamicas ->> 'apellidos', '')) LIKE lower(concat('%', :search, '%')))
             ORDER BY t.fecha_registro DESC
+<<<<<<< HEAD
             """,
             countQuery = """
             SELECT count(t.id) FROM transacciones t
@@ -218,6 +219,8 @@ public interface TransaccionRepository extends JpaRepository<TransaccionEntity, 
                    OR lower(coalesce(p.respuestas_dinamicas ->> 'nombres', '')) LIKE lower(concat('%', :search, '%'))
                    OR lower(coalesce(p.respuestas_dinamicas ->> 'apellidos', '')) LIKE lower(concat('%', :search, '%')))
             ORDER BY t.fecha_registro DESC
+=======
+>>>>>>> fec9d4446efa37512ac7ba54023c50449ee50249
             """, nativeQuery = true)
     List<TransaccionEntity> buscarTodosMovimientos(
             @Param("canalPagoId") UUID canalPagoId,

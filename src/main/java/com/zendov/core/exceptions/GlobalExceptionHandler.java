@@ -293,6 +293,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		return new ResponseEntity<>(error, HttpStatus.NOT_FOUND);
 	}
 
+	@ExceptionHandler(UserNotRegisteredException.class)
+	public ResponseEntity<ErrorResponse> handleUserNotRegistered(UserNotRegisteredException ex) {
+		ErrorResponse error = new ErrorResponse(
+				HttpStatus.NOT_FOUND.value(),
+				"User Not Registered",
+				ex.getMessage(),
+				LocalDateTime.now());
+		return new ResponseEntity<>(error, HttpStatus.NOT_FOUND);
+	}
+
 	// ========== ERROR 409 (CONFLICTO DE CONCURRENCIA OPTIMISTA - M-05) ==========
 	@ExceptionHandler({
 			ObjectOptimisticLockingFailureException.class,
