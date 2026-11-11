@@ -324,14 +324,14 @@ class SecurityAppSecIntegrationTest {
         LoginAdminRequestDTO badRequest = new LoginAdminRequestDTO(testEmail, "WrongPassword123!");
         String requestJson = objectMapper.writeValueAsString(badRequest);
 
-        // Intentos 1 a 5 deben retornar 401 Unauthorized con mensaje de autenticación genérico
+        // Intentos 1 a 5 deben retornar 400 Bad Request ("Credenciales inválidas")
         for (int i = 1; i <= 5; i++) {
             mockMvc.perform(post("/api/v1/auth/login")
                             .header("X-Forwarded-For", clientIp)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(requestJson))
                     .andExpect(status().isUnauthorized())
-                    .andExpect(jsonPath("$.message").value("El usuario o la contraseña son incorrectos"));
+                    .andExpect(jsonPath("$.message").value("Credenciales inválidas"));
         }
 
         // Intento 6 debe ser bloqueado por Rate Limiting retornando 429 Too Many Requests

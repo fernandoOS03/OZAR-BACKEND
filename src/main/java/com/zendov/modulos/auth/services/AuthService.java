@@ -77,7 +77,7 @@ public class AuthService {
 
         if (usuario == null || usuario.getEstado() == null || usuario.getEstado() != 1 || !passwordMatches) {
             log.warn("[AuthService] Intento fallido de login para email={} desde IP={}", email, clientIp);
-            throw new BadCredentialsException("El usuario o la contraseña son incorrectos");
+            throw new BadCredentialsException("Credenciales inválidas");
         }
 
         // Éxito: restablecer ventana de rate limiting
