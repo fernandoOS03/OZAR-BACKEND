@@ -20,6 +20,12 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
 
+/**
+ * @deprecated Usar {@code POST /api/v1/eventos/{eventId}/badges/export} proporcionado por
+ *             {@link BadgeExportController}. Este controlador legado será retirado en una versión mayor futura.
+ *             Sunset: 2027-01-01.
+ */
+@Deprecated(since = "1.1.0", forRemoval = true)
 @RestController
 @RequestMapping({ "/api/tickets/events", "/api/v1/eventos" })
 @RequiresModule(ModuloEnum.FOTOCHECKS)
@@ -53,6 +59,8 @@ public class FotocheckController {
                 .filename("fotochecks-" + eventId + ".pdf")
                 .build());
         headers.setContentLength(pdf.length);
+        headers.set("Deprecation", "true");
+        headers.set("Sunset", "Fri, 01 Jan 2027 00:00:00 GMT");
         return new ResponseEntity<>(pdf, headers, HttpStatus.OK);
     }
 }

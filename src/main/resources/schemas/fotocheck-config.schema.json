@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zendov.com/schemas/fotocheck-config-v2.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "templateCode", "badge", "header", "fixedZones", "fields", "baseStyle", "variants"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 2 },
+    "templateCode": { "type": "string", "const": "UNIVERSE_CONFERENCE" },
+    "badge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preset", "widthCm", "heightCm"],
+      "properties": {
+        "preset": {
+          "enum": ["CR80", "A6", "A7", "10X15", "9X12", "CUSTOM"]
+        },
+        "widthCm": { "type": "number", "minimum": 4 },
+        "heightCm": { "type": "number", "minimum": 4 }
+      }
+    },
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["useAccountLogoFallback"],
+      "properties": {
+        "customLogoUrl": { "type": ["string", "null"] },
+        "useAccountLogoFallback": { "type": "boolean" }
+      }
+    },
+    "fixedZones": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["titleField", "subtitleField", "qrField", "footerTextField", "footerFallbackText"],
+      "properties": {
+        "titleField": { "type": "string" },
+        "subtitleField": { "type": "string" },
+        "qrField": { "type": "string" },
+        "footerTextField": { "type": "string" },
+        "footerFallbackText": { "type": "string" }
+      }
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "label", "prefix", "order", "fontSize", "bold", "maxLines", "fallback"],
+        "properties": {
+          "key": { "type": "string", "minLength": 1, "maxLength": 150 },
+          "label": { "type": "string", "maxLength": 100 },
+          "prefix": { "type": "string", "maxLength": 100 },
+          "order": { "type": "integer", "minimum": 0 },
+          "fontSize": { "type": "number", "minimum": 0.1, "maximum": 72 },
+          "bold": { "type": "boolean" },
+          "maxLines": { "type": "integer", "minimum": 1, "maximum": 10 },
+          "fallback": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode"],
+            "properties": {
+              "mode": { "enum": ["HIDE", "TEXT"] },
+              "text": { "type": ["string", "null"], "maxLength": 200 }
+            }
+          }
+        }
+      }
+    },
+    "baseStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backgroundColor", "footerBandColor"],
+      "properties": {
+        "backgroundColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "footerBandColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+      }
+    },
+    "variants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "condition", "footerBandColor"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "condition": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["fieldKey", "operator", "value"],
+            "properties": {
+              "fieldKey": { "type": "string" },
+              "operator": { "enum": ["EQUALS", "CONTAINS"] },
+              "value": { "type": "string" }
+            }
+          },
+          "footerBandColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+        }
+      }
+    }
+  }
+}
