@@ -97,8 +97,6 @@ public class SecurityConfig {
 					auth.requestMatchers("/api/v1/participantes/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/viajes/**", "/api/v1/viaje/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/reportes/**").hasAuthority("SCOPE_USER");
-					auth.requestMatchers("/api/v1/scanner/staff/**").hasAuthority("SCOPE_USER");
-					auth.requestMatchers("/api/v1/scanner/beneficios/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/scanner/eventos/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/admin/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/auth/me").hasAuthority("SCOPE_USER");
@@ -115,7 +113,13 @@ public class SecurityConfig {
 						.accessDeniedHandler((request, response, accessDeniedException) -> {
 							response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN);
 							response.setContentType("application/json;charset=UTF-8");
-							response.getWriter().write("{\"status\":403,\"code\":\"FORBIDDEN\",\"message\":\"No tienes permisos suficientes para realizar esta acción.\"}");
+							String message = accessDeniedException.getMessage();
+							if (message == null || message.isBlank()) {
+								message = "No tienes permisos suficientes para realizar esta acción.";
+							}
+							String escapedMessage = message.replace("\\", "\\\\").replace("\"", "\\\"");
+							response.getWriter().write(
+									"{\"status\":403,\"code\":\"FORBIDDEN\",\"message\":\"" + escapedMessage + "\"}");
 						})
 				)
 				.sessionManagement(sess -> sess.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

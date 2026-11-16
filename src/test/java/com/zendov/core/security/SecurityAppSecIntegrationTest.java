@@ -325,7 +325,13 @@ class SecurityAppSecIntegrationTest {
         String testEmail = "target@user.com";
         String clientIp = "192.168.1.50";
 
-        when(userRepository.findByEmail(testEmail)).thenReturn(Optional.empty());
+        UsersEntity targetUser = new UsersEntity();
+        targetUser.setUserId(UUID.randomUUID());
+        targetUser.setEmail(testEmail);
+        targetUser.setPassword("$2a$10$7EqJtq98hPqEX7fNZaFWoOHi9m3k6fQ2k0n0b1k9k8y6bJ0Y0vC1S");
+        targetUser.setEstado(1);
+        when(userRepository.findByEmail(testEmail)).thenReturn(Optional.of(targetUser));
+        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
 
         MockMvc mockMvc = MockMvcBuilders.standaloneSetup(authController)
                 .setControllerAdvice(new GlobalExceptionHandler())

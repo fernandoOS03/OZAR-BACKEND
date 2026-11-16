@@ -177,10 +177,10 @@ class TenantOwnershipGuardTest {
     void testFallbackWhenTenantMetadataCacheServiceIsNull() {
         TenantOwnershipGuard standaloneGuard = new TenantOwnershipGuard(jdbcTemplate, null);
 
-        TenantOwnershipGuard.EventMetadata dummy = new TenantOwnershipGuard.EventMetadata(
-                eventoId, TENANT_ID, ownerId, true
+        TenantMetadataCacheService.TenantMetadata dummy = new TenantMetadataCacheService.TenantMetadata(
+                eventoId, TENANT_ID, "slug-test", ownerId, true, Collections.emptySet()
         );
-        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(), any()))
+        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any()))
                 .thenReturn(dummy);
 
         TenantOwnershipGuard.EventMetadata result = standaloneGuard.getMetadataByTenant(TENANT_ID);

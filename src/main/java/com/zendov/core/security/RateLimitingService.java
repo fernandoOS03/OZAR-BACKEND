@@ -15,8 +15,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Shared, persistent fixed-window limiter for sensitive operations. */
 @Slf4j
@@ -27,6 +29,8 @@ public class RateLimitingService {
     private static final int MAX_ATTEMPTS = 5;
 
     private final JdbcTemplate jdbcTemplate;
+    // Keeps plain unit-test construction independent from Spring and a database.
+    private final Map<String, LocalWindow> localFallback = new ConcurrentHashMap<>();
 
     private record LocalWindow(long startedAt, int attempts) {}
 
@@ -104,21 +108,31 @@ public class RateLimitingService {
     public void checkAllowed(String key, int maxAttempts) {
         if (key == null || key.isBlank()) return;
         long now = System.currentTimeMillis();
-        LocalWindow window = jdbcTemplate.queryForObject("""
-                INSERT INTO public.auth_login_rate_limits (rate_limit_key, window_started_at, attempts)
-                VALUES (?, CURRENT_TIMESTAMP, 1)
-                ON CONFLICT (rate_limit_key) DO UPDATE SET
-                  window_started_at = CASE
-                    WHEN public.auth_login_rate_limits.window_started_at <= CURRENT_TIMESTAMP - INTERVAL '1 minute'
-                      THEN CURRENT_TIMESTAMP
-                    ELSE public.auth_login_rate_limits.window_started_at END,
-                  attempts = CASE
-                    WHEN public.auth_login_rate_limits.window_started_at <= CURRENT_TIMESTAMP - INTERVAL '1 minute'
-                      THEN 1
-                    ELSE LEAST(public.auth_login_rate_limits.attempts + 1, ? + 1) END
-                RETURNING window_started_at, attempts
-                """, (rs, rowNum) -> new LocalWindow(
-                rs.getTimestamp("window_started_at").getTime(), rs.getInt("attempts")), key, maxAttempts);
+        LocalWindow window;
+        if (jdbcTemplate == null) {
+            window = localFallback.compute(key, (ignored, previous) -> {
+                if (previous == null || now - previous.startedAt() >= WINDOW_MS) {
+                    return new LocalWindow(now, 1);
+                }
+                return new LocalWindow(previous.startedAt(), Math.min(maxAttempts + 1, previous.attempts() + 1));
+            });
+        } else {
+            window = jdbcTemplate.queryForObject("""
+                    INSERT INTO public.auth_login_rate_limits (rate_limit_key, window_started_at, attempts)
+                    VALUES (?, CURRENT_TIMESTAMP, 1)
+                    ON CONFLICT (rate_limit_key) DO UPDATE SET
+                      window_started_at = CASE
+                        WHEN public.auth_login_rate_limits.window_started_at <= CURRENT_TIMESTAMP - INTERVAL '1 minute'
+                          THEN CURRENT_TIMESTAMP
+                        ELSE public.auth_login_rate_limits.window_started_at END,
+                      attempts = CASE
+                        WHEN public.auth_login_rate_limits.window_started_at <= CURRENT_TIMESTAMP - INTERVAL '1 minute'
+                          THEN 1
+                        ELSE LEAST(public.auth_login_rate_limits.attempts + 1, ? + 1) END
+                    RETURNING window_started_at, attempts
+                    """, (rs, rowNum) -> new LocalWindow(
+                    rs.getTimestamp("window_started_at").getTime(), rs.getInt("attempts")), key, maxAttempts);
+        }
 
         if (window != null && window.attempts() > maxAttempts) {
             long retryAfterSec = Math.max(1, (window.startedAt() + WINDOW_MS - now + 999) / 1000);
@@ -132,7 +146,11 @@ public class RateLimitingService {
 
     public void reset(String key) {
         if (key == null) return;
-        jdbcTemplate.update("DELETE FROM public.auth_login_rate_limits WHERE rate_limit_key = ?", key);
+        if (jdbcTemplate == null) {
+            localFallback.remove(key);
+        } else {
+            jdbcTemplate.update("DELETE FROM public.auth_login_rate_limits WHERE rate_limit_key = ?", key);
+        }
     }
 
     /** Forwarded IP headers are honored only when the direct peer is a configured proxy. */
@@ -204,6 +222,11 @@ public class RateLimitingService {
 
     @Scheduled(fixedRate = 60000)
     public void cleanupInactiveKeys() {
-        jdbcTemplate.update("DELETE FROM public.auth_login_rate_limits WHERE window_started_at <= CURRENT_TIMESTAMP - INTERVAL '1 minute'");
+        long cutoff = System.currentTimeMillis() - WINDOW_MS;
+        if (jdbcTemplate != null) {
+            jdbcTemplate.update("DELETE FROM public.auth_login_rate_limits WHERE window_started_at <= CURRENT_TIMESTAMP - INTERVAL '1 minute'");
+            return;
+        }
+        localFallback.entrySet().removeIf(entry -> entry.getValue().startedAt() <= cutoff);
     }
 }

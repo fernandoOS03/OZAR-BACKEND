@@ -34,7 +34,9 @@ public class TenantFilter extends OncePerRequestFilter {
     private static final String TENANT_HEADER = "X-Tenant-ID";
     private static final String ERROR_FORBIDDEN_JSON = "{\"error\": \"Tenant inválido o no autorizado\"}";
 
-    private static final Pattern FOTOCHECKS_EXPORT_PATTERN = Pattern.compile("^/(?:api/v1/eventos|api/tickets/events)/([0-9a-fA-F\\-]{36})/fotochecks/export.*$");
+    private static final Pattern FOTOCHECKS_EXPORT_PATTERN = Pattern.compile("^/(?:api/v1/eventos|api/tickets/events)/([0-9a-fA-F\\-]{36})/(?:fotochecks|badges)/export.*$");
+    private static final Pattern FOTOCHECKS_TENANT_PATH_PATTERN = Pattern.compile(
+            "^/api/v1/eventos/[0-9a-fA-F\\-]{36}/(?:badge-config(?:/available-fields)?|badges/export)(?:/.*)?$");
 
     private final TenantMigrationService tenantMigrationService;
     private final TenantOwnershipGuard tenantOwnershipGuard;
@@ -232,15 +234,27 @@ public class TenantFilter extends OncePerRequestFilter {
     public void evict(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) return;
         String key = tenantId.trim();
-        tenantMetadataCacheService.evictByTenant(key);
-        tenantOwnershipGuard.evictByTenant(key);
-        tenantMigrationService.evictTenant(key);
+        if (tenantMetadataCacheService != null) {
+            tenantMetadataCacheService.evictByTenant(key);
+        }
+        if (tenantOwnershipGuard != null) {
+            tenantOwnershipGuard.evictByTenant(key);
+        }
+        if (tenantMigrationService != null) {
+            tenantMigrationService.evictTenant(key);
+        }
     }
 
     public void evictAll() {
-        tenantMetadataCacheService.evictAll();
-        tenantOwnershipGuard.evictAll();
-        tenantMigrationService.evictAll();
+        if (tenantMetadataCacheService != null) {
+            tenantMetadataCacheService.evictAll();
+        }
+        if (tenantOwnershipGuard != null) {
+            tenantOwnershipGuard.evictAll();
+        }
+        if (tenantMigrationService != null) {
+            tenantMigrationService.evictAll();
+        }
     }
 
     public String resolveTenantWithoutJpa(String tenantHeader) {
@@ -285,7 +299,8 @@ public class TenantFilter extends OncePerRequestFilter {
     }
 
     private boolean isGlobalPublicPath(String uri) {
-        if (uri != null && uri.contains("/fotochecks/export")) {
+        if (uri != null && (uri.contains("/fotochecks/export")
+                || FOTOCHECKS_TENANT_PATH_PATTERN.matcher(uri).matches())) {
             return false;
         }
         return uri.startsWith("/api/v1/eventos")

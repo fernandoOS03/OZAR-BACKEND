@@ -307,6 +307,12 @@ class PaginacionYOptimizacionConsultasM17Test {
             p.setId(UUID.randomUUID());
             lista150.add(p);
         }
+        when(participantRepository.findConfirmadosParaScannerPaginado(any(), any(Pageable.class)))
+                .thenAnswer(inv -> {
+                    Pageable p = inv.getArgument(1);
+                    int limit = Math.min(lista150.size(), p.getPageSize());
+                    return new PageImpl<>(lista150.subList(0, limit), p, lista150.size());
+                });
         when(participantRepository.findAllActiveOrderByCreatedAtAsc()).thenReturn(lista150);
         when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(Collections.emptyList());
 

@@ -3,8 +3,10 @@ package com.zendov.core.security;
 import com.zendov.core.exceptions.GlobalExceptionHandler;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantFilter;
+import com.zendov.core.multitenancy.TenantMetadataCacheService;
 import com.zendov.core.multitenancy.TenantMigrationService;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
+import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.core.security.jwt.JwtDenylistService;
 import com.zendov.core.security.jwt.JwtFilter;
 import com.zendov.core.security.jwt.JwtUtil;
@@ -165,38 +167,34 @@ class TenantCrossAccessSecurityIntegrationTest {
                     return Collections.emptyList();
                 });
 
-        lenient().when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(Object[].class)))
-                .thenAnswer(invocation -> {
-                    String sql = invocation.getArgument(0);
-                    Object[] args = invocation.getArguments();
-                    Object key = args.length > 2 ? args[2] : null;
+        TenantMetadataCacheService.TenantMetadata metaA = new TenantMetadataCacheService.TenantMetadata(
+                eventoAId, tenantA, "evento-a", userAId, true,
+                Set.of(ModuloEnum.PAGOS, ModuloEnum.VIAJES, ModuloEnum.HOSPEDAJE,
+                       ModuloEnum.GRUPOS, ModuloEnum.BOLETOS, ModuloEnum.FOTOCHECKS, ModuloEnum.NOTIFICACIONES));
 
+        TenantMetadataCacheService.TenantMetadata metaB = new TenantMetadataCacheService.TenantMetadata(
+                eventoBId, tenantB, "evento-b", userBId, true,
+                Set.of(ModuloEnum.PAGOS, ModuloEnum.VIAJES, ModuloEnum.HOSPEDAJE,
+                       ModuloEnum.GRUPOS, ModuloEnum.BOLETOS, ModuloEnum.FOTOCHECKS, ModuloEnum.NOTIFICACIONES));
+
+        lenient().when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any()))
+                .thenAnswer(invocation -> {
+                    Object key = invocation.getArgument(2);
                     if (eventoAId.equals(key) || tenantA.equalsIgnoreCase(String.valueOf(key))) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoAId, tenantA, userAId, true);
+                        return metaA;
                     } else if (eventoBId.equals(key) || tenantB.equalsIgnoreCase(String.valueOf(key))) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoBId, tenantB, userBId, true);
+                        return metaB;
                     }
                     throw new org.springframework.dao.EmptyResultDataAccessException(1);
                 });
 
-        lenient().when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(UUID.class)))
+        lenient().when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(), any()))
                 .thenAnswer(invocation -> {
-                    UUID key = invocation.getArgument(2);
-                    if (eventoAId.equals(key)) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoAId, tenantA, userAId, true);
-                    } else if (eventoBId.equals(key)) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoBId, tenantB, userBId, true);
-                    }
-                    throw new org.springframework.dao.EmptyResultDataAccessException(1);
-                });
-
-        lenient().when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(String.class), any(String.class)))
-                .thenAnswer(invocation -> {
-                    String key = invocation.getArgument(2);
-                    if (tenantA.equalsIgnoreCase(key)) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoAId, tenantA, userAId, true);
-                    } else if (tenantB.equalsIgnoreCase(key)) {
-                        return new TenantOwnershipGuard.EventMetadata(eventoBId, tenantB, userBId, true);
+                    Object key = invocation.getArgument(2);
+                    if (eventoAId.equals(key) || tenantA.equalsIgnoreCase(String.valueOf(key))) {
+                        return metaA;
+                    } else if (eventoBId.equals(key) || tenantB.equalsIgnoreCase(String.valueOf(key))) {
+                        return metaB;
                     }
                     throw new org.springframework.dao.EmptyResultDataAccessException(1);
                 });

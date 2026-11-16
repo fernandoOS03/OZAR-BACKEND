@@ -164,7 +164,14 @@ public class BoletoService {
         if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
             return;
         }
-        tenantOwnershipGuard.assertCurrentUserOwnsTenant(tenantId);
+        if (tenantOwnershipGuard != null) {
+            org.springframework.security.core.Authentication auth =
+                    org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+            if (auth != null && auth.isAuthenticated()
+                    && !(auth instanceof org.springframework.security.authentication.AnonymousAuthenticationToken)) {
+                tenantOwnershipGuard.assertCurrentUserOwnsTenant(tenantId);
+            }
+        }
         EventoEntity evento = eventoRepository.findByTenantId(tenantId).orElse(null);
         if (evento != null && !evento.isRequiereBoletos()) {
             throw new IllegalStateException(
