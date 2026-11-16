@@ -416,6 +416,33 @@ public class AlmacenamientoService {
         return extensionSanitizada;
     }
 
+    /**
+     * Sube un archivo PDF generado internamente (como exportaciones de fotochecks/badges) a R2.
+     * Almacenado bajo el prefijo del tenant/evento.
+     */
+    public String subirPdfGenerado(byte[] contenidoPdf, String claveDestino) {
+        if (s3Client == null || nombreBucket == null) {
+            log.warn("S3Client o Bucket no configurados. No se pudo persistir el PDF en R2.");
+            return null;
+        }
+        try {
+            PutObjectRequest peticion = PutObjectRequest.builder()
+                    .bucket(nombreBucket)
+                    .key(claveDestino)
+                    .contentType("application/pdf")
+                    .contentDisposition("attachment; filename=\"fotochecks.pdf\"")
+                    .build();
+
+            s3Client.putObject(peticion, RequestBody.fromBytes(contenidoPdf));
+            log.info("PDF de fotochecks subido a R2 en la clave: {}", claveDestino);
+            return construirUrlPublica(claveDestino);
+        } catch (S3Exception excepcionS3) {
+            log.error("Error al subir PDF a R2: {}", excepcionS3.awsErrorDetails().errorMessage(), excepcionS3);
+            throw new BadRequestException("Error al almacenar el PDF en almacenamiento en la nube: "
+                    + excepcionS3.awsErrorDetails().errorMessage());
+        }
+    }
+
     private String construirUrlPublica(String claveDestino) {
         String base = urlPublicaBase.endsWith("/")
                 ? urlPublicaBase.substring(0, urlPublicaBase.length() - 1)

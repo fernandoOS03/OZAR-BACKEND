@@ -5,6 +5,8 @@ import com.zendov.modulos.notificaciones.services.NotificacionDispatcherService;
 import com.zendov.modulos.reportes.services.ReportesService;
 import com.zendov.modulos.scanner.dtos.CrearBeneficioRequestDTO;
 import com.zendov.modulos.scanner.services.BeneficioService;
+import com.zendov.modulos.scanner.services.HistorialEscaneoService;
+import com.zendov.modulos.scanner.services.StaffService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,8 +59,22 @@ class NoNestedTransactionArchitectureTest {
         assertFalse(listarPorEvento.isAnnotationPresent(Transactional.class),
                 "listarPorEvento no debe tener @Transactional (delega a TenantRunner)");
 
-        Method listarActivosPorEvento = BeneficioService.class.getMethod("listarActivosPorEvento", UUID.class);
-        assertFalse(listarActivosPorEvento.isAnnotationPresent(Transactional.class),
-                "listarActivosPorEvento no debe tener @Transactional (delega a TenantRunner)");
+    }
+
+    @Test
+    @DisplayName("C-05 Arquitectura: historial y staff no deben abrir transacciones antes de TenantRunner")
+    void historialYStaff_noDebenSerTransactional() throws NoSuchMethodException {
+        assertFalse(HistorialEscaneoService.class.isAnnotationPresent(Transactional.class));
+        assertFalse(HistorialEscaneoService.class
+                .getMethod("obtenerHistorialEventosPaginado", UUID.class,
+                        String.class,
+                        org.springframework.data.domain.Pageable.class)
+                .isAnnotationPresent(Transactional.class));
+        assertFalse(HistorialEscaneoService.class
+                .getMethod("obtenerHistorialEventos", UUID.class)
+                .isAnnotationPresent(Transactional.class));
+        assertFalse(StaffService.class
+                .getMethod("listarStaffPorEvento", UUID.class)
+                .isAnnotationPresent(Transactional.class));
     }
 }

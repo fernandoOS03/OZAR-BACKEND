@@ -10,11 +10,11 @@ public record RegistrarEscaneoRequestDTO(
         UUID beneficioId,
 
         @Size(max = 50, message = "El documento de identidad no debe exceder los 50 caracteres")
-        @Pattern(regexp = "^[a-zA-Z0-9_-]+$", message = "El documento de identidad contiene caracteres inválidos")
+        @Pattern(regexp = "^[a-zA-Z0-9._-]+$", message = "El documento de identidad contiene caracteres inválidos")
         String documentoIdentidad,
 
         @Size(max = 50, message = "El código de viaje no debe exceder los 50 caracteres")
-        @Pattern(regexp = "^[a-zA-Z0-9_-]+$", message = "El código de viaje contiene caracteres inválidos")
+        @Pattern(regexp = "^[a-zA-Z0-9._-]+$", message = "El código de viaje contiene caracteres inválidos")
         String codigoViaje,
 
         UUID participanteId) {

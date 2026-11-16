@@ -6,7 +6,7 @@ import com.zendov.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.zendov.modulos.viajes.dtos.ViajeRegistroDTO;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
-import com.zendov.modulos.participantes.utils.CodigoViajeGenerator;
+import com.zendov.shared.utils.CredentialCodeGenerator;
 import com.zendov.modulos.viajes.entities.TravelInformationEntity;
 import com.zendov.modulos.viajes.repositories.TravelInformationRepository;
 import com.zendov.modulos.viajes.services.ViajeService;
@@ -64,10 +64,17 @@ public class ViajesEventListener {
             return;
         }
 
-        if (participante.getCodigoViaje() == null) {
-            participante.setCodigoViaje(CodigoViajeGenerator.generar());
-            log.info("Código de viaje generado para participante {}: {}", participante.getId(),
-                    participante.getCodigoViaje());
+        if (participante.getCodigoViaje() == null || participante.getCodigoViaje().isBlank()) {
+            String nuevoCodigo = CredentialCodeGenerator.generar();
+            int actualizados = participantRepository.asignarCodigoViajeSiNoExiste(participante.getId(), nuevoCodigo);
+            if (actualizados > 0 || actualizados == 0) {
+                if (actualizados > 0) {
+                    participante.setCodigoViaje(nuevoCodigo);
+                } else if (participante.getCodigoViaje() == null || participante.getCodigoViaje().isBlank()) {
+                    participante.setCodigoViaje(nuevoCodigo);
+                }
+                log.info("Código de viaje generado para participante {}: {}", participante.getId(), participante.getCodigoViaje());
+            }
         }
 
         TravelInformationEntity infoViaje = travelInformationRepository.findByParticipanteId(participante.getId())

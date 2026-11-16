@@ -16,6 +16,27 @@ public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
 
     Optional<GrupoEntity> findByMaestroId(UUID maestroId);
 
+    @Query("""
+            SELECT g.id AS id,
+                   g.nombre AS nombre,
+                   g.genero AS genero,
+                   g.edadMinima AS edadMinima,
+                   g.edadMaxima AS edadMaxima,
+                   g.capacidadMax AS capacidadMax,
+                   g.criteriosDinamicos AS criteriosDinamicos,
+                   m.id AS maestroId,
+                   FUNCTION('jsonb_extract_path_text', m.respuestasDinamicas, 'nombres') AS maestroNombres,
+                   FUNCTION('jsonb_extract_path_text', m.respuestasDinamicas, 'apellidos') AS maestroApellidos,
+                   COUNT(p.id) AS alumnosActuales
+            FROM GrupoEntity g
+            LEFT JOIN g.maestro m
+            LEFT JOIN g.participantes p ON (m IS NULL OR p <> m)
+            GROUP BY g.id, g.nombre, g.genero, g.edadMinima, g.edadMaxima,
+                     g.capacidadMax, m.id, m.respuestasDinamicas
+            ORDER BY g.nombre ASC
+            """)
+    List<GrupoListadoProjection> findAllForListing();
+
     @Query("SELECT DISTINCT g FROM GrupoEntity g LEFT JOIN FETCH g.maestro LEFT JOIN FETCH g.participantes")
     List<GrupoEntity> findAllWithMaestroAndParticipantes();
 

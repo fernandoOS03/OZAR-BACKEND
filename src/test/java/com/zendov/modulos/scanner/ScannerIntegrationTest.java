@@ -53,7 +53,6 @@ import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
-import com.zendov.modulos.scanner.dtos.HistorialEscaneoProjection;
 import com.zendov.modulos.scanner.dtos.ParticipanteHistorialDTO;
 import com.zendov.modulos.scanner.dtos.RegistrarEscaneoRequestDTO;
 import com.zendov.modulos.scanner.dtos.RegistrarEscaneoResponseDTO;
@@ -131,7 +130,13 @@ class ScannerIntegrationTest {
         ReflectionTestUtils.setField(jwtFilter, "jwtDenylistService", jwtDenylistService);
 
         // Inicializar servicios con componentes reales y mocks
-        staffService = new StaffService(staffRepository, eventoRepository, passwordEncoder, jwtUtil, tenantRunner);
+        staffService = new StaffService(
+                staffRepository,
+                eventoRepository,
+                passwordEncoder,
+                jwtUtil,
+                tenantRunner,
+                new com.zendov.core.security.RateLimitingService(jdbcTemplate));
         escaneoService = new EscaneoService(beneficioRepository, escaneoRepository, participantRepository,
                 staffRepository, tenantRunner, new SecurityHelper());
         historialEscaneoService = new HistorialEscaneoService(eventoRepository, escaneoRepository, tenantRunner,
@@ -226,9 +231,16 @@ class ScannerIntegrationTest {
             }
         };
 
-        when(jdbcTemplate.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(tenantId), any(),
-                any(), any()))
-                .thenReturn(List.of(tenantId));
+        when(jdbcTemplate.queryForObject(anyString(),
+                any(org.springframework.jdbc.core.RowMapper.class),
+                eq(tenantId)))
+                .thenReturn(new com.zendov.core.multitenancy.TenantMetadataCacheService.TenantMetadata(
+                        eventoId,
+                        tenantId,
+                        evento.getSlug(),
+                        null,
+                        true,
+                        java.util.Set.of()));
 
         jwtFilter.doFilter(request, response, (req, res) -> tenantFilter.doFilter(req, res, filterChain));
 
@@ -315,74 +327,6 @@ class ScannerIntegrationTest {
         UUID participanteId = participante.getId();
         LocalDateTime fechaEscaneoEsperada = LocalDateTime.now().minusHours(2);
 
-        // Mock de proyección nativa devuelta por la única query SQL
-        HistorialEscaneoProjection mockProjection = new HistorialEscaneoProjection() {
-            @Override
-            public UUID getParticipanteId() {
-                return participanteId;
-            }
-
-            @Override
-            public String getNombres() {
-                return "Maria";
-            }
-
-            @Override
-            public String getApellidos() {
-                return "Alvarez";
-            }
-
-            @Override
-            public String getNroDocumento() {
-                return "47891234";
-            }
-
-            @Override
-            public String getEmail() {
-                return "maria.alvarez@example.com";
-            }
-
-            @Override
-            public String getCodigoViaje() {
-                return "VIAJE-777";
-            }
-
-            @Override
-            public String getEstadoGeneral() {
-                return "CONFIRMADO";
-            }
-
-            @Override
-            public UUID getBeneficioId() {
-                return beneficioId;
-            }
-
-            @Override
-            public String getBeneficioNombre() {
-                return "Almuerzo Buffet";
-            }
-
-            @Override
-            public Integer getBeneficioOrden() {
-                return 1;
-            }
-
-            @Override
-            public UUID getEscaneoId() {
-                return UUID.randomUUID();
-            }
-
-            @Override
-            public LocalDateTime getFechaEscaneo() {
-                return fechaEscaneoEsperada;
-            }
-
-            @Override
-            public String getStaffNombre() {
-                return "Operador Scanner";
-            }
-        };
-
         participante.setEstadoGeneral(com.zendov.shared.enums.EstadoGeneralEnum.CONFIRMADO);
         EscaneoEntity escaneo = new EscaneoEntity();
         escaneo.setId(UUID.randomUUID());
@@ -391,7 +335,11 @@ class ScannerIntegrationTest {
         escaneo.setStaff(staff);
         escaneo.setFechaEscaneo(fechaEscaneoEsperada);
 
-        when(participantRepository.findAllActiveOrderByCreatedAtAsc()).thenReturn(List.of(participante));
+        when(participantRepository.findConfirmadosParaScannerPaginado(
+                eq(null), any())).thenReturn(new org.springframework.data.domain.PageImpl<>(
+                        List.of(participante),
+                        org.springframework.data.domain.PageRequest.of(0, 100),
+                        1));
         when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(List.of(beneficio));
         when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneo));
 
@@ -417,10 +365,10 @@ class ScannerIntegrationTest {
         assertEquals(fechaEscaneoEsperada, estadoBeneficio.fechaEscaneo());
 
         // Verificaciones críticas de rendimiento y guardrails.
-        verify(participantRepository, times(1)).findAllActiveOrderByCreatedAtAsc();
+        verify(participantRepository, times(1))
+                .findConfirmadosParaScannerPaginado(eq(null), any());
         verify(beneficioRepository, times(1)).findByEstadoTrueOrderByOrdenAsc();
         verify(escaneoRepository, times(1)).findByParticipanteIdIn(any());
-        verify(escaneoRepository, never()).findHistorialCompleto();
 
         // PROHIBIDO llamadas a findAll() o joins manuales en memoria
         verify(escaneoRepository, never()).findAll();

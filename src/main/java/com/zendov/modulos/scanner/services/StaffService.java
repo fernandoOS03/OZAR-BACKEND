@@ -16,7 +16,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
@@ -107,7 +106,6 @@ public class StaffService {
         return action.get();
     }
 
-    @Transactional(readOnly = true)
     public List<StaffResponseDTO> listarStaffPorEvento(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
@@ -130,12 +128,58 @@ public class StaffService {
         return action.get();
     }
 
-    public StaffLoginResponseDTO login(StaffLoginRequestDTO request) {
-        return login(request, "0.0.0.0");
+    public CrearStaffResponseDTO regenerarPin(UUID eventoId, UUID staffId) {
+        EventoEntity evento = eventoRepository.findById(eventoId)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
+
+        return tenantRunner.runInTenant(evento.getTenantId(), () -> {
+            StaffEntity staff = staffRepository.findById(staffId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Staff no encontrado con ID: " + staffId));
+            validarStaffDelEvento(staff, eventoId);
+
+            String pin = generarPin();
+            staff.setPinAcceso(passwordEncoder.encode(pin));
+            staff.setEstadoActivo(true);
+            StaffEntity guardado = staffRepository.save(staff);
+
+            return new CrearStaffResponseDTO(
+                    guardado.getId(),
+                    guardado.getNombreCompleto(),
+                    guardado.getDocumentoIdentidad(),
+                    pin,
+                    evento.getId(),
+                    evento.getNombre());
+        });
     }
 
-    public StaffLoginResponseDTO login(StaffLoginRequestDTO request, String tenantHeader, String clientIp) {
-        return login(request, clientIp);
+    public StaffResponseDTO cambiarEstado(UUID eventoId, UUID staffId, boolean activo) {
+        EventoEntity evento = eventoRepository.findById(eventoId)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
+
+        return tenantRunner.runInTenant(evento.getTenantId(), () -> {
+            StaffEntity staff = staffRepository.findById(staffId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Staff no encontrado con ID: " + staffId));
+            validarStaffDelEvento(staff, eventoId);
+            staff.setEstadoActivo(activo);
+            StaffEntity actualizado = staffRepository.save(staff);
+            return new StaffResponseDTO(
+                    actualizado.getId(),
+                    actualizado.getNombreCompleto(),
+                    actualizado.getDocumentoIdentidad(),
+                    actualizado.getEstadoActivo(),
+                    evento.getId(),
+                    evento.getNombre());
+        });
+    }
+
+    private void validarStaffDelEvento(StaffEntity staff, UUID eventoId) {
+        if (staff.getEvento() == null || !eventoId.equals(staff.getEvento().getId())) {
+            throw new ResourceNotFoundException("Staff no encontrado en el evento indicado");
+        }
+    }
+
+    public StaffLoginResponseDTO login(StaffLoginRequestDTO request) {
+        return login(request, "0.0.0.0");
     }
 
     public StaffLoginResponseDTO login(StaffLoginRequestDTO request, String clientIp) {

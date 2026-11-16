@@ -9,7 +9,7 @@ import java.util.UUID;
 public record EscaneoSyncItemDTO(
         @NotBlank(message = "El ID o documento del participante es obligatorio")
         @Size(max = 50, message = "El identificador del participante no debe exceder los 50 caracteres")
-        @Pattern(regexp = "^[a-zA-Z0-9_-]+$", message = "El identificador del participante contiene caracteres inválidos")
+        @Pattern(regexp = "^[a-zA-Z0-9._-]+$", message = "El identificador del participante contiene caracteres inválidos")
         String idParticipante,
 
         @NotNull(message = "El timestamp del escaneo es obligatorio")
@@ -22,11 +22,11 @@ public record EscaneoSyncItemDTO(
         String deviceId,
 
         @Size(max = 50, message = "El documento de identidad no debe exceder los 50 caracteres")
-        @Pattern(regexp = "^[a-zA-Z0-9_-]+$", message = "El documento de identidad contiene caracteres inválidos")
+        @Pattern(regexp = "^[a-zA-Z0-9._-]+$", message = "El documento de identidad contiene caracteres inválidos")
         String documentoIdentidad,
 
         @Size(max = 50, message = "El código de viaje no debe exceder los 50 caracteres")
-        @Pattern(regexp = "^[a-zA-Z0-9_-]+$", message = "El código de viaje contiene caracteres inválidos")
+        @Pattern(regexp = "^[a-zA-Z0-9._-]+$", message = "El código de viaje contiene caracteres inválidos")
         String codigoViaje) {
 
     public EscaneoSyncItemDTO(String idParticipante, Long timestampEscaneo, UUID beneficioId, String staffId,

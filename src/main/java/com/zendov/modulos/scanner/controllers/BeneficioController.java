@@ -49,25 +49,22 @@ public class BeneficioController {
         return ResponseEntity.ok(response);
     }
 
-    @GetMapping("/eventos/{eventoId}/beneficios/activos")
-    public ResponseEntity<List<BeneficioResponseDTO>> listarActivosPorEvento(
-            @PathVariable UUID eventoId) {
-        tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
-        List<BeneficioResponseDTO> response = beneficioService.listarActivosPorEvento(eventoId);
-        return ResponseEntity.ok(response);
-    }
-
-    @PutMapping("/beneficios/{id}")
+    @PutMapping("/eventos/{eventoId}/beneficios/{id}")
     public ResponseEntity<BeneficioResponseDTO> actualizarBeneficio(
+            @PathVariable UUID eventoId,
             @PathVariable UUID id,
             @RequestBody @Valid ActualizarBeneficioRequestDTO request) {
-        BeneficioResponseDTO response = beneficioService.actualizarBeneficio(id, request);
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        BeneficioResponseDTO response = beneficioService.actualizarBeneficio(eventoId, id, request);
         return ResponseEntity.ok(response);
     }
 
-    @DeleteMapping("/beneficios/{id}")
-    public ResponseEntity<Void> desactivarBeneficio(@PathVariable UUID id) {
-        beneficioService.desactivarBeneficio(id);
+    @DeleteMapping("/eventos/{eventoId}/beneficios/{id}")
+    public ResponseEntity<Void> desactivarBeneficio(
+            @PathVariable UUID eventoId,
+            @PathVariable UUID id) {
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        beneficioService.desactivarBeneficio(eventoId, id);
         return ResponseEntity.noContent().build();
     }
 }

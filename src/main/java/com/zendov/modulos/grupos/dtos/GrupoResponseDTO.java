@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.zendov.modulos.grupos.entities.GrupoEntity;
+import com.zendov.modulos.grupos.repositories.GrupoListadoProjection;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 
 /**
@@ -49,6 +50,22 @@ public record GrupoResponseDTO(
         }
     }
 
+    // Constructor a partir de proyección optimizada — para el listado sin hidratar entidades completas
+    public GrupoResponseDTO(GrupoListadoProjection projection) {
+        this(
+                projection.getId(),
+                projection.getNombre(),
+                projection.getGenero(),
+                projection.getEdadMinima(),
+                projection.getEdadMaxima(),
+                projection.getCapacidadMax(),
+                projection.getCriteriosDinamicos(),
+                projection.getAlumnosActuales() != null ? projection.getAlumnosActuales().intValue() : 0,
+                projection.getMaestroId(),
+                formatearNombreMaestro(projection.getMaestroNombres(), projection.getMaestroApellidos()),
+                null);
+    }
+
     // Constructor de resumen — para el listado (sin lista de miembros)
     public GrupoResponseDTO(GrupoEntity grupo) {
         this(
@@ -87,6 +104,16 @@ public record GrupoResponseDTO(
     // encapsulamos en métodos para no repetir el ternario en
     // cada constructor.
     // =========================================================
+
+    private static String formatearNombreMaestro(String nombres, String apellidos) {
+        if (nombres == null && apellidos == null) {
+            return null;
+        }
+        String n = nombres != null ? nombres.trim() : "";
+        String a = apellidos != null ? apellidos.trim() : "";
+        String completo = (n + " " + a).trim();
+        return completo.isEmpty() ? null : completo;
+    }
 
     private static String generoName(GrupoEntity g) {
         return g.getGenero();

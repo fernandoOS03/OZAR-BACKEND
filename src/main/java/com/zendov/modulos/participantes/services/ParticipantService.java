@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.math.BigDecimal;
 import java.net.URI;
+import java.sql.SQLException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -226,8 +227,23 @@ public class ParticipantService {
 					dto.origenAdmin());
 			return guardarParticipante(dtoSanitizado);
 		} catch (DataIntegrityViolationException e) {
-			throw new BadRequestException("El participante con este documento ya está registrado.");
+			if (esViolacionUnica(e)) {
+				throw new BadRequestException("El participante con este documento ya está registrado.");
+			}
+			throw e;
 		}
+	}
+
+	private boolean esViolacionUnica(DataIntegrityViolationException exception) {
+		Throwable cause = exception;
+		while (cause != null) {
+			if (cause instanceof SQLException sqlException
+					&& "23505".equals(sqlException.getSQLState())) {
+				return true;
+			}
+			cause = cause.getCause();
+		}
+		return false;
 	}
 
 	private ParticipanteResponseDTO guardarParticipante(ParticipanteRegistroDTO dto) {

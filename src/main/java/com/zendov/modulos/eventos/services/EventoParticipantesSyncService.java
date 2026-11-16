@@ -10,7 +10,7 @@ import com.zendov.modulos.pagos.services.TarifaConfigService;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.participantes.services.ParticipantStateContextService;
-import com.zendov.modulos.participantes.utils.CodigoViajeGenerator;
+import com.zendov.shared.utils.CredentialCodeGenerator;
 import com.zendov.modulos.viajes.entities.TravelInformationEntity;
 import com.zendov.shared.enums.EstadoGrupoEnum;
 import com.zendov.shared.enums.EstadoHospedajeEnum;
@@ -141,7 +141,7 @@ public class EventoParticipantesSyncService {
                 // 5. FOTOCHECKS
                 if (!fotochecksAnterior && finalConfig.isFotochecksActivo()) {
                     if (p.getCodigoViaje() == null || p.getCodigoViaje().isBlank()) {
-                        p.setCodigoViaje(CodigoViajeGenerator.generar());
+                        p.setCodigoViaje(CredentialCodeGenerator.generar());
                         modificado = true;
                     }
                 } else if (fotochecksAnterior != finalConfig.isFotochecksActivo()) {

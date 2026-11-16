@@ -4,6 +4,7 @@ import com.zendov.core.security.RateLimitingService;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.scanner.dtos.CrearStaffRequestDTO;
 import com.zendov.modulos.scanner.dtos.CrearStaffResponseDTO;
+import com.zendov.modulos.scanner.dtos.CambiarEstadoStaffRequestDTO;
 import com.zendov.modulos.scanner.dtos.StaffLoginRequestDTO;
 import com.zendov.modulos.scanner.dtos.StaffLoginResponseDTO;
 import com.zendov.modulos.scanner.services.StaffService;
@@ -65,6 +66,24 @@ public class ScannerController {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
         List<StaffResponseDTO> response = staffService.listarStaffPorEvento(eventoId);
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/eventos/{eventoId}/staff/{staffId}/regenerar-pin")
+    public ResponseEntity<CrearStaffResponseDTO> regenerarPin(
+            @PathVariable UUID eventoId,
+            @PathVariable UUID staffId) {
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        return ResponseEntity.ok(staffService.regenerarPin(eventoId, staffId));
+    }
+
+    @PatchMapping("/eventos/{eventoId}/staff/{staffId}/estado")
+    public ResponseEntity<StaffResponseDTO> cambiarEstado(
+            @PathVariable UUID eventoId,
+            @PathVariable UUID staffId,
+            @RequestBody @Valid CambiarEstadoStaffRequestDTO request) {
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        return ResponseEntity.ok(
+                staffService.cambiarEstado(eventoId, staffId, request.activo()));
     }
 
     // ==========================================================

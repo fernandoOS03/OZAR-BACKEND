@@ -107,7 +107,7 @@ public class GrupoService {
     @Transactional(readOnly = true)
     public List<GrupoResponseDTO> listarGrupos() {
         assertOwnership();
-        return grupoRepository.findAllWithMaestroAndParticipantes()
+        return grupoRepository.findAllForListing()
                 .stream()
                 .map(GrupoResponseDTO::new)
                 .toList();
@@ -426,7 +426,11 @@ public class GrupoService {
         if (genero == null || genero.isBlank()) {
             return "MIXTO";
         }
-        return genero.trim().toUpperCase();
+        String normalizado = genero.trim().toUpperCase();
+        if (!"MASCULINO".equals(normalizado) && !"FEMENINO".equals(normalizado) && !"MIXTO".equals(normalizado)) {
+            throw new BadRequestException("El género del grupo debe ser MASCULINO, FEMENINO o MIXTO.");
+        }
+        return normalizado;
     }
 
     private List<ParticipantsEntity> obtenerAlumnos(GrupoEntity grupo) {

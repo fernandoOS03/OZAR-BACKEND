@@ -113,7 +113,9 @@ public class SyncService {
         if (!beneficioIds.isEmpty()) {
             List<BeneficioEntity> listaBeneficios = beneficioRepository.findAllById(beneficioIds);
             for (BeneficioEntity b : listaBeneficios) {
-                beneficiosMap.put(b.getId(), b);
+                if (Boolean.TRUE.equals(b.getEstado())) {
+                    beneficiosMap.put(b.getId(), b);
+                }
             }
         }
 
@@ -353,7 +355,7 @@ public class SyncService {
             int totalEscaneados = 0;
 
             for (SyncParticipanteProjection fila : filas) {
-                boolean entregado = (fila.getEscaneoId() != null);
+                boolean entregado = Boolean.TRUE.equals(fila.getTieneEscaneo());
                 if (entregado) {
                     totalEscaneados++;
                 }

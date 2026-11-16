@@ -64,7 +64,7 @@ public class ParticipantsEntity {
 	@Builder.Default
 	private Map<String, Object> respuestasDinamicas = new HashMap<>();
 
-	@Column(name = "codigo_viaje", length = 5)
+	@Column(name = "codigo_viaje", length = 10)
 	private String codigoViaje;
 
 	@Enumerated(EnumType.STRING)

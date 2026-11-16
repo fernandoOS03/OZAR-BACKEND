@@ -1,11 +1,13 @@
 package com.zendov.modulos.grupos.dtos;
 
+import jakarta.validation.constraints.NotBlank;
 import java.util.Map;
 import java.util.UUID;
 
 public record GrupoRequestDTO(
 
-                // Opcional: si no se envía, el servicio auto-genera el nombre
+                // Obligatorio: nombre del grupo
+                @NotBlank(message = "El nombre del grupo es obligatorio")
                 String nombre,
 
                 // Opcionales: solo se aplican como filtro de agrupación si el formulario

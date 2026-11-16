@@ -43,6 +43,52 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
             countQuery = "SELECT count(p) FROM ParticipantsEntity p")
     Page<ParticipantsEntity> findAllWithRelations(Pageable pageable);
 
+    @Query(value = """
+            SELECT p.*
+            FROM participantes p
+            WHERE p.deleted_at IS NULL
+              AND p.estado_general IN ('CONFIRMADO', 'COMPLETADO')
+              AND (
+                    :search IS NULL
+                    OR TRIM(:search) = ''
+                    OR COALESCE(
+                        p.respuestas_dinamicas->>'nombres',
+                        p.respuestas_dinamicas->>'nombre_s',
+                        p.respuestas_dinamicas->>'nombre',
+                        '') ILIKE CONCAT('%', :search, '%')
+                    OR COALESCE(
+                        p.respuestas_dinamicas->>'nroDocumento',
+                        p.respuestas_dinamicas->>'dni',
+                        '') ILIKE CONCAT('%', :search, '%')
+                    OR COALESCE(p.codigo_viaje, '') ILIKE CONCAT('%', :search, '%')
+                  )
+            ORDER BY p.created_at ASC
+            """,
+            countQuery = """
+            SELECT COUNT(*)
+            FROM participantes p
+            WHERE p.deleted_at IS NULL
+              AND p.estado_general IN ('CONFIRMADO', 'COMPLETADO')
+              AND (
+                    :search IS NULL
+                    OR TRIM(:search) = ''
+                    OR COALESCE(
+                        p.respuestas_dinamicas->>'nombres',
+                        p.respuestas_dinamicas->>'nombre_s',
+                        p.respuestas_dinamicas->>'nombre',
+                        '') ILIKE CONCAT('%', :search, '%')
+                    OR COALESCE(
+                        p.respuestas_dinamicas->>'nroDocumento',
+                        p.respuestas_dinamicas->>'dni',
+                        '') ILIKE CONCAT('%', :search, '%')
+                    OR COALESCE(p.codigo_viaje, '') ILIKE CONCAT('%', :search, '%')
+                  )
+            """,
+            nativeQuery = true)
+    Page<ParticipantsEntity> findConfirmadosParaScannerPaginado(
+            @Param("search") String search,
+            Pageable pageable);
+
     @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' IN (:dnis)", nativeQuery = true)
     List<ParticipantsEntity> findByNroDocumentoIn(@Param("dnis") Collection<String> dnis);
 
@@ -173,4 +219,16 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     Page<ParticipantsEntity> findAllActiveOrderByCreatedAtAsc(Pageable pageable);
 
     List<ParticipantsEntity> findByCategoriaTarifaIgnoreCaseAndDeletedAtIsNull(String categoriaTarifa);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = """
+            UPDATE participantes
+            SET codigo_viaje = :codigoViaje
+            WHERE id = :participanteId
+              AND (codigo_viaje IS NULL OR TRIM(codigo_viaje) = '')
+            """, nativeQuery = true)
+    int asignarCodigoViajeSiNoExiste(
+            @Param("participanteId") UUID participanteId,
+            @Param("codigoViaje") String codigoViaje
+    );
 }
