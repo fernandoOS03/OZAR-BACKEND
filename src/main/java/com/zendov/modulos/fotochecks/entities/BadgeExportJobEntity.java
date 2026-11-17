@@ -32,6 +32,9 @@ public class BadgeExportJobEntity {
     @Column(name = "total_participants", nullable = false)
     private int totalParticipants;
 
+    @Column(name = "processed_participants", nullable = false)
+    private int processedParticipants = 0;
+
     @Column(name = "download_url", columnDefinition = "TEXT")
     private String downloadUrl;
 

@@ -62,7 +62,8 @@ public class BadgeExportJobService {
                     eventId,
                     config,
                     request.effectivePageConfig(),
-                    participants
+                    participants,
+                    (processed) -> updateProgress(jobId, processed)
             );
 
             String destinationKey = "exports/" + tenantId + "/badges/" + jobId + ".pdf";
@@ -79,6 +80,14 @@ public class BadgeExportJobService {
     }
 
     @Transactional
+    public void updateProgress(UUID jobId, int processed) {
+        jobRepository.findById(jobId).ifPresent(job -> {
+            job.setProcessedParticipants(processed);
+            jobRepository.save(job);
+        });
+    }
+
+    @Transactional
     public void updateJobStatus(UUID jobId, BadgeExportJobStatus status, String downloadUrl, String errorMessage) {
         jobRepository.findById(jobId).ifPresent(job -> {
             job.setStatus(status);
@@ -88,7 +97,10 @@ public class BadgeExportJobService {
             if (errorMessage != null) {
                 job.setErrorMessage(errorMessage);
             }
-            if (status == BadgeExportJobStatus.DONE || status == BadgeExportJobStatus.FAILED) {
+            if (status == BadgeExportJobStatus.DONE) {
+                job.setProcessedParticipants(job.getTotalParticipants());
+                job.setCompletedAt(Instant.now());
+            } else if (status == BadgeExportJobStatus.FAILED) {
                 job.setCompletedAt(Instant.now());
             }
             jobRepository.save(job);
@@ -101,6 +113,7 @@ public class BadgeExportJobService {
                 entity.getEventId(),
                 entity.getStatus(),
                 entity.getTotalParticipants(),
+                entity.getProcessedParticipants(),
                 entity.getDownloadUrl(),
                 entity.getErrorMessage(),
                 entity.getCreatedAt(),

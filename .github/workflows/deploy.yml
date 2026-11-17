@@ -26,7 +26,7 @@ jobs:
         run: chmod +x ./mvnw
 
       - name: Ejecutar pruebas unitarias y de integración (M-21)
-        run: ./mvnw -B test
+        run: ./mvnw -B -ntp test
 
   build-and-push:
     name: Build and Push Docker Image

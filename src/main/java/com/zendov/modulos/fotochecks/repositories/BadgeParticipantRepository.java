@@ -20,7 +20,6 @@ public interface BadgeParticipantRepository extends Repository<com.zendov.modulo
             LEFT JOIN habitaciones hab ON hab.id = p.habitacion_id
             LEFT JOIN hoteles h ON h.id = hab.hotel_id
             WHERE p.deleted_at IS NULL
-              AND p.estado_general = 'COMPLETADO'
             ORDER BY p.created_at ASC, p.id ASC
             """, nativeQuery = true)
     List<BadgeParticipantProjection> findAllEligible();
@@ -36,7 +35,6 @@ public interface BadgeParticipantRepository extends Repository<com.zendov.modulo
             LEFT JOIN habitaciones hab ON hab.id = p.habitacion_id
             LEFT JOIN hoteles h ON h.id = hab.hotel_id
             WHERE p.deleted_at IS NULL
-              AND p.estado_general = 'COMPLETADO'
               AND p.grupo_id = :groupId
             ORDER BY p.created_at ASC, p.id ASC
             """, nativeQuery = true)
@@ -53,7 +51,6 @@ public interface BadgeParticipantRepository extends Repository<com.zendov.modulo
             LEFT JOIN habitaciones hab ON hab.id = p.habitacion_id
             LEFT JOIN hoteles h ON h.id = hab.hotel_id
             WHERE p.deleted_at IS NULL
-              AND p.estado_general = 'COMPLETADO'
               AND p.id IN (:participantIds)
             ORDER BY p.created_at ASC, p.id ASC
             """, nativeQuery = true)

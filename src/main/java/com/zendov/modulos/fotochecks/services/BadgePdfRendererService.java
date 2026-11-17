@@ -49,6 +49,19 @@ public class BadgePdfRendererService {
             PageConfigDTO pageConfig,
             List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants
     ) {
+        return render(eventId, config, pageConfig, participants, null);
+    }
+
+    public byte[] render(
+            UUID eventId,
+            BadgeConfigDTO config,
+            PageConfigDTO pageConfig,
+            List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants,
+            java.util.function.Consumer<Integer> progressConsumer
+    ) {
+        if (participants == null || participants.isEmpty()) {
+            throw new BadRequestException("No se encontraron participantes registrados para generar los fotochecks.");
+        }
         try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             PageConfigDTO effectivePage = pageConfig != null ? pageConfig : new PageConfigDTO(
                     PageFormat.A4, PageOrientation.PORTRAIT, BigDecimal.valueOf(0.5), BigDecimal.valueOf(0.2), true
@@ -64,25 +77,27 @@ public class BadgePdfRendererService {
                 log.info("Logo para fotocheck precargado exitosamente en memoria ({} bytes)", logoBytes.length);
             }
 
-            if (participants.isEmpty()) {
-                document.newPage();
-            } else {
-                int columns = columns(config, effectivePage, page);
-                int rows = rows(config, effectivePage, page);
-                int perPage = effectivePage.format() == PageFormat.EXACT_SIZE ? 1 : Math.max(1, columns * rows);
-                for (int index = 0; index < participants.size(); index++) {
-                    if (index % perPage == 0) {
-                        if (index > 0) {
-                            document.newPage();
-                        }
-                        renderPage(writer.getDirectContent(), config, effectivePage, page,
-                                participants.subList(index, Math.min(index + perPage, participants.size())),
-                                columns, rows, logoBytes);
+            int columns = columns(config, effectivePage, page);
+            int rows = rows(config, effectivePage, page);
+            int perPage = effectivePage.format() == PageFormat.EXACT_SIZE ? 1 : Math.max(1, columns * rows);
+            for (int index = 0; index < participants.size(); index++) {
+                if (index % perPage == 0) {
+                    if (index > 0) {
+                        document.newPage();
                     }
+                    writer.setPageEmpty(false);
+                    renderPage(writer.getDirectContent(), config, effectivePage, page,
+                            participants.subList(index, Math.min(index + perPage, participants.size())),
+                            columns, rows, logoBytes);
+                }
+                if (progressConsumer != null) {
+                    progressConsumer.accept(index + 1);
                 }
             }
             document.close();
             return output.toByteArray();
+        } catch (BadRequestException exception) {
+            throw exception;
         } catch (IOException exception) {
             throw new IllegalStateException("No se pudo generar el PDF de fotochecks.", exception);
         } catch (Exception exception) {

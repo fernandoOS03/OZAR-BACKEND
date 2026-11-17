@@ -26,8 +26,10 @@ public class BadgeParticipantQueryService {
             rows = repository.findAllEligible();
         } else if (request.groupId() != null) {
             rows = repository.findEligibleByGroup(request.groupId());
-        } else {
+        } else if (request.participantIds() != null && !request.participantIds().isEmpty()) {
             rows = repository.findEligibleByIds(request.participantIds());
+        } else {
+            rows = List.of();
         }
         return rows.stream().map(this::snapshot).toList();
     }

@@ -10,6 +10,7 @@ public record BadgeExportJobStatusDTO(
         UUID eventId,
         BadgeExportJobStatus status,
         int totalParticipants,
+        int processedParticipants,
         String downloadUrl,
         String errorMessage,
         Instant createdAt,

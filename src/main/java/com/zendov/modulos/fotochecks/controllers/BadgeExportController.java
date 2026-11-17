@@ -49,8 +49,12 @@ public class BadgeExportController {
         List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants =
                 participantQueryService.findEligible(request);
 
+        if (participants.isEmpty()) {
+            throw new com.zendov.core.exceptions.BadRequestException(
+                    "No se encontraron participantes registrados para exportar fotochecks.");
+        }
+
         boolean isAsync = Boolean.TRUE.equals(forceAsync)
-                || Boolean.TRUE.equals(request.all())
                 || participants.size() > ASYNC_THRESHOLD;
 
         if (isAsync) {
