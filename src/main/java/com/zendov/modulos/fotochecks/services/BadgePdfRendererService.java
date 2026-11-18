@@ -15,9 +15,10 @@ import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfContentByte;
 import com.lowagie.text.pdf.PdfWriter;
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.security.SafeAssetUrlValidator;
 import com.zendov.modulos.fotochecks.dtos.*;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import javax.imageio.ImageIO;
@@ -32,7 +33,6 @@ import java.util.*;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class BadgePdfRendererService {
 
     private static final float POINTS_PER_CM = 28.3464567f;
@@ -42,6 +42,20 @@ public class BadgePdfRendererService {
     private static final BaseFont COURIER = createFont(BaseFont.COURIER);
 
     private final BadgeConfigService badgeConfigService;
+    private final SafeAssetUrlValidator safeAssetUrlValidator;
+
+    @Autowired
+    public BadgePdfRendererService(
+            BadgeConfigService badgeConfigService,
+            @Autowired(required = false) SafeAssetUrlValidator safeAssetUrlValidator
+    ) {
+        this.badgeConfigService = badgeConfigService;
+        this.safeAssetUrlValidator = safeAssetUrlValidator;
+    }
+
+    public BadgePdfRendererService(BadgeConfigService badgeConfigService) {
+        this(badgeConfigService, null);
+    }
 
     public byte[] render(
             UUID eventId,
@@ -79,7 +93,26 @@ public class BadgePdfRendererService {
 
             int columns = columns(config, effectivePage, page);
             int rows = rows(config, effectivePage, page);
+            if (effectivePage.format() != PageFormat.EXACT_SIZE && (columns <= 0 || rows <= 0)) {
+                throw new BadRequestException("El tamaño del fotocheck excede el área disponible de la página con los márgenes seleccionados.");
+            }
             int perPage = effectivePage.format() == PageFormat.EXACT_SIZE ? 1 : Math.max(1, columns * rows);
+
+            Image sharedLogoImage = null;
+            if (logoBytes != null) {
+                try {
+                    sharedLogoImage = Image.getInstance(logoBytes);
+                    float badgeWidth = cm(config.badge().widthCm().floatValue());
+                    float badgeHeight = cm(config.badge().heightCm().floatValue());
+                    float headerHeight = badgeHeight * 0.18f;
+                    float maxLogoW = badgeWidth * 0.70f;
+                    float maxLogoH = headerHeight * 0.65f;
+                    sharedLogoImage.scaleToFit(maxLogoW, maxLogoH);
+                } catch (Exception e) {
+                    log.warn("No se pudo preparar la instancia compartida de imagen de logo: {}", e.getMessage());
+                }
+            }
+
             for (int index = 0; index < participants.size(); index++) {
                 if (index % perPage == 0) {
                     if (index > 0) {
@@ -88,7 +121,7 @@ public class BadgePdfRendererService {
                     writer.setPageEmpty(false);
                     renderPage(writer.getDirectContent(), config, effectivePage, page,
                             participants.subList(index, Math.min(index + perPage, participants.size())),
-                            columns, rows, logoBytes);
+                            columns, rows, sharedLogoImage);
                 }
                 if (progressConsumer != null) {
                     progressConsumer.accept(index + 1);
@@ -113,7 +146,7 @@ public class BadgePdfRendererService {
             List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants,
             int columns,
             int rows,
-            byte[] logoBytes
+            Image sharedLogoImage
     ) throws Exception {
         float badgeWidth = cm(config.badge().widthCm().floatValue());
         float badgeHeight = cm(config.badge().heightCm().floatValue());
@@ -126,7 +159,7 @@ public class BadgePdfRendererService {
             int row = exact ? 0 : index / columns;
             float x = exact ? 0 : margin + column * (badgeWidth + gap);
             float y = exact ? 0 : page.height() - margin - badgeHeight - row * (badgeHeight + gap);
-            renderBadge(canvas, config, participants.get(index), x, y, badgeWidth, badgeHeight, logoBytes);
+            renderBadge(canvas, config, participants.get(index), x, y, badgeWidth, badgeHeight, sharedLogoImage);
             if (!exact && pageConfig.cropMarks()) {
                 drawCropMarks(canvas, x, y, badgeWidth, badgeHeight);
             }
@@ -141,7 +174,7 @@ public class BadgePdfRendererService {
             float y,
             float width,
             float height,
-            byte[] logoBytes
+            Image sharedLogoImage
     ) throws Exception {
         Color bgColor = color(config.baseStyle().backgroundColor());
         fill(canvas, x, y, width, height, bgColor);
@@ -157,17 +190,13 @@ public class BadgePdfRendererService {
         float slotY = y + height - 8f;
         fill(canvas, slotX, slotY, slotWidth, slotHeight, new Color(220, 220, 220));
 
-        // Logo
-        if (logoBytes != null) {
+        // Logo (reutiliza el mismo XObject de imagen para todo el lote)
+        if (sharedLogoImage != null) {
             try {
-                Image logoImg = Image.getInstance(logoBytes);
-                float maxLogoW = width * 0.70f;
-                float maxLogoH = headerHeight * 0.65f;
-                logoImg.scaleToFit(maxLogoW, maxLogoH);
                 float logoX = x + width * 0.08f;
-                float logoY = headerY + (headerHeight - logoImg.getScaledHeight()) / 2f;
-                logoImg.setAbsolutePosition(logoX, logoY);
-                canvas.addImage(logoImg);
+                float logoY = headerY + (headerHeight - sharedLogoImage.getScaledHeight()) / 2f;
+                sharedLogoImage.setAbsolutePosition(logoX, logoY);
+                canvas.addImage(sharedLogoImage);
             } catch (Exception e) {
                 log.warn("No se pudo renderizar el logo en el badge: {}", e.getMessage());
             }
@@ -196,7 +225,8 @@ public class BadgePdfRendererService {
             }
         }
         groupText = groupText.toUpperCase(Locale.ROOT);
-        Font footerFont = new Font(HELVETICA_BOLD, 9.5f, Font.BOLD, Color.WHITE);
+        Color footerTextColor = resolveFooterTextColor(footerColorHex);
+        Font footerFont = new Font(HELVETICA_BOLD, 9.5f, Font.BOLD, footerTextColor);
         float footerTextX = x + width * 0.08f;
         float footerTextY = footerY + (footerHeight - 9.5f) / 2f + 2f;
         showText(canvas, groupText, footerTextX, footerTextY, footerFont);
@@ -329,14 +359,54 @@ public class BadgePdfRendererService {
             return combined.isBlank() ? text(participant.dynamicAnswers(), "fullName") : combined;
         }
         if ("documentNumber".equals(key)) {
+            String tipo = text(participant.dynamicAnswers(), "tipoDocumento");
             String doc = text(participant.dynamicAnswers(), "numeroDocumento");
-            return doc != null ? doc : text(participant.dynamicAnswers(), "documentNumber");
+            if (doc == null || doc.isBlank()) {
+                doc = text(participant.dynamicAnswers(), "nroDocumento");
+            }
+            if (doc == null || doc.isBlank()) {
+                doc = text(participant.dynamicAnswers(), "documentNumber");
+            }
+            if (doc != null && !doc.isBlank()) {
+                String tipoStr = (tipo != null && !tipo.isBlank()) ? tipo.trim() : "DNI";
+                return tipoStr + " " + doc.trim();
+            }
+            return null;
         }
         if ("management.groupName".equals(key)) return participant.groupName();
-        if ("management.hotelName".equals(key)) return participant.hotelName();
+        if ("management.hotelName".equals(key)) {
+            String hName = participant.hotelName();
+            String rNum = participant.roomNumber();
+            if (hName != null && !hName.isBlank()) {
+                if (rNum != null && !rNum.isBlank()) {
+                    return hName.trim() + " - Hab. " + rNum.trim();
+                }
+                return hName.trim();
+            }
+            return null;
+        }
         if ("management.roomNumber".equals(key)) return participant.roomNumber();
         if (key.startsWith("form.")) return text(participant.dynamicAnswers(), key.substring("form.".length()));
         return text(participant.dynamicAnswers(), key);
+    }
+
+    private Color resolveFooterTextColor(String hexColor) {
+        if (hexColor == null || hexColor.isBlank()) {
+            return Color.WHITE;
+        }
+        String clean = hexColor.replace("#", "").trim();
+        if (clean.length() != 6) {
+            return Color.WHITE;
+        }
+        try {
+            int r = Integer.parseInt(clean.substring(0, 2), 16);
+            int g = Integer.parseInt(clean.substring(2, 4), 16);
+            int b = Integer.parseInt(clean.substring(4, 6), 16);
+            double luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+            return luminance > 0.4 ? color("#062E61") : Color.WHITE;
+        } catch (NumberFormatException e) {
+            return Color.WHITE;
+        }
     }
 
     private String text(JsonNode answers, String key) {
@@ -349,6 +419,10 @@ public class BadgePdfRendererService {
 
     private byte[] loadLogoImage(String logoUrl) {
         if (logoUrl == null || logoUrl.isBlank()) {
+            return null;
+        }
+        if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(logoUrl)) {
+            log.warn("URL de logo bloqueada por SafeAssetUrlValidator: {}", logoUrl);
             return null;
         }
         try {
@@ -433,16 +507,16 @@ public class BadgePdfRendererService {
 
     private int columns(BadgeConfigDTO config, PageConfigDTO pageConfig, PageDimensions page) {
         float available = page.width() - 2 * cm(pageConfig.marginCm().floatValue());
-        return fit(available, cm(config.badge().widthCm().floatValue()), cm(pageConfig.gapCm().floatValue()));
+        return fitCount(available, cm(config.badge().widthCm().floatValue()), cm(pageConfig.gapCm().floatValue()));
     }
 
     private int rows(BadgeConfigDTO config, PageConfigDTO pageConfig, PageDimensions page) {
         float available = page.height() - 2 * cm(pageConfig.marginCm().floatValue());
-        return fit(available, cm(config.badge().heightCm().floatValue()), cm(pageConfig.gapCm().floatValue()));
+        return fitCount(available, cm(config.badge().heightCm().floatValue()), cm(pageConfig.gapCm().floatValue()));
     }
 
-    private int fit(float available, float item, float gap) {
-        return Math.max(1, (int) Math.floor((available + gap) / (item + gap)));
+    private int fitCount(float available, float item, float gap) {
+        return Math.max(0, (int) Math.floor((available + gap) / (item + gap)));
     }
 
     private PageDimensions pageDimensions(BadgeConfigDTO config, PageConfigDTO pageConfig) {

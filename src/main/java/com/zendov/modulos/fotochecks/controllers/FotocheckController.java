@@ -44,6 +44,7 @@ public class FotocheckController {
         this(fotocheckService, null);
     }
 
+    @Deprecated(forRemoval = true)
     @PostMapping("/{eventId}/fotochecks/export")
     public ResponseEntity<byte[]> exportar(
             @PathVariable UUID eventId,

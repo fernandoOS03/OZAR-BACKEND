@@ -56,4 +56,27 @@ public interface BadgeParticipantRepository extends Repository<com.zendov.modulo
             """, nativeQuery = true)
     List<BadgeParticipantProjection> findEligibleByIds(
             @Param("participantIds") List<UUID> participantIds);
+
+    @Query(value = """
+            SELECT MAX(p.updated_at)
+            FROM participantes p
+            WHERE p.deleted_at IS NULL
+            """, nativeQuery = true)
+    java.time.Instant findMaxUpdatedAt();
+
+    @Query(value = """
+            SELECT MAX(p.updated_at)
+            FROM participantes p
+            WHERE p.deleted_at IS NULL
+              AND p.grupo_id = :groupId
+            """, nativeQuery = true)
+    java.time.Instant findMaxUpdatedAtByGroup(@Param("groupId") UUID groupId);
+
+    @Query(value = """
+            SELECT MAX(p.updated_at)
+            FROM participantes p
+            WHERE p.deleted_at IS NULL
+              AND p.id IN (:participantIds)
+            """, nativeQuery = true)
+    java.time.Instant findMaxUpdatedAtByIds(@Param("participantIds") List<UUID> participantIds);
 }

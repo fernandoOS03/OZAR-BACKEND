@@ -276,6 +276,7 @@ public class BadgeConfigService {
         // Variants validation
         if (config.variants() != null) {
             Set<String> variantIds = new HashSet<>();
+            Set<String> variantConditions = new HashSet<>();
             for (BadgeVariantDTO variant : config.variants()) {
                 if (!variantIds.add(variant.id())) {
                     throw new BadRequestException("ID de variante duplicado: " + variant.id());
@@ -292,6 +293,11 @@ public class BadgeConfigService {
                 }
                 if (condition.operator() == null) {
                     throw new BadRequestException("Operador de condición obligatorio.");
+                }
+                String conditionValue = condition.value() != null ? condition.value().trim().toLowerCase() : "";
+                String conditionSignature = condition.fieldKey().trim().toLowerCase() + ":::" + conditionValue;
+                if (!variantConditions.add(conditionSignature)) {
+                    throw new BadRequestException("No se permiten variantes duplicadas: ya existe una variante para el valor '" + (condition.value() != null ? condition.value().trim() : "") + "'");
                 }
                 if (!HEX_COLOR.matcher(variant.footerBandColor()).matches()) {
                     throw new BadRequestException("footerBandColor de la variante debe ser un color hexadecimal válido.");

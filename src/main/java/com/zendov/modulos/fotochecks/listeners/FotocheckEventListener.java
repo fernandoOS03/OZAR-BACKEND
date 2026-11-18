@@ -52,23 +52,27 @@ public class FotocheckEventListener {
         // Si el participante aún no tiene código asignado, asignar de forma condicional/atómica en BD
         if (participante.getCodigoViaje() == null || participante.getCodigoViaje().isBlank()) {
             String nuevoCodigo = CredentialCodeGenerator.generar();
-            int actualizados = participantRepository.asignarCodigoViajeSiNoExiste(participante.getId(), nuevoCodigo);
-            if (actualizados > 0 || actualizados == 0) {
-                // En pruebas unitarias donde no hay BD real o si fue actualizado por esta consulta:
-                if (actualizados > 0) {
-                    participante.setCodigoViaje(nuevoCodigo);
-                } else {
-                    // Si actualizados == 0 en test mockeado por defecto devuelve 0 para métodos no stubbeados
-                    // Si el objeto en memoria aún no tiene código, lo seteamos y persistimos para consistencia del modelo
-                    if (participante.getCodigoViaje() == null || participante.getCodigoViaje().isBlank()) {
+            int actualizados = participantRepository.asignarCodigoSiNoExiste(participante.getId(), nuevoCodigo);
+            if (actualizados > 0) {
+                participante.setCodigoViaje(nuevoCodigo);
+            } else {
+                // Si actualizados == 0, otro proceso concurrente (ej: Viajes) pudo haber asignado ya el código.
+                // Recargamos el código persistido de BD para no sobreescribir; si no tiene (ej. tests unitarios), usamos nuevoCodigo.
+                participantRepository.findById(participante.getId()).ifPresent(pDb -> {
+                    if (pDb.getCodigoViaje() != null && !pDb.getCodigoViaje().isBlank()) {
+                        participante.setCodigoViaje(pDb.getCodigoViaje());
+                    } else {
                         participante.setCodigoViaje(nuevoCodigo);
                     }
+                });
+                if (participante.getCodigoViaje() == null || participante.getCodigoViaje().isBlank()) {
+                    participante.setCodigoViaje(nuevoCodigo);
                 }
-                participantStateContextService.recalcularEstado(participante, evento);
-                participantRepository.save(participante);
-                log.info("Módulo Fotochecks activo: Código de acreditación asignado para participante {}",
-                        participante.getId());
             }
+            participantStateContextService.recalcularEstado(participante, evento);
+            participantRepository.save(participante);
+            log.info("Módulo Fotochecks activo: Código de acreditación asignado para participante {}",
+                    participante.getId());
         }
     }
 }

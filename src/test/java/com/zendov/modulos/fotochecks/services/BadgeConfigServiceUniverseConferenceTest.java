@@ -143,4 +143,38 @@ class BadgeConfigServiceUniverseConferenceTest {
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Campo de condición no disponible");
     }
+
+    @Test
+    @DisplayName("Debe rechazar variantes con valores de condición duplicados")
+    void testRechazarVarianteDuplicada() {
+        BadgeConfigDTO duplicada = new BadgeConfigDTO(
+                2,
+                "UNIVERSE_CONFERENCE",
+                new BadgeSizeDTO(BadgePreset.A6, BigDecimal.valueOf(10.5), BigDecimal.valueOf(14.8)),
+                new BadgeHeaderDTO(null, true),
+                BadgeFixedZonesDTO.defaultUniverseConference(),
+                List.of(),
+                BadgeBaseStyleDTO.defaultUniverseConference(),
+                List.of(
+                        new BadgeVariantDTO(
+                                "var-1",
+                                "Grupo VIP",
+                                new BadgeConditionDTO("management.groupName", ColorRuleOperator.EQUALS, "VIP"),
+                                "#2E7CF6"
+                        ),
+                        new BadgeVariantDTO(
+                                "var-2",
+                                "Otro VIP",
+                                new BadgeConditionDTO("management.groupName", ColorRuleOperator.EQUALS, "vip"),
+                                "#FF0000"
+                        )
+                )
+        );
+
+        when(eventoRepository.findById(eventId)).thenReturn(Optional.of(evento));
+
+        assertThatThrownBy(() -> service.update(eventId, duplicada))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("No se permiten variantes duplicadas");
+    }
 }

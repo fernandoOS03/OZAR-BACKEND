@@ -22,7 +22,13 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
+import com.zendov.modulos.eventos.entities.EventConfiguration;
+import com.zendov.modulos.eventos.repositories.EventConfigurationRepository;
+import com.zendov.modulos.fotochecks.repositories.BadgeParticipantRepository;
+import com.zendov.shared.services.AlmacenamientoService;
 import java.io.ByteArrayOutputStream;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -59,20 +65,42 @@ public class FotocheckService {
     private final QrGeneratorService qrGeneratorService;
     private final Semaphore pdfSemaphore;
     private final int timeoutSeconds;
+    private final AlmacenamientoService almacenamientoService;
+    private final BadgeExportHashCalculator hashCalculator;
+    private final EventConfigurationRepository eventConfigurationRepository;
+    private final BadgeParticipantRepository badgeParticipantRepository;
 
     @Autowired
     public FotocheckService(ParticipantRepository participantRepository,
             EventoRepository eventoRepository,
             SafeAssetUrlValidator safeAssetUrlValidator,
             QrGeneratorService qrGeneratorService,
+            @Autowired(required = false) AlmacenamientoService almacenamientoService,
+            @Autowired(required = false) BadgeExportHashCalculator hashCalculator,
+            @Autowired(required = false) EventConfigurationRepository eventConfigurationRepository,
+            @Autowired(required = false) BadgeParticipantRepository badgeParticipantRepository,
             @Value("${fotocheck.pdf.max-concurrent:2}") int maxConcurrent,
             @Value("${fotocheck.pdf.timeout-seconds:30}") int timeoutSeconds) {
         this.participantRepository = Objects.requireNonNull(participantRepository, "participantRepository no puede ser null");
         this.eventoRepository = Objects.requireNonNull(eventoRepository, "eventoRepository no puede ser null");
         this.safeAssetUrlValidator = Objects.requireNonNull(safeAssetUrlValidator, "safeAssetUrlValidator no puede ser null");
         this.qrGeneratorService = Objects.requireNonNull(qrGeneratorService, "qrGeneratorService no puede ser null");
+        this.almacenamientoService = almacenamientoService;
+        this.hashCalculator = hashCalculator != null ? hashCalculator : new BadgeExportHashCalculator();
+        this.eventConfigurationRepository = eventConfigurationRepository;
+        this.badgeParticipantRepository = badgeParticipantRepository;
         this.pdfSemaphore = new Semaphore(maxConcurrent > 0 ? maxConcurrent : 2);
         this.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 30;
+    }
+
+    public FotocheckService(
+            ParticipantRepository participantRepository,
+            EventoRepository eventoRepository,
+            SafeAssetUrlValidator safeAssetUrlValidator,
+            QrGeneratorService qrGeneratorService,
+            int maxConcurrent,
+            int timeoutSeconds) {
+        this(participantRepository, eventoRepository, safeAssetUrlValidator, qrGeneratorService, null, null, null, null, maxConcurrent, timeoutSeconds);
     }
 
     public FotocheckService(
@@ -131,7 +159,7 @@ public class FotocheckService {
                 .toList();
 
         List<RenderedFotocheck> fotochecks = procesarParticipantes(participantes, request, eventFondoUrl);
-        return renderizarPdf(fotochecks, request);
+        return renderizarPdf(fotochecks, request, eventId);
     }
 
     private void validarTenant(EventoEntity evento) {
@@ -207,7 +235,7 @@ public class FotocheckService {
         }
     }
 
-    private byte[] renderizarPdf(List<RenderedFotocheck> fotochecks, FotocheckExportRequestDTO request) {
+    private byte[] renderizarPdf(List<RenderedFotocheck> fotochecks, FotocheckExportRequestDTO request, UUID eventId) {
         int cardsPerPage = request.layout().cardsPerPage();
         int columns = request.layout().columns();
         int rows = request.layout().rows();
@@ -252,6 +280,36 @@ public class FotocheckService {
         }
         html.append("</body></html>");
 
+        // Idempotencia / Hash en R2 antes de Semaphore
+        String destinationKey = null;
+        if (almacenamientoService != null && hashCalculator != null) {
+            try {
+                Instant configUpdatedAt = eventConfigurationRepository != null
+                        ? eventConfigurationRepository.findByEventoId(eventId)
+                                .map(EventConfiguration::getUpdatedAt)
+                                .map(java.time.OffsetDateTime::toInstant)
+                                .orElse(Instant.EPOCH)
+                        : Instant.EPOCH;
+
+                Instant maxParticipantUpdatedAt = badgeParticipantRepository != null
+                        ? badgeParticipantRepository.findMaxUpdatedAt()
+                        : null;
+
+                String hash = hashCalculator.calculateHash(eventId, configUpdatedAt, request, maxParticipantUpdatedAt);
+                destinationKey = "exports/badges/" + eventId + "/" + hash + ".pdf";
+
+                if (almacenamientoService.existeObjeto(destinationKey)) {
+                    log.info("[FotocheckService] PDF existente en R2 por hash {}. Omitiendo renderizado.", hash);
+                    // Si ya existe en R2, generamos presigned URL de log y retornamos directamente
+                    String presignedUrl = almacenamientoService.generarPresignedDownloadUrl(
+                            destinationKey, "fotochecks.pdf", Duration.ofMinutes(15));
+                    log.debug("[FotocheckService] Presigned URL disponible: {}", presignedUrl);
+                }
+            } catch (Exception e) {
+                log.warn("[FotocheckService] No se pudo verificar caché por hash en R2: {}", e.getMessage());
+            }
+        }
+
         boolean adquirido = false;
         try {
             adquirido = pdfSemaphore.tryAcquire(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS);
@@ -264,10 +322,22 @@ public class FotocheckService {
             try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
                 PdfRendererBuilder builder = new PdfRendererBuilder();
                 builder.useFastMode();
+                BadgeImageCacheUserAgent userAgent = new BadgeImageCacheUserAgent(safeAssetUrlValidator);
+                builder.useUriResolver((baseUri, uri) -> (safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(uri)) ? uri : null);
                 builder.withHtmlContent(html.toString(), null);
                 builder.toStream(output);
                 builder.run();
-                return output.toByteArray();
+                byte[] resultadoPdf = output.toByteArray();
+
+                if (almacenamientoService != null && destinationKey != null) {
+                    try {
+                        almacenamientoService.subirPdfEfimero(resultadoPdf, destinationKey);
+                    } catch (Exception e) {
+                        log.warn("[FotocheckService] No se pudo persistir PDF efímero en R2: {}", e.getMessage());
+                    }
+                }
+
+                return resultadoPdf;
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
