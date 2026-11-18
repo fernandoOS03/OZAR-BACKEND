@@ -66,15 +66,22 @@ public class ViajesEventListener {
 
         if (participante.getCodigoViaje() == null || participante.getCodigoViaje().isBlank()) {
             String nuevoCodigo = CredentialCodeGenerator.generar();
-            int actualizados = participantRepository.asignarCodigoViajeSiNoExiste(participante.getId(), nuevoCodigo);
-            if (actualizados > 0 || actualizados == 0) {
-                if (actualizados > 0) {
-                    participante.setCodigoViaje(nuevoCodigo);
-                } else if (participante.getCodigoViaje() == null || participante.getCodigoViaje().isBlank()) {
+            int actualizados = participantRepository.asignarCodigoSiNoExiste(participante.getId(), nuevoCodigo);
+            if (actualizados > 0) {
+                participante.setCodigoViaje(nuevoCodigo);
+            } else {
+                participantRepository.findById(participante.getId()).ifPresent(pDb -> {
+                    if (pDb.getCodigoViaje() != null && !pDb.getCodigoViaje().isBlank()) {
+                        participante.setCodigoViaje(pDb.getCodigoViaje());
+                    } else {
+                        participante.setCodigoViaje(nuevoCodigo);
+                    }
+                });
+                if (participante.getCodigoViaje() == null || participante.getCodigoViaje().isBlank()) {
                     participante.setCodigoViaje(nuevoCodigo);
                 }
-                log.info("Código de viaje generado para participante {}: {}", participante.getId(), participante.getCodigoViaje());
             }
+            log.info("Código de viaje generado para participante {}: {}", participante.getId(), participante.getCodigoViaje());
         }
 
         TravelInformationEntity infoViaje = travelInformationRepository.findByParticipanteId(participante.getId())

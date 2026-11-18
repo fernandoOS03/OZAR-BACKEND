@@ -3,6 +3,7 @@ package com.zendov.shared.services;
 import java.io.IOException;
 import java.io.InputStream;
 import java.text.Normalizer;
+import java.time.Duration;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,11 +31,17 @@ import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.S3Object;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
 
 /**
  * Servicio centralizado para la gestión de almacenamiento de archivos en Cloudflare R2
@@ -69,6 +76,7 @@ public class AlmacenamientoService {
     }
 
     private final S3Client s3Client;
+    private final S3Presigner s3Presigner;
     private final UserRepository userRepository;
     private final SecurityHelper securityHelper;
     private final TenantOwnershipGuard tenantOwnershipGuard;
@@ -87,12 +95,14 @@ public class AlmacenamientoService {
     @Autowired
     public AlmacenamientoService(
             S3Client s3Client,
+            @Autowired(required = false) S3Presigner s3Presigner,
             UserRepository userRepository,
             SecurityHelper securityHelper,
             TenantOwnershipGuard tenantOwnershipGuard,
             RateLimitingService rateLimitingService,
             @Autowired(required = false) PlatformTransactionManager transactionManager) {
         this.s3Client = s3Client;
+        this.s3Presigner = s3Presigner;
         this.userRepository = userRepository;
         this.securityHelper = securityHelper;
         this.tenantOwnershipGuard = tenantOwnershipGuard;
@@ -110,7 +120,7 @@ public class AlmacenamientoService {
             UserRepository userRepository,
             SecurityHelper securityHelper,
             TenantOwnershipGuard tenantOwnershipGuard) {
-        this(s3Client, userRepository, securityHelper, tenantOwnershipGuard, new RateLimitingService(), null);
+        this(s3Client, null, userRepository, securityHelper, tenantOwnershipGuard, new RateLimitingService(), null);
     }
 
     public AlmacenamientoService(
@@ -119,7 +129,7 @@ public class AlmacenamientoService {
             SecurityHelper securityHelper,
             TenantOwnershipGuard tenantOwnershipGuard,
             RateLimitingService rateLimitingService) {
-        this(s3Client, userRepository, securityHelper, tenantOwnershipGuard, rateLimitingService, null);
+        this(s3Client, null, userRepository, securityHelper, tenantOwnershipGuard, rateLimitingService, null);
     }
 
     /**
@@ -414,6 +424,104 @@ public class AlmacenamientoService {
         }
 
         return extensionSanitizada;
+    }
+
+    /**
+     * Verifica mediante una solicitud HEAD a R2 si un objeto ya existe en el bucket.
+     *
+     * @param clave Clave del objeto en R2.
+     * @return true si el objeto existe, false si no existe o ante error 404.
+     */
+    public boolean existeObjeto(String clave) {
+        if (s3Client == null || nombreBucket == null || clave == null || clave.isBlank()) {
+            return false;
+        }
+        try {
+            HeadObjectRequest peticion = HeadObjectRequest.builder()
+                    .bucket(nombreBucket)
+                    .key(clave)
+                    .build();
+            s3Client.headObject(peticion);
+            return true;
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            log.warn("Error consultando HEAD para '{}' en R2: {}", clave, e.getMessage());
+            return false;
+        } catch (Exception e) {
+            log.warn("Error inesperado en HEAD para '{}' en R2: {}", clave, e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Genera una Presigned URL con expiración temporal para descarga directa desde R2
+     * sin que el flujo binario pase por la memoria del servidor Tomcat.
+     *
+     * @param clave Clave del objeto en R2.
+     * @param nombreArchivo Nombre sugerido para el archivo al descargarse.
+     * @param duracion Tiempo de vigencia de la firma (ej. 15 minutos).
+     * @return URL presignada válida.
+     */
+    public String generarPresignedDownloadUrl(String clave, String nombreArchivo, Duration duracion) {
+        if (s3Presigner == null || nombreBucket == null || clave == null || clave.isBlank()) {
+            log.warn("S3Presigner o bucket no configurados. Retornando URL pública como fallback.");
+            return construirUrlPublica(clave);
+        }
+        try {
+            String sanitizedFilename = (nombreArchivo != null && !nombreArchivo.isBlank())
+                    ? nombreArchivo.replaceAll("[^a-zA-Z0-9._-]", "_")
+                    : "descarga.pdf";
+
+            GetObjectRequest getObjectRequest = GetObjectRequest.builder()
+                    .bucket(nombreBucket)
+                    .key(clave)
+                    .responseContentDisposition("attachment; filename=\"" + sanitizedFilename + "\"")
+                    .build();
+
+            GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
+                    .signatureDuration(duracion != null ? duracion : Duration.ofMinutes(15))
+                    .getObjectRequest(getObjectRequest)
+                    .build();
+
+            PresignedGetObjectRequest presigned = s3Presigner.presignGetObject(presignRequest);
+            return presigned.url().toString();
+        } catch (Exception e) {
+            log.error("Error al generar presigned URL para {}: {}", clave, e.getMessage(), e);
+            return construirUrlPublica(clave);
+        }
+    }
+
+    /**
+     * Sube un archivo PDF efímero a Cloudflare R2 bajo un prefijo temporal.
+     *
+     * @param contenidoPdf Bytes del PDF.
+     * @param claveDestino Clave en R2 (ej: exports/badges/{eventId}/{hash}.pdf).
+     * @return Clave de destino.
+     */
+    public String subirPdfEfimero(byte[] contenidoPdf, String claveDestino) {
+        if (s3Client == null || nombreBucket == null) {
+            log.warn("S3Client o Bucket no configurados. No se pudo persistir el PDF en R2.");
+            return null;
+        }
+        try {
+            PutObjectRequest peticion = PutObjectRequest.builder()
+                    .bucket(nombreBucket)
+                    .key(claveDestino)
+                    .contentType("application/pdf")
+                    .build();
+
+            s3Client.putObject(peticion, RequestBody.fromBytes(contenidoPdf));
+            log.info("PDF efímero subido a R2 en la clave: {}", claveDestino);
+            return claveDestino;
+        } catch (S3Exception excepcionS3) {
+            log.error("Error al subir PDF efímero a R2: {}", excepcionS3.awsErrorDetails().errorMessage(), excepcionS3);
+            throw new BadRequestException("Error al almacenar el PDF efímero en R2: "
+                    + excepcionS3.awsErrorDetails().errorMessage());
+        }
     }
 
     /**

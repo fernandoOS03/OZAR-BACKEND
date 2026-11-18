@@ -231,4 +231,16 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
             @Param("participanteId") UUID participanteId,
             @Param("codigoViaje") String codigoViaje
     );
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = """
+            UPDATE participantes
+            SET codigo_viaje = :codigo
+            WHERE id = :id
+              AND (codigo_viaje IS NULL OR TRIM(codigo_viaje) = '')
+            """, nativeQuery = true)
+    int asignarCodigoSiNoExiste(
+            @Param("id") UUID id,
+            @Param("codigo") String codigo
+    );
 }

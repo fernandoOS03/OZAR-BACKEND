@@ -173,6 +173,7 @@ public class SecurityConfig {
 		configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Tenant-ID", "Accept", "X-Internal-Migration-Key"));
 		configuration.setExposedHeaders(List.of("Authorization", "Retry-After"));
 		configuration.setAllowCredentials(true);
+		configuration.setMaxAge(86400L);
 
 		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
 		source.registerCorsConfiguration("/**", configuration);
