@@ -86,7 +86,7 @@ public class BadgeExportSseService {
                         .name("COMPLETE")
                         .data(payload));
                 emitter.complete();
-            } catch (IOException e) {
+            } catch (IOException | IllegalStateException e) {
                 log.debug("Error cerrando SSE al completar jobId={}: {}", jobId, e.getMessage());
             }
         }
@@ -109,13 +109,13 @@ public class BadgeExportSseService {
                         .name("ERROR")
                         .data(payload));
                 emitter.complete();
-            } catch (IOException e) {
+            } catch (IOException | IllegalStateException e) {
                 log.debug("Error cerrando SSE tras fallo jobId={}: {}", jobId, e.getMessage());
             }
         }
     }
 
-    private void removeEmitter(UUID jobId, SseEmitter emitter) {
+    public void removeEmitter(UUID jobId, SseEmitter emitter) {
         List<SseEmitter> jobEmitters = emitters.get(jobId);
         if (jobEmitters != null) {
             jobEmitters.remove(emitter);

@@ -6,7 +6,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import java.util.Locale;
 
 public enum BadgePreset {
-    CR80(8.56, 5.40),
+    CR80(5.40, 8.56),
     A6(10.50, 14.80),
     A7(7.40, 10.50),
     TEN_BY_FIFTEEN(10.00, 15.00),

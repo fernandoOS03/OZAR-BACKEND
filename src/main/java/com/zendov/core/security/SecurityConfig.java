@@ -43,7 +43,8 @@ public class SecurityConfig {
 				.cors(cors -> cors.configurationSource(corsConfigurationSource))
 				.csrf(csrf -> csrf.disable())
 				.authorizeHttpRequests(auth -> {
-					// 1. Preflight OPTIONS y Health Check
+					// 1. Despachos asíncronos (SSE) / error, Preflight OPTIONS y Health Check
+					auth.dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC, jakarta.servlet.DispatcherType.ERROR).permitAll();
 					auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
 					auth.requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll();
 

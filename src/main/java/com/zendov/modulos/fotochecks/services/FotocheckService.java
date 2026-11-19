@@ -27,9 +27,7 @@ import com.zendov.modulos.eventos.repositories.EventConfigurationRepository;
 import com.zendov.modulos.fotochecks.repositories.BadgeParticipantRepository;
 import com.zendov.shared.services.AlmacenamientoService;
 import java.io.ByteArrayOutputStream;
-import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -299,11 +297,11 @@ public class FotocheckService {
                 destinationKey = "exports/badges/" + eventId + "/" + hash + ".pdf";
 
                 if (almacenamientoService.existeObjeto(destinationKey)) {
-                    log.info("[FotocheckService] PDF existente en R2 por hash {}. Omitiendo renderizado.", hash);
-                    // Si ya existe en R2, generamos presigned URL de log y retornamos directamente
-                    String presignedUrl = almacenamientoService.generarPresignedDownloadUrl(
-                            destinationKey, "fotochecks.pdf", Duration.ofMinutes(15));
-                    log.debug("[FotocheckService] Presigned URL disponible: {}", presignedUrl);
+                    log.info("[FotocheckService] PDF existente en R2 por hash {}. Retornando desde caché R2.", hash);
+                    byte[] cachedPdf = almacenamientoService.descargarObjeto(destinationKey);
+                    if (cachedPdf != null && cachedPdf.length > 0) {
+                        return cachedPdf;
+                    }
                 }
             } catch (Exception e) {
                 log.warn("[FotocheckService] No se pudo verificar caché por hash en R2: {}", e.getMessage());
@@ -323,6 +321,7 @@ public class FotocheckService {
                 PdfRendererBuilder builder = new PdfRendererBuilder();
                 builder.useFastMode();
                 BadgeImageCacheUserAgent userAgent = new BadgeImageCacheUserAgent(safeAssetUrlValidator);
+                builder.useHttpStreamImplementation(userAgent.asStreamFactory());
                 builder.useUriResolver((baseUri, uri) -> (safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(uri)) ? uri : null);
                 builder.withHtmlContent(html.toString(), null);
                 builder.toStream(output);

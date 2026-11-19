@@ -12,13 +12,26 @@ public record BadgeExportRequestDTO(
         @Size(max = 5000) List<UUID> participantIds,
         UUID groupId,
         Boolean all,
+        String variantId,
+        Boolean allVariants,
         @Valid PageConfigDTO pageConfig
 ) {
-    @AssertTrue(message = "Debe especificar participantIds, groupId o all=true, pero no más de un selector")
+    public BadgeExportRequestDTO(
+            List<UUID> participantIds,
+            UUID groupId,
+            Boolean all,
+            PageConfigDTO pageConfig
+    ) {
+        this(participantIds, groupId, all, null, null, pageConfig);
+    }
+
+    @AssertTrue(message = "Debe especificar exactamente un selector: participantIds, groupId, all=true, variantId o allVariants=true")
     public boolean hasExactlyOneSelector() {
         int selectors = participantIds != null && !participantIds.isEmpty() ? 1 : 0;
         selectors += groupId != null ? 1 : 0;
         selectors += Boolean.TRUE.equals(all) ? 1 : 0;
+        selectors += (variantId != null && !variantId.isBlank()) ? 1 : 0;
+        selectors += Boolean.TRUE.equals(allVariants) ? 1 : 0;
         return selectors == 1;
     }
 
@@ -29,8 +42,8 @@ public record BadgeExportRequestDTO(
         return new PageConfigDTO(
                 PageFormat.A4,
                 PageOrientation.PORTRAIT,
+                BigDecimal.valueOf(1.0),
                 BigDecimal.valueOf(0.5),
-                BigDecimal.valueOf(0.2),
                 true
         );
     }

@@ -458,6 +458,34 @@ public class AlmacenamientoService {
     }
 
     /**
+     * Descarga un objeto almacenado en Cloudflare R2 como arreglo de bytes.
+     *
+     * @param clave Clave del objeto en R2.
+     * @return Bytes del objeto o null si no existe / ocurre un error de lectura.
+     */
+    public byte[] descargarObjeto(String clave) {
+        if (s3Client == null || nombreBucket == null || clave == null || clave.isBlank()) {
+            return null;
+        }
+        try {
+            GetObjectRequest peticion = GetObjectRequest.builder()
+                    .bucket(nombreBucket)
+                    .key(clave)
+                    .build();
+            return s3Client.getObjectAsBytes(peticion).asByteArray();
+        } catch (NoSuchKeyException e) {
+            log.warn("Objeto no encontrado en R2 para '{}': {}", clave, e.getMessage());
+            return null;
+        } catch (S3Exception e) {
+            log.warn("Error descargando '{}' desde R2 (status {}): {}", clave, e.statusCode(), e.getMessage());
+            return null;
+        } catch (Exception e) {
+            log.warn("Error inesperado descargando '{}' desde R2: {}", clave, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * Genera una Presigned URL con expiración temporal para descarga directa desde R2
      * sin que el flujo binario pase por la memoria del servidor Tomcat.
      *

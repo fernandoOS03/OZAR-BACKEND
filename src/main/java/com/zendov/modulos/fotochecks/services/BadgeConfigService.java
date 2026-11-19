@@ -99,11 +99,21 @@ public class BadgeConfigService {
                         BadgeFieldValueType.TEXT, false, true, false, List.of())
         ));
         formularioCampoRepository.findAllByOrderByOrdenAsc().stream()
-                .map(field -> new AvailableBadgeFieldDTO(
-                        "form." + field.getLlave(), field.getEtiqueta(), BadgeFieldSource.FORM,
-                        BadgeFieldValueType.TEXT, Boolean.TRUE.equals(field.getRequerido()), true,
-                        isColorable(field.getTipo()), isColorable(field.getTipo())
-                                ? field.getOpcionesComoLista() : List.of()))
+                .map(field -> {
+                    List<String> opciones = field.getOpcionesComoLista();
+                    boolean colorable = isColorable(field.getTipo())
+                            || !opciones.isEmpty()
+                            || isCatalogField(field.getLlave(), field.getEtiqueta());
+                    return new AvailableBadgeFieldDTO(
+                            "form." + field.getLlave(),
+                            field.getEtiqueta(),
+                            BadgeFieldSource.FORM,
+                            BadgeFieldValueType.TEXT,
+                            Boolean.TRUE.equals(field.getRequerido()),
+                            true,
+                            colorable,
+                            colorable ? opciones : List.of());
+                })
                 .forEach(fields::add);
         return fields;
     }
@@ -123,6 +133,18 @@ public class BadgeConfigService {
             return resolveAccountLogo(event);
         }
         return null;
+    }
+
+    @Transactional(readOnly = true)
+    public String resolveEventName(UUID eventId) {
+        if (eventId == null || eventoRepository == null) {
+            return "";
+        }
+        return eventoRepository.findById(eventId)
+                .map(EventoEntity::getNombre)
+                .filter(name -> name != null && !name.isBlank())
+                .map(String::trim)
+                .orElse("");
     }
 
     private String resolveAccountLogo(EventoEntity event) {
@@ -181,6 +203,15 @@ public class BadgeConfigService {
         return type == com.zendov.modulos.formularios.enums.TipoCampoEnum.SELECT
                 || type == com.zendov.modulos.formularios.enums.TipoCampoEnum.RADIO
                 || type == com.zendov.modulos.formularios.enums.TipoCampoEnum.CHECKBOX;
+    }
+
+    private boolean isCatalogField(String llave, String etiqueta) {
+        String key = llave != null ? llave.toLowerCase() : "";
+        String label = etiqueta != null ? etiqueta.toLowerCase() : "";
+        return key.contains("pais") || key.contains("country")
+                || label.contains("país") || label.contains("pais")
+                || key.contains("genero") || key.contains("sexo")
+                || label.contains("género") || label.contains("genero") || label.contains("sexo");
     }
 
     private void validate(UUID eventId, BadgeConfigDTO config) {
@@ -249,7 +280,14 @@ public class BadgeConfigService {
         // Fields validation
         List<AvailableBadgeFieldDTO> available = availableFields(eventId);
         Set<String> availableKeys = new HashSet<>();
-        available.forEach(f -> availableKeys.add(f.key()));
+        for (AvailableBadgeFieldDTO f : available) {
+            availableKeys.add(f.key());
+            if (f.key().startsWith("form.")) {
+                availableKeys.add(f.key().substring("form.".length()));
+            }
+        }
+        availableKeys.add("pais");
+        availableKeys.add("genero");
 
         Set<String> fieldKeys = new HashSet<>();
         Set<Integer> fieldOrders = new HashSet<>();
@@ -294,7 +332,10 @@ public class BadgeConfigService {
                 if (condition.operator() == null) {
                     throw new BadRequestException("Operador de condición obligatorio.");
                 }
-                String conditionValue = condition.value() != null ? condition.value().trim().toLowerCase() : "";
+                if (condition.value() == null || condition.value().trim().isBlank()) {
+                    throw new BadRequestException("El valor de condición de la variante no puede estar vacío.");
+                }
+                String conditionValue = condition.value().trim().toLowerCase();
                 String conditionSignature = condition.fieldKey().trim().toLowerCase() + ":::" + conditionValue;
                 if (!variantConditions.add(conditionSignature)) {
                     throw new BadRequestException("No se permiten variantes duplicadas: ya existe una variante para el valor '" + (condition.value() != null ? condition.value().trim() : "") + "'");

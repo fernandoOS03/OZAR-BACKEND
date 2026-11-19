@@ -20,6 +20,7 @@ public interface BadgeParticipantRepository extends Repository<com.zendov.modulo
             LEFT JOIN habitaciones hab ON hab.id = p.habitacion_id
             LEFT JOIN hoteles h ON h.id = hab.hotel_id
             WHERE p.deleted_at IS NULL
+              AND p.estado_general = 'COMPLETADO'
             ORDER BY p.created_at ASC, p.id ASC
             """, nativeQuery = true)
     List<BadgeParticipantProjection> findAllEligible();
@@ -35,6 +36,7 @@ public interface BadgeParticipantRepository extends Repository<com.zendov.modulo
             LEFT JOIN habitaciones hab ON hab.id = p.habitacion_id
             LEFT JOIN hoteles h ON h.id = hab.hotel_id
             WHERE p.deleted_at IS NULL
+              AND p.estado_general = 'COMPLETADO'
               AND p.grupo_id = :groupId
             ORDER BY p.created_at ASC, p.id ASC
             """, nativeQuery = true)
@@ -51,6 +53,7 @@ public interface BadgeParticipantRepository extends Repository<com.zendov.modulo
             LEFT JOIN habitaciones hab ON hab.id = p.habitacion_id
             LEFT JOIN hoteles h ON h.id = hab.hotel_id
             WHERE p.deleted_at IS NULL
+              AND p.estado_general = 'COMPLETADO'
               AND p.id IN (:participantIds)
             ORDER BY p.created_at ASC, p.id ASC
             """, nativeQuery = true)
@@ -61,6 +64,7 @@ public interface BadgeParticipantRepository extends Repository<com.zendov.modulo
             SELECT MAX(p.updated_at)
             FROM participantes p
             WHERE p.deleted_at IS NULL
+              AND p.estado_general = 'COMPLETADO'
             """, nativeQuery = true)
     java.time.Instant findMaxUpdatedAt();
 
@@ -68,6 +72,7 @@ public interface BadgeParticipantRepository extends Repository<com.zendov.modulo
             SELECT MAX(p.updated_at)
             FROM participantes p
             WHERE p.deleted_at IS NULL
+              AND p.estado_general = 'COMPLETADO'
               AND p.grupo_id = :groupId
             """, nativeQuery = true)
     java.time.Instant findMaxUpdatedAtByGroup(@Param("groupId") UUID groupId);
@@ -76,6 +81,7 @@ public interface BadgeParticipantRepository extends Repository<com.zendov.modulo
             SELECT MAX(p.updated_at)
             FROM participantes p
             WHERE p.deleted_at IS NULL
+              AND p.estado_general = 'COMPLETADO'
               AND p.id IN (:participantIds)
             """, nativeQuery = true)
     java.time.Instant findMaxUpdatedAtByIds(@Param("participantIds") List<UUID> participantIds);

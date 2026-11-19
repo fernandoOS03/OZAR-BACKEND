@@ -2,10 +2,13 @@ package com.zendov.modulos.fotochecks.services;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.modulos.fotochecks.dtos.BadgeConfigDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportRequestDTO;
+import com.zendov.modulos.fotochecks.dtos.BadgeVariantDTO;
 import com.zendov.modulos.fotochecks.repositories.BadgeParticipantProjection;
 import com.zendov.modulos.fotochecks.repositories.BadgeParticipantRepository;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,14 +16,61 @@ import java.util.List;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 public class BadgeParticipantQueryService {
 
     private final BadgeParticipantRepository repository;
     private final ObjectMapper objectMapper;
+    private final BadgeParticipantFieldResolver fieldResolver;
+
+    @Autowired
+    public BadgeParticipantQueryService(
+            BadgeParticipantRepository repository,
+            ObjectMapper objectMapper,
+            BadgeParticipantFieldResolver fieldResolver
+    ) {
+        this.repository = repository;
+        this.objectMapper = objectMapper;
+        this.fieldResolver = fieldResolver != null ? fieldResolver : new BadgeParticipantFieldResolver();
+    }
+
+    public BadgeParticipantQueryService(
+            BadgeParticipantRepository repository,
+            ObjectMapper objectMapper
+    ) {
+        this(repository, objectMapper, new BadgeParticipantFieldResolver());
+    }
 
     @Transactional(readOnly = true)
     public List<BadgeParticipantSnapshot> findEligible(BadgeExportRequestDTO request) {
+        return findEligible(request, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<BadgeParticipantSnapshot> findEligible(BadgeExportRequestDTO request, BadgeConfigDTO config) {
+        if (request.variantId() != null && !request.variantId().isBlank()) {
+            List<BadgeVariantDTO> variants = config != null && config.variants() != null ? config.variants() : List.of();
+            BadgeVariantDTO targetVariant = variants.stream()
+                    .filter(v -> request.variantId().equals(v.id()))
+                    .findFirst()
+                    .orElseThrow(() -> new BadRequestException("Variante de fotocheck no encontrada: " + request.variantId()));
+
+            return repository.findAllEligible().stream()
+                    .map(this::snapshot)
+                    .filter(snapshot -> fieldResolver.matchesVariant(snapshot, targetVariant))
+                    .toList();
+        }
+
+        if (Boolean.TRUE.equals(request.allVariants())) {
+            List<BadgeVariantDTO> variants = config != null && config.variants() != null ? config.variants() : List.of();
+            if (variants.isEmpty()) {
+                return List.of();
+            }
+            return repository.findAllEligible().stream()
+                    .map(this::snapshot)
+                    .filter(snapshot -> variants.stream().anyMatch(v -> fieldResolver.matchesVariant(snapshot, v)))
+                    .toList();
+        }
+
         List<BadgeParticipantProjection> rows;
         if (Boolean.TRUE.equals(request.all())) {
             rows = repository.findAllEligible();

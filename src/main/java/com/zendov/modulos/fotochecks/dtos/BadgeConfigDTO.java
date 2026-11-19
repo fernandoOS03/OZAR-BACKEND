@@ -32,17 +32,7 @@ public record BadgeConfigDTO(
                                 1,
                                 BigDecimal.valueOf(11.0),
                                 true,
-                                1,
-                                new FieldFallbackDTO(FallbackMode.HIDE, null)
-                        ),
-                        new BadgeFieldDTO(
-                                "management.roomNumber",
-                                "Habitación",
-                                "",
                                 2,
-                                BigDecimal.valueOf(10.0),
-                                false,
-                                1,
                                 new FieldFallbackDTO(FallbackMode.HIDE, null)
                         )
                 ),
