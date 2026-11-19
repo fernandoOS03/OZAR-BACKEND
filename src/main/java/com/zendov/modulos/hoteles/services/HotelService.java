@@ -268,7 +268,8 @@ public class HotelService {
         }
 
         for (ParticipantsEntity participante : sinHabitacion) {
-            if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO) {
+            if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO
+                    && participante.getEstadoGeneral() != EstadoGeneralEnum.COMPLETADO) {
                 noAsignados.add(participante.getId());
                 continue;
             }

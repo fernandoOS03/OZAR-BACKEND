@@ -21,11 +21,11 @@ public class UserSessionService {
 
     private final UserRepository userRepository;
 
-    // Caché de TTL corto (5 segundos) para desacoplar lectura de BD en clusters
+    // Caché de TTL corto (30 segundos) para desacoplar lectura de BD en clusters
     // manteniendo la invalidación global casi inmediata tras cambio de contraseña.
     private final Cache<UUID, Integer> tokenVersionCache = Caffeine.newBuilder()
             .maximumSize(50_000)
-            .expireAfterWrite(5, TimeUnit.SECONDS)
+            .expireAfterWrite(30, TimeUnit.SECONDS)
             .build();
 
     @Autowired

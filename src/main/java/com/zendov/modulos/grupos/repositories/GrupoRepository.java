@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +14,9 @@ import com.zendov.modulos.grupos.entities.GrupoEntity;
 
 @Repository
 public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
+
+    @EntityGraph(attributePaths = {"maestro", "maestro.travelInformation", "maestro.accountPay"})
+    Optional<GrupoEntity> findById(UUID id);
 
     Optional<GrupoEntity> findByMaestroId(UUID maestroId);
 
@@ -37,7 +41,15 @@ public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
             """)
     List<GrupoListadoProjection> findAllForListing();
 
-    @Query("SELECT DISTINCT g FROM GrupoEntity g LEFT JOIN FETCH g.maestro LEFT JOIN FETCH g.participantes")
+    @Query("""
+            SELECT DISTINCT g FROM GrupoEntity g
+            LEFT JOIN FETCH g.maestro m
+            LEFT JOIN FETCH m.travelInformation
+            LEFT JOIN FETCH m.accountPay
+            LEFT JOIN FETCH g.participantes p
+            LEFT JOIN FETCH p.travelInformation
+            LEFT JOIN FETCH p.accountPay
+            """)
     List<GrupoEntity> findAllWithMaestroAndParticipantes();
 
     @Query("""

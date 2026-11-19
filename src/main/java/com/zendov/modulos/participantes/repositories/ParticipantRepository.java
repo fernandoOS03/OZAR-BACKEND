@@ -155,6 +155,7 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     @Query(value = "SELECT EXISTS(SELECT 1 FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento)", nativeQuery = true)
     boolean existsByNroDocumento(@Param("nroDocumento") String nroDocumento);
 
+    @EntityGraph(attributePaths = {"travelInformation", "accountPay", "grupo", "habitacion"})
     Optional<ParticipantsEntity> findById(UUID id);
 
     @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento AND codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
@@ -178,10 +179,13 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     @EntityGraph(attributePaths = "grupo")
     List<ParticipantsEntity> findByEstadoGeneralAndGrupoIdInOrderByCreatedAtAsc(EstadoGeneralEnum estadoGeneral, Collection<UUID> grupoIds, Pageable pageable);
 
+    @EntityGraph(attributePaths = {"travelInformation", "accountPay"})
     List<ParticipantsEntity> findByGrupoIsNull();
 
+    @EntityGraph(attributePaths = {"travelInformation", "accountPay"})
     List<ParticipantsEntity> findByHabitacionIsNull();
 
+    @EntityGraph(attributePaths = {"travelInformation", "accountPay"})
     List<ParticipantsEntity> findByGrupoId(UUID grupoId);
 
     long countByHabitacionId(UUID habitacionId);

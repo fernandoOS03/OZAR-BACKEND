@@ -1,6 +1,8 @@
 package com.zendov.modulos.pagos.services;
 
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.pagos.dtos.TarifaRequestDTO;
 import com.zendov.modulos.pagos.dtos.TarifaResponseDTO;
 import com.zendov.modulos.pagos.entities.AccountPayEntity;
@@ -10,6 +12,7 @@ import com.zendov.modulos.pagos.repositories.TarifaConfigRepository;
 import com.zendov.modulos.pagos.repositories.TransaccionRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
+import com.zendov.modulos.participantes.services.ParticipantStateContextService;
 import com.zendov.shared.enums.EstadoPagoEnum;
 import com.zendov.shared.enums.MonedasEnum;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,10 +36,6 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.Map;
-import java.util.UUID;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -49,6 +48,8 @@ public class TarifaConfigService {
     private final ParticipantRepository participantRepository;
     private final TransaccionRepository transaccionRepository;
     private final FormularioCampoRepository formularioCampoRepository;
+    private final EventoRepository eventoRepository;
+    private final ParticipantStateContextService participantStateContextService;
 
     @CacheEvict(value = CacheConfig.TENANT_TARIFAS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
     public TarifaResponseDTO crearTarifa(TarifaRequestDTO dto) {
@@ -180,6 +181,14 @@ public class TarifaConfigService {
             accountPayRepository.saveAll(cuentasParaGuardar);
         }
         if (!participantesParaGuardar.isEmpty()) {
+            if (participantStateContextService != null && eventoRepository != null) {
+                String tenantId = TenantContext.getCurrentTenant();
+                if (tenantId != null && !tenantId.isBlank() && !TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
+                    eventoRepository.findByTenantId(tenantId).ifPresent(evento ->
+                            participantesParaGuardar.forEach(p -> participantStateContextService.recalcularYNotificar(p, evento))
+                    );
+                }
+            }
             participantRepository.saveAll(participantesParaGuardar);
         }
     }

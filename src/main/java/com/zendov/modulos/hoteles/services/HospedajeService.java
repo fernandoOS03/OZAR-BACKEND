@@ -88,8 +88,8 @@ public class HospedajeService {
         participante.setHabitacion(habitacion);
         participante.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
 
-        participantRepository.save(participante);
         recalcularEstadoGeneral(participante);
+        participantRepository.save(participante);
 
         log.info("Participante {} asignado a habitación {} (hotel {})",
                 participanteId, habitacion.getNumero(),
@@ -152,8 +152,8 @@ public class HospedajeService {
         participante.setHabitacion(null);
         participante.setEstadoHospedaje(EstadoHospedajeEnum.PENDIENTE);
 
-        participantRepository.save(participante);
         recalcularEstadoGeneral(participante);
+        participantRepository.save(participante);
 
         log.info("Participante {} desasignado de su habitación.", participanteId);
     }

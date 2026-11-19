@@ -1,27 +1,14 @@
 package com.zendov.modulos.participantes.services;
 
-import java.text.Normalizer;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.math.BigDecimal;
-import java.net.URI;
 import java.sql.SQLException;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
-import com.fasterxml.jackson.databind.JsonNode;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
@@ -34,8 +21,6 @@ import com.zendov.core.multitenancy.TenantMigrationService;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
-import com.zendov.modulos.formularios.entities.FormularioCampoEntity;
-import com.zendov.modulos.formularios.enums.TipoCampoEnum;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
 import com.zendov.modulos.formularios.services.FormularioCampoService;
 import com.zendov.modulos.participantes.dtos.ParticipanteAdminDTO;
@@ -50,7 +35,6 @@ import com.zendov.modulos.viajes.dtos.VerificacionResponseDTO;
 import com.zendov.modulos.viajes.dtos.VerificarViajeDTO;
 import com.zendov.modulos.viajes.services.ViajeService;
 import com.zendov.shared.services.CatalogoService;
-import com.zendov.shared.utils.TimeBoundedCharSequence;
 import com.zendov.modulos.participantes.services.ParticipantStateContextService;
 
 import org.springframework.transaction.annotation.Transactional;
@@ -309,9 +293,8 @@ public class ParticipantService {
 		if (tenantId == null || tenantId.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
 			throw new BadRequestException("El tenant del evento es obligatorio para eliminar un participante");
 		}
-		if (eventoRepository.findByTenantId(tenantId).isEmpty()) {
-			throw new BadRequestException("El tenant no corresponde a un evento válido");
-		}
+		EventoEntity evento = eventoRepository.findByTenantId(tenantId)
+				.orElseThrow(() -> new BadRequestException("El tenant no corresponde a un evento válido"));
 
 		ParticipantsEntity participante = participantRepository.findById(participanteId)
 				.orElseThrow(() -> new ResourceNotFoundException("Participante no encontrado: " + participanteId));
@@ -328,7 +311,7 @@ public class ParticipantService {
 		}
 		participante.setDeletedAt(java.time.LocalDateTime.now());
 		participantRepository.save(participante);
-		eventoRepository.findByTenantId(tenantId).ifPresent(ev -> invalidarCacheReportes(ev.getId()));
+		invalidarCacheReportes(evento.getId());
 	}
 
 }

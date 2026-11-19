@@ -94,8 +94,8 @@ public class GrupoService {
         if (maestro != null) {
             maestro.setGrupo(guardado);
             maestro.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
-            participantRepository.save(maestro);
             recalcularEstadoGeneral(maestro);
+            participantRepository.save(maestro);
             log.info("Grupo '{}' creado con maestro '{}'", guardado.getNombre(), maestro.getNombres());
         } else {
             log.info("Grupo '{}' creado sin maestro", guardado.getNombre());
@@ -142,8 +142,8 @@ public class GrupoService {
             if (maestroActual != null) {
                 maestroActual.setGrupo(null);
                 maestroActual.setEstadoGrupo(EstadoGrupoEnum.PENDIENTE);
-                participantRepository.save(maestroActual);
                 recalcularEstadoGeneral(maestroActual);
+                participantRepository.save(maestroActual);
                 grupo.setMaestro(null);
             }
 
@@ -151,8 +151,8 @@ public class GrupoService {
                 ParticipantsEntity nuevoMaestro = obtenerMaestroValidado(nuevoMaestroId, nuevoGenero);
                 nuevoMaestro.setGrupo(grupo);
                 nuevoMaestro.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
-                participantRepository.save(nuevoMaestro);
                 recalcularEstadoGeneral(nuevoMaestro);
+                participantRepository.save(nuevoMaestro);
                 grupo.setMaestro(nuevoMaestro);
             }
         }
@@ -218,8 +218,8 @@ public class GrupoService {
 
         participante.setGrupo(null);
         participante.setEstadoGrupo(EstadoGrupoEnum.PENDIENTE);
-        participantRepository.save(participante);
         recalcularEstadoGeneral(participante);
+        participantRepository.save(participante);
         log.info("Participante '{}' removido del grupo '{}'", participanteId, grupo.getNombre());
     }
 
@@ -281,8 +281,8 @@ public class GrupoService {
 
         participante.setGrupo(nuevoGrupo);
         participante.setEstadoGrupo(EstadoGrupoEnum.ASIGNADO);
-        participantRepository.save(participante);
         recalcularEstadoGeneral(participante);
+        participantRepository.save(participante);
 
         List<ParticipantsEntity> alumnosActualizados = obtenerAlumnos(nuevoGrupo);
         return new GrupoResponseDTO(nuevoGrupo, alumnosActualizados);
@@ -311,7 +311,8 @@ public class GrupoService {
         }
 
         for (ParticipantsEntity participante : sinGrupo) {
-            if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO) {
+            if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO
+                    && participante.getEstadoGeneral() != EstadoGeneralEnum.COMPLETADO) {
                 noAsignados.add(participante.getId());
                 log.debug("Saltando participante {} — estado: {}",
                         participante.getId(), participante.getEstadoGeneral());
@@ -407,11 +408,12 @@ public class GrupoService {
     }
 
     private void validarEstadoConfirmado(ParticipantsEntity participante, String rol) {
-        if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO) {
+        if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO
+                && participante.getEstadoGeneral() != EstadoGeneralEnum.COMPLETADO) {
             throw new BadRequestException(
                     "El participante '" + participante.getNombres() + " " + participante.getApellidos() +
                             "' no puede ser asignado como " + rol + " porque su estado general es '" +
-                            participante.getEstadoGeneral() + "'. Solo se permiten participantes CONFIRMADOS.");
+                            participante.getEstadoGeneral() + "'. Solo se permiten participantes CONFIRMADOS o COMPLETADOS.");
         }
     }
 
