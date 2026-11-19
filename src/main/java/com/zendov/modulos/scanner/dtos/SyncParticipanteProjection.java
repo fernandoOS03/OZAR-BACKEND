@@ -15,4 +15,8 @@ public interface SyncParticipanteProjection {
     Boolean getTieneEscaneo();
 
     LocalDateTime getFechaEscaneo();
+
+    default Boolean getEliminado() {
+        return false;
+    }
 }

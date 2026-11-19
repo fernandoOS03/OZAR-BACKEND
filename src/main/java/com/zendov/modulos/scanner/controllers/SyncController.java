@@ -32,14 +32,17 @@ public class SyncController {
     }
 
     // ==========================================================
-    // Descarga de Estado Consolidado (Download)
+    // Descarga de Estado Consolidado o Incremental (Download + Delta)
     // ==========================================================
 
     @GetMapping({ ApiRoutes.API_V1 + "/scanner/sync/download/{eventoId}", "/sync/download/{eventoId}" })
     public ResponseEntity<SyncDownloadResponseDTO> downloadEstado(
-            @PathVariable UUID eventoId) {
+            @PathVariable UUID eventoId,
+            @RequestParam(required = false) Long since,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
-        SyncDownloadResponseDTO response = syncService.descargarEstadoConsolidado(eventoId);
+        SyncDownloadResponseDTO response = syncService.descargarEstadoConsolidado(eventoId, since, page, size);
         return ResponseEntity.ok(response);
     }
 }
