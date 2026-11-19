@@ -99,7 +99,8 @@ class SyncServiceTest {
                 staff.setEstadoActivo(true);
                 lenient().when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
 
-                CustomUserDetails cud = new CustomUserDetails(staff.getId(), "12345678", CustomUserDetails.TOKEN_TYPE_STAFF);
+                CustomUserDetails cud = new CustomUserDetails(staff.getId(), "12345678",
+                                CustomUserDetails.TOKEN_TYPE_STAFF);
                 lenient().when(securityHelper.getCurrentUser()).thenReturn(cud);
                 lenient().when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
 
@@ -134,6 +135,8 @@ class SyncServiceTest {
                 assertEquals(0, response.rechazados());
                 assertEquals(1, response.resultados().size());
                 assertTrue(response.resultados().get(0).validado());
+                assertEquals(beneficioId, response.resultados().get(0).beneficioId());
+                assertEquals(EscaneoSyncEstado.CONFIRMADO, response.resultados().get(0).estado());
                 verify(escaneoRepository).saveAll(argThat(list -> {
                         for (EscaneoEntity e : list) {
                                 if (e.getStaff() != null && e.getStaff().getId().equals(staff.getId())) {
@@ -201,7 +204,8 @@ class SyncServiceTest {
                 assertTrue(response.resultados().get(0).validado());
                 verify(escaneoRepository).saveAll(argThat(list -> {
                         for (EscaneoEntity e : list) {
-                                if (e == escaneoPrevio) return true;
+                                if (e == escaneoPrevio)
+                                        return true;
                         }
                         return false;
                 }));
@@ -210,11 +214,16 @@ class SyncServiceTest {
         @Test
         @DisplayName("Resolucion de conflicto: Mayor timestamp pierde y es rechazado")
         void testResolucionDeConflicto_MayorTimestampPierde() {
+                StaffEntity staffOriginal = new StaffEntity();
+                staffOriginal.setId(UUID.randomUUID());
+                staffOriginal.setNombreCompleto("Ana Original");
+
                 LocalDateTime fechaPreviaServidor = LocalDateTime.now().minusMinutes(30);
                 EscaneoEntity escaneoPrevio = new EscaneoEntity();
                 escaneoPrevio.setId(UUID.randomUUID());
                 escaneoPrevio.setParticipante(participante);
                 escaneoPrevio.setBeneficio(beneficio);
+                escaneoPrevio.setStaff(staffOriginal);
                 escaneoPrevio.setFechaEscaneo(fechaPreviaServidor);
                 escaneoPrevio.setEstado(true);
 
@@ -237,8 +246,90 @@ class SyncServiceTest {
                 assertNotNull(response);
                 assertEquals(0, response.confirmados());
                 assertEquals(1, response.rechazados(), "El escaneo posterior debe ser rechazado por doble entrega");
-                assertFalse(response.resultados().get(0).validado());
-                assertTrue(response.resultados().get(0).mensaje().contains("ya fue escaneado previamente"));
+                EscaneoSyncResultadoDTO res = response.resultados().get(0);
+                assertFalse(res.validado());
+                assertEquals(beneficioId, res.beneficioId());
+                assertEquals(EscaneoSyncEstado.YA_ENTREGADO, res.estado());
+                assertEquals("Ana Original", res.staffOriginalNombre());
+                assertNotNull(res.timestampValidado());
+                assertTrue(res.mensaje().contains("ya fue escaneado previamente"));
+        }
+
+        @Test
+        @DisplayName("Debe distinguir resultados por beneficioId cuando el mismo participante tiene multiples beneficios en un lote")
+        void testMismoParticipanteMultiplesBeneficiosEnLote() {
+                UUID beneficioId2 = UUID.randomUUID();
+                BeneficioEntity beneficio2 = new BeneficioEntity();
+                beneficio2.setId(beneficioId2);
+                beneficio2.setNombre("Almuerzo");
+                beneficio2.setEstado(true);
+
+                EscaneoEntity escaneoPrevioBen1 = new EscaneoEntity();
+                escaneoPrevioBen1.setId(UUID.randomUUID());
+                escaneoPrevioBen1.setParticipante(participante);
+                escaneoPrevioBen1.setBeneficio(beneficio);
+                escaneoPrevioBen1.setStaff(staff);
+                escaneoPrevioBen1.setFechaEscaneo(LocalDateTime.now().minusMinutes(20));
+                escaneoPrevioBen1.setEstado(true);
+
+                when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio, beneficio2));
+                when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
+                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevioBen1));
+
+                long now = System.currentTimeMillis() - 1000L;
+                EscaneoSyncItemDTO item1 = new EscaneoSyncItemDTO(participanteId.toString(), now, beneficioId,
+                                staff.getId().toString(), "dev1");
+                EscaneoSyncItemDTO item2 = new EscaneoSyncItemDTO(participanteId.toString(), now, beneficioId2,
+                                staff.getId().toString(), "dev1");
+
+                SyncUploadResponseDTO response = syncService
+                                .procesarLoteEscaneos(new SyncUploadRequestDTO(List.of(item1, item2), "dev1"));
+
+                assertEquals(1, response.confirmados());
+                assertEquals(1, response.rechazados());
+                assertEquals(2, response.resultados().size());
+
+                EscaneoSyncResultadoDTO res1 = response.resultados().get(0);
+                EscaneoSyncResultadoDTO res2 = response.resultados().get(1);
+                assertEquals(beneficioId, res1.beneficioId());
+                assertEquals(EscaneoSyncEstado.YA_ENTREGADO, res1.estado());
+                assertEquals(beneficioId2, res2.beneficioId());
+                assertEquals(EscaneoSyncEstado.CONFIRMADO, res2.estado());
+        }
+
+        @Test
+        @DisplayName("Reintento idempotente con mismo timestamp y mismo staff debe responder CONFIRMADO")
+        void testReintentoIdempotenteMismoTimestampYMismoStaff() {
+                LocalDateTime fechaPrevia = LocalDateTime.now().minusMinutes(5).withNano(0);
+                long prevMs = fechaPrevia.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+
+                EscaneoEntity escaneoPrevio = new EscaneoEntity();
+                escaneoPrevio.setId(UUID.randomUUID());
+                escaneoPrevio.setParticipante(participante);
+                escaneoPrevio.setBeneficio(beneficio);
+                escaneoPrevio.setStaff(staff);
+                escaneoPrevio.setFechaEscaneo(fechaPrevia);
+                escaneoPrevio.setEstado(true);
+
+                when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
+                when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
+                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
+
+                EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
+                                participanteId.toString(),
+                                prevMs,
+                                beneficioId,
+                                staff.getId().toString(),
+                                "dev1");
+
+                SyncUploadResponseDTO response = syncService
+                                .procesarLoteEscaneos(new SyncUploadRequestDTO(List.of(item), "dev1"));
+
+                assertEquals(1, response.confirmados());
+                assertEquals(0, response.rechazados());
+                assertTrue(response.resultados().get(0).validado());
+                assertEquals(EscaneoSyncEstado.CONFIRMADO, response.resultados().get(0).estado());
+                verify(escaneoRepository, never()).saveAll(any());
         }
 
         @Test
@@ -321,7 +412,8 @@ class SyncServiceTest {
                 assertNotNull(response);
                 assertEquals(1, response.confirmados());
                 // El staff no debió sobrescribirse
-                assertEquals(staffOriginal, escaneoPrevio.getStaff(), "El staff no debe ser alterado por un sync offline posterior");
+                assertEquals(staffOriginal, escaneoPrevio.getStaff(),
+                                "El staff no debe ser alterado por un sync offline posterior");
         }
 
         @Test
@@ -393,7 +485,8 @@ class SyncServiceTest {
                 verify(escaneoRepository, times(1)).findByParticipanteIdIn(any());
                 verify(escaneoRepository, times(1)).saveAll(argThat(list -> {
                         int count = 0;
-                        for (Object o : list) count++;
+                        for (Object o : list)
+                                count++;
                         return count == 50;
                 }));
 
@@ -401,5 +494,84 @@ class SyncServiceTest {
                 verify(participantRepository, never()).findById(any());
                 verify(escaneoRepository, never()).findByParticipanteIdAndBeneficioId(any(), any());
                 verify(escaneoRepository, never()).save(any());
+        }
+
+        private SyncParticipanteProjection mockProjection(UUID id, String nombre, String doc, boolean eliminado) {
+                return new SyncParticipanteProjection() {
+                        @Override public UUID getParticipanteId() { return id; }
+                        @Override public String getNombreCompleto() { return nombre; }
+                        @Override public String getDocumento() { return doc; }
+                        @Override public String getCorreo() { return doc + "@zendov.com"; }
+                        @Override public Boolean getTieneEscaneo() { return false; }
+                        @Override public LocalDateTime getFechaEscaneo() { return null; }
+                        @Override public Boolean getEliminado() { return eliminado; }
+                };
+        }
+
+        @Test
+        @DisplayName("Fase B: Download completo incluye beneficios[], beneficiosEstado[] por participante y paginación hasMore")
+        void testDownloadCompletoConBeneficiosEstadoYPaginacion() {
+                UUID part2 = UUID.randomUUID();
+                UUID part3 = UUID.randomUUID();
+                when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+                when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(List.of(beneficio));
+                // size=2 => limitPlusOne=3 => devolvemos 3 filas para verificar hasMore=true
+                when(escaneoRepository.findSyncParticipantesPaginado(3, 0)).thenReturn(List.of(
+                                mockProjection(participanteId, "Carlos Mendoza", "12345678", false),
+                                mockProjection(part2, "Ana Torres", "87654321", false),
+                                mockProjection(part3, "Extra Page2", "99999999", false)));
+
+                EscaneoEntity esc = new EscaneoEntity();
+                esc.setId(UUID.randomUUID());
+                esc.setParticipante(participante);
+                esc.setBeneficio(beneficio);
+                esc.setStaff(staff);
+                esc.setDeviceId("uuid-dev-1");
+                esc.setFechaEscaneo(LocalDateTime.now().minusMinutes(10));
+                esc.setEstado(true);
+                when(escaneoRepository.findAllByParticipanteIdIn(List.of(participanteId, part2)))
+                                .thenReturn(List.of(esc));
+
+                SyncDownloadResponseDTO resp = syncService.descargarEstadoConsolidado(eventoId, null, 0, 2);
+
+                assertFalse(resp.delta());
+                assertTrue(resp.hasMore());
+                assertEquals(0, resp.page());
+                assertEquals(2, resp.size());
+                assertEquals(2, resp.participantes().size());
+                assertEquals(1, resp.beneficios().size());
+                assertEquals(1, resp.totalEscaneados());
+
+                ParticipanteSyncDTO p1 = resp.participantes().get(0);
+                assertTrue(p1.beneficioEntregado());
+                assertFalse(p1.eliminado());
+                assertEquals(1, p1.beneficiosEstado().size());
+                assertEquals(beneficioId, p1.beneficiosEstado().get(0).beneficioId());
+                assertEquals("Luis Staff", p1.beneficiosEstado().get(0).staffNombre());
+                assertEquals("uuid-dev-1", p1.beneficiosEstado().get(0).deviceId());
+        }
+
+        @Test
+        @DisplayName("Fase B: Download delta aplica since con solapamiento de 30s y propaga tombstones eliminado=true")
+        void testDownloadDeltaConSinceYTombstones() {
+                long sinceMs = System.currentTimeMillis() - 60_000L;
+                when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+                when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(List.of(beneficio));
+                when(escaneoRepository.findSyncParticipantesDeltaPaginado(any(LocalDateTime.class), eq(501), eq(0)))
+                                .thenReturn(List.of(mockProjection(participanteId, "Carlos Eliminado", "12345678", true)));
+                when(escaneoRepository.findAllByParticipanteIdIn(List.of(participanteId)))
+                                .thenReturn(Collections.emptyList());
+
+                SyncDownloadResponseDTO resp = syncService.descargarEstadoConsolidado(eventoId, sinceMs, 0, 500);
+
+                assertTrue(resp.delta());
+                assertFalse(resp.hasMore());
+                assertEquals(1, resp.participantes().size());
+                assertTrue(resp.participantes().get(0).eliminado());
+                assertEquals(0, resp.totalEscaneados());
+
+                verify(escaneoRepository, times(1))
+                                .findSyncParticipantesDeltaPaginado(any(LocalDateTime.class), eq(501), eq(0));
+                verify(escaneoRepository, never()).findSyncParticipantesPaginado(anyInt(), anyInt());
         }
 }
