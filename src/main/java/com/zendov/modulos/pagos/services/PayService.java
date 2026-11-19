@@ -57,8 +57,6 @@ import com.zendov.shared.enums.TipoDisparadorEnum;
 import com.zendov.shared.events.CorreoDisparadorEvent;
 import org.springframework.context.ApplicationEventPublisher;
 
-import com.zendov.core.config.CacheConfig;
-import org.springframework.cache.annotation.Cacheable;
 import com.zendov.modulos.pagos.dtos.PricingRuleDTO;
 import java.util.List;
 
@@ -509,7 +507,7 @@ public class PayService {
     @Transactional(readOnly = true)
     public PaginaMovimientosArqueoDTO obtenerMovimientosArqueo(
             UUID canalPagoId,
-            String tipoCanal,
+            com.zendov.modulos.pagos.enums.MacroTipoCanalArqueoEnum tipoCanal,
             EstadoTransaccionEnum estado,
             LocalDate fechaDesde,
             LocalDate fechaHasta,
@@ -517,7 +515,7 @@ public class PayService {
             Pageable pageable) {
         String normalizedSearch = (search == null || search.isBlank()) ? null : search.trim();
         String estadoStr = estado != null ? estado.name() : null;
-        String tipoCanalStr = (tipoCanal == null || tipoCanal.isBlank()) ? null : tipoCanal.trim();
+        String tipoCanalStr = tipoCanal != null ? tipoCanal.name() : null;
         LocalDateTime inicio = fechaDesde != null ? fechaDesde.atStartOfDay() : null;
         LocalDateTime fin = fechaHasta != null ? fechaHasta.atTime(LocalTime.MAX) : null;
         Pageable effectivePageable = (pageable != null)
@@ -656,14 +654,14 @@ public class PayService {
     @Transactional(readOnly = true)
     public byte[] exportarMovimientosCSV(
             UUID canalPagoId,
-            String tipoCanal,
+            com.zendov.modulos.pagos.enums.MacroTipoCanalArqueoEnum tipoCanal,
             EstadoTransaccionEnum estado,
             LocalDate fechaDesde,
             LocalDate fechaHasta,
             String search) {
         String normalizedSearch = (search == null || search.isBlank()) ? null : search.trim();
         String estadoStr = estado != null ? estado.name() : null;
-        String tipoCanalStr = (tipoCanal == null || tipoCanal.isBlank()) ? null : tipoCanal.trim();
+        String tipoCanalStr = tipoCanal != null ? tipoCanal.name() : null;
         LocalDateTime inicio = fechaDesde != null ? fechaDesde.atStartOfDay() : null;
         LocalDateTime fin = fechaHasta != null ? fechaHasta.atTime(LocalTime.MAX) : null;
 

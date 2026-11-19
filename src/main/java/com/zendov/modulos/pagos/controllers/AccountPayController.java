@@ -10,6 +10,7 @@ import com.zendov.modulos.pagos.dtos.KpiCuentaCobroDTO;
 import com.zendov.modulos.pagos.dtos.PaginaMovimientosArqueoDTO;
 import com.zendov.modulos.pagos.dtos.TransaccionDTO;
 import com.zendov.modulos.pagos.enums.EstadoTransaccionEnum;
+import com.zendov.modulos.pagos.enums.MacroTipoCanalArqueoEnum;
 import com.zendov.modulos.pagos.services.PayService;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
@@ -108,7 +109,7 @@ public class AccountPayController {
     @GetMapping("/movimientos")
     public ResponseEntity<PaginaMovimientosArqueoDTO> obtenerMovimientos(
             @RequestParam(required = false) UUID canalPagoId,
-            @RequestParam(required = false) String tipoCanal,
+            @RequestParam(required = false) MacroTipoCanalArqueoEnum tipoCanal,
             @RequestParam(required = false) EstadoTransaccionEnum estado,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaDesde,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaHasta,
@@ -137,7 +138,7 @@ public class AccountPayController {
     @GetMapping("/movimientos/exportar")
     public ResponseEntity<byte[]> exportarMovimientos(
             @RequestParam(required = false) UUID canalPagoId,
-            @RequestParam(required = false) String tipoCanal,
+            @RequestParam(required = false) MacroTipoCanalArqueoEnum tipoCanal,
             @RequestParam(required = false) EstadoTransaccionEnum estado,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaDesde,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaHasta,

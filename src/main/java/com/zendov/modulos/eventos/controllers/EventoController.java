@@ -1,9 +1,10 @@
 package com.zendov.modulos.eventos.controllers;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.zendov.core.config.ApiRoutes;
+import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.eventos.dtos.ActualizarBannerRequestDTO;
+import com.zendov.modulos.eventos.dtos.EventoFormConfigRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoResponseDTO;
 import com.zendov.modulos.eventos.dtos.FormularioPublicoResponseDTO;
@@ -104,9 +105,12 @@ public class EventoController {
     @PutMapping("/{id}/form-config")
     public ResponseEntity<Void> actualizarFormConfig(
             @PathVariable UUID id,
-            @RequestBody JsonNode request) {
+            @Valid @RequestBody EventoFormConfigRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
-        eventoService.actualizarFormConfig(id, request);
+        if (request.isEmptyPayload()) {
+            throw new BadRequestException("La configuración visual no puede estar vacía");
+        }
+        eventoService.actualizarFormConfig(id, request.toJsonNode());
         return ResponseEntity.noContent().build();
     }
 
@@ -116,10 +120,10 @@ public class EventoController {
     @PostMapping({ "/{id}/publicar", "/{id}/publicar-cambios" })
     public ResponseEntity<Void> publicarCambiosPost(
             @PathVariable UUID id,
-            @RequestBody(required = false) JsonNode request) {
+            @Valid @RequestBody(required = false) EventoFormConfigRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
-        if (request != null && !request.isNull() && !request.isEmpty()) {
-            eventoService.actualizarFormConfig(id, request);
+        if (request != null && !request.isEmptyPayload()) {
+            eventoService.actualizarFormConfig(id, request.toJsonNode());
         }
         return ResponseEntity.ok().build();
     }
@@ -127,10 +131,10 @@ public class EventoController {
     @PutMapping({ "/{id}/publicar", "/{id}/publicar-cambios" })
     public ResponseEntity<Void> publicarCambiosPut(
             @PathVariable UUID id,
-            @RequestBody(required = false) JsonNode request) {
+            @Valid @RequestBody(required = false) EventoFormConfigRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
-        if (request != null && !request.isNull() && !request.isEmpty()) {
-            eventoService.actualizarFormConfig(id, request);
+        if (request != null && !request.isEmptyPayload()) {
+            eventoService.actualizarFormConfig(id, request.toJsonNode());
         }
         return ResponseEntity.ok().build();
     }

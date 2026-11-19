@@ -1,6 +1,8 @@
 package com.zendov.modulos.usuarios.dtos;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Size;
 
 /**
  * DTO para actualización de perfil de usuario.
@@ -11,7 +13,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record UserUpdateRequest(
-        String nombre,
-        String apellidos,
-        String email) {
+        @Size(max = 100, message = "El nombre no puede exceder los 100 caracteres") String nombre,
+        @Size(max = 100, message = "Los apellidos no pueden exceder los 100 caracteres") String apellidos,
+        @Email(message = "El formato del correo electrónico no es válido")
+        @Size(max = 150, message = "El correo electrónico no puede exceder los 150 caracteres") String email) {
 }

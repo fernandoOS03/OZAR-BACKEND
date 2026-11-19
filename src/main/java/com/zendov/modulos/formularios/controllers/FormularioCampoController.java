@@ -1,7 +1,6 @@
 package com.zendov.modulos.formularios.controllers;
 
 import java.util.List;
-import java.util.Map;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -19,6 +18,7 @@ import com.zendov.modulos.formularios.dtos.DesdePlantillaRequestDTO;
 import com.zendov.modulos.formularios.dtos.FormularioCampoBulkItemDTO;
 import com.zendov.modulos.formularios.dtos.FormularioCampoRequestDTO;
 import com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO;
+import com.zendov.modulos.formularios.dtos.ReorderCamposRequestDTO;
 import com.zendov.modulos.formularios.services.FormularioCampoService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -117,8 +117,8 @@ public class FormularioCampoController {
     // 6. ENDPOINT : Reordenar la lista de campos del formulario
     // ==========================================================
     @PostMapping("/reorder")
-    public ResponseEntity<Void> reordenarCampos(@RequestBody Map<String, List<String>> body) {
-        service.reordenarCamposPorString(body.getOrDefault("ids", List.of()));
+    public ResponseEntity<Void> reordenarCampos(@Valid @RequestBody ReorderCamposRequestDTO body) {
+        service.reordenarCamposPorString(body.ids());
         return ResponseEntity.ok().build();
     }
 }

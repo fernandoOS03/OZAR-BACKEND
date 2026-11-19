@@ -83,7 +83,7 @@ public class UserController {
     @PutMapping("/{id}")
     public ResponseEntity<UserListResponse> actualizarUsuario(
             @PathVariable UUID id,
-            @RequestBody UserUpdateRequest request) {
+            @Valid @RequestBody UserUpdateRequest request) {
         assertOwner(id);
         return ResponseEntity.ok(userService.actualizarUsuario(id, request));
     }
@@ -91,7 +91,7 @@ public class UserController {
     @PatchMapping("/{id}")
     public ResponseEntity<UserListResponse> actualizarUsuarioPatch(
             @PathVariable UUID id,
-            @RequestBody UserUpdateRequest request) {
+            @Valid @RequestBody UserUpdateRequest request) {
         assertOwner(id);
         return ResponseEntity.ok(userService.actualizarUsuario(id, request));
     }

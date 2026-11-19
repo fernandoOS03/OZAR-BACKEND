@@ -4,7 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,7 +26,6 @@ import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.modulos.viajes.dtos.ActualizarViajeDTO;
 import com.zendov.modulos.viajes.dtos.VerificacionResponseDTO;
 import com.zendov.modulos.viajes.dtos.VerificarViajeDTO;
-import com.zendov.modulos.viajes.dtos.ViajeAdminDTO;
 import com.zendov.modulos.viajes.services.ViajeService;
 import com.zendov.shared.utils.LogMasker;
 import com.zendov.shared.enums.ModuloEnum;

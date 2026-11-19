@@ -1,6 +1,5 @@
 package com.zendov.modulos.notificaciones.repositories;
 
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 

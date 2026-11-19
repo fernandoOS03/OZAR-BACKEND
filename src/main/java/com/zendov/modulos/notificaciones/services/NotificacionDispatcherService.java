@@ -16,7 +16,6 @@ import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.HtmlUtils;
 
 import com.zendov.core.multitenancy.TenantContext;
@@ -35,7 +34,6 @@ import com.zendov.modulos.notificaciones.services.canales.NotificacionCanalSende
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.shared.enums.CanalNotificacionEnum;
-import com.zendov.shared.enums.EstadoGeneralEnum;
 import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.shared.enums.TipoDisparadorEnum;
 import com.zendov.shared.utils.LogMasker;

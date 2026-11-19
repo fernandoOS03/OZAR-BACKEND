@@ -1,6 +1,5 @@
 package com.zendov.modulos.reportes.services;
 
-import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.formularios.entities.FormularioCampoEntity;
 import com.zendov.modulos.formularios.enums.TipoCampoEnum;
 import com.zendov.modulos.reportes.dtos.*;
