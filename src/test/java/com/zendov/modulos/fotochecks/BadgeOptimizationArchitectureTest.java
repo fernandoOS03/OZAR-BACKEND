@@ -132,4 +132,32 @@ class BadgeOptimizationArchitectureTest {
         byte[] retrieved = agent.getBinaryResource(sampleUrl, null);
         assertArrayEquals(sampleBytes, retrieved, "Debe obtener los bytes de la caché en memoria");
     }
+
+    @Test
+    @DisplayName("BadgeParticipantRepository exige estado_general = 'COMPLETADO' en todas sus consultas nativas")
+    void testBadgeParticipantRepositoryExigeEstadoCompletado() {
+        List<String> methodNames = List.of(
+                "findAllEligible",
+                "findEligibleByGroup",
+                "findEligibleByIds",
+                "findMaxUpdatedAt",
+                "findMaxUpdatedAtByGroup",
+                "findMaxUpdatedAtByIds"
+        );
+
+        int checkedCount = 0;
+        for (java.lang.reflect.Method method : BadgeParticipantRepository.class.getDeclaredMethods()) {
+            if (methodNames.contains(method.getName())) {
+                org.springframework.data.jpa.repository.Query query =
+                        method.getAnnotation(org.springframework.data.jpa.repository.Query.class);
+                assertNotNull(query, "El método " + method.getName() + " debe tener @Query");
+                assertTrue(
+                        query.value().contains("p.estado_general = 'COMPLETADO'"),
+                        "La consulta de " + method.getName() + " debe filtrar estrictamente por p.estado_general = 'COMPLETADO'"
+                );
+                checkedCount++;
+            }
+        }
+        assertEquals(methodNames.size(), checkedCount, "Deben verificarse los 6 métodos de consulta");
+    }
 }
