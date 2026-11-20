@@ -26,7 +26,7 @@ public class WebMvcCorsConfig implements WebMvcConfigurer {
         registry.addMapping("/**")
                 .allowedOrigins(origins)
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")
-                .allowedHeaders("Authorization", "Content-Type", "X-Tenant-ID", "Accept", "X-Internal-Migration-Key")
+                .allowedHeaders("Authorization", "Content-Type", "X-Tenant-ID", "Accept", "X-Internal-Migration-Key", "Idempotency-Key")
                 .exposedHeaders("Authorization", "Retry-After")
                 .allowCredentials(true)
                 .maxAge(86400L);
