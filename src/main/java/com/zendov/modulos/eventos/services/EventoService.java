@@ -27,7 +27,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.time.LocalDate;
@@ -35,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -57,6 +60,7 @@ public class EventoService {
     private final SafeAssetUrlValidator safeAssetUrlValidator;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final EventoParticipantesSyncService eventoParticipantesSyncService;
+    private final PlatformTransactionManager transactionManager;
 
     @Transactional(readOnly = true)
     public List<EventoResponseDTO> obtenerTodosLosEventos() {
@@ -164,8 +168,38 @@ public class EventoService {
         return mapToDTO(eventoGuardado, true);
     }
 
-    @Transactional
+    /**
+     * Edita un evento (N-01).
+     *
+     * <p>
+     * La transaccion solo cubre la persistencia (esquema global/public). El
+     * recalculo masivo de estados de participantes y el calculo de metricas de
+     * {@code mapToDTO} cruzan al esquema del tenant mediante {@link TenantRunner};
+     * por el guard C-05 de ese componente deben ejecutarse DESPUES del commit y
+     * sin transaccion activa. Por eso este metodo no es {@code @Transactional}:
+     * usa un {@link TransactionTemplate} explicito (evita la auto-invocacion de
+     * proxies de Spring).
+     */
     public EventoResponseDTO editarEvento(UUID id, EventoRequestDTO requestDTO) {
+        CambiosEvento cambios = new TransactionTemplate(transactionManager)
+                .execute(status -> aplicarCambiosEvento(id, requestDTO));
+        Objects.requireNonNull(cambios, "La transaccion de edicion no devolvio resultado");
+
+        // Ya con la transaccion confirmada: sin tx activa, el TenantRunner puede cambiar de esquema.
+        if (cambios.huboCambiosModulos() && eventoParticipantesSyncService != null) {
+            eventoParticipantesSyncService.recalcularEstadosParticipantes(cambios.evento(),
+                    cambios.pagosAnterior(), cambios.gruposAnterior(), cambios.hotelesAnterior(),
+                    cambios.viajesAnterior(), cambios.fotochecksAnterior());
+        }
+
+        return mapToDTO(cambios.evento());
+    }
+
+    /**
+     * Persiste los cambios del evento. Debe ejecutarse dentro de la transaccion
+     * abierta por {@link #editarEvento}; no debe llamar al TenantRunner.
+     */
+    private CambiosEvento aplicarCambiosEvento(UUID id, EventoRequestDTO requestDTO) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
 
@@ -210,12 +244,15 @@ public class EventoService {
                 || hotelesAnterior != requestDTO.isRequiereHoteles()
                 || viajesAnterior != requestDTO.isRequiereViajes()
                 || fotochecksAnterior != requestDTO.isRequiereFotochecks();
-        if (huboCambios && eventoParticipantesSyncService != null) {
-            eventoParticipantesSyncService.recalcularEstadosParticipantes(actualizado,
-                    pagosAnterior, gruposAnterior, hotelesAnterior, viajesAnterior, fotochecksAnterior);
-        }
 
-        return mapToDTO(actualizado);
+        return new CambiosEvento(actualizado, huboCambios,
+                pagosAnterior, gruposAnterior, hotelesAnterior, viajesAnterior, fotochecksAnterior);
+    }
+
+    /** Resultado de la transaccion de edicion: entidad persistida y estado previo de los modulos. */
+    private record CambiosEvento(EventoEntity evento, boolean huboCambiosModulos,
+            boolean pagosAnterior, boolean gruposAnterior, boolean hotelesAnterior,
+            boolean viajesAnterior, boolean fotochecksAnterior) {
     }
 
     @Transactional
