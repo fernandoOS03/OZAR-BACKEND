@@ -72,9 +72,21 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
             }
             return connection;
         } catch (SQLException | RuntimeException e) {
+            // Camino de error: el SET pudo ejecutarse dentro de una transacción sin confirmar. Se revierte
+            // (best-effort), se descarta la conexión del pool y se cierra siempre.
             try {
-                connection.close();
-            } catch (SQLException closeEx) {
+                if (!connection.isClosed() && !connection.getAutoCommit()) {
+                    connection.rollback();
+                }
+            } catch (SQLException | RuntimeException rollbackEx) {
+                e.addSuppressed(rollbackEx);
+            }
+            evictOrAbortConnection(connection);
+            try {
+                if (!connection.isClosed()) {
+                    connection.close();
+                }
+            } catch (SQLException | RuntimeException closeEx) {
                 e.addSuppressed(closeEx);
             }
             throw e;
@@ -89,23 +101,40 @@ public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectio
 
         try {
             if (!connection.isClosed()) {
-                try (Statement statement = connection.createStatement()) {
-                    statement.execute("SET search_path TO public");
-                } catch (SQLException e) {
-                    log.error("[MultiTenancy] No se pudo restablecer search_path; descartando conexión contaminada", e);
-                    evictOrAbortConnection(connection);
-                }
+                resetSearchPath(connection);
             }
-        } catch (SQLException e) {
-            log.warn("[MultiTenancy] Error verificando estado de la conexión JDBC: {}", e.getMessage());
+        } catch (SQLException | RuntimeException e) {
+            log.error("[MultiTenancy] No se pudo restablecer search_path; descartando conexión contaminada", e);
+            evictOrAbortConnection(connection);
         } finally {
             try {
                 if (!connection.isClosed()) {
                     connection.close();
                 }
-            } catch (SQLException e) {
+            } catch (SQLException | RuntimeException e) {
                 log.warn("[MultiTenancy] Error cerrando conexión JDBC: {}", e.getMessage());
             }
+        }
+    }
+
+    /**
+     * Restablece search_path a public de forma durable (P-02). {@code getConnection} deja autoCommit=false, y en
+     * PostgreSQL un SET sin LOCAL dentro de una transacción que luego se revierte (rollback de Hikari al devolver
+     * la conexión) se deshace. Por eso, si hay transacción abierta: se descarta cualquier resto con rollback
+     * (también limpia una transacción abortada), se ejecuta el SET, se confirma con commit y se restaura
+     * autoCommit=true. Con autoCommit=true el SET ya es durable y no se necesita commit.
+     */
+    private void resetSearchPath(Connection connection) throws SQLException {
+        boolean transactional = !connection.getAutoCommit();
+        if (transactional) {
+            connection.rollback();
+        }
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("SET search_path TO public");
+        }
+        if (transactional) {
+            connection.commit();
+            connection.setAutoCommit(true);
         }
     }
 
