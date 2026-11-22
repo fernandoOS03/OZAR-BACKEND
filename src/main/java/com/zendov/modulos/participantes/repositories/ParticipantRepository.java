@@ -155,7 +155,9 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     @Query(value = "SELECT EXISTS(SELECT 1 FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento)", nativeQuery = true)
     boolean existsByNroDocumento(@Param("nroDocumento") String nroDocumento);
 
-    @EntityGraph(attributePaths = {"travelInformation", "accountPay", "grupo", "habitacion"})
+    // "habitacion.hotel": NotificacionDispatcherService.construirVariables lee el hotel con la entidad
+    // ya desasociada de la sesion (open-in-view=false); sin esta ruta lanza LazyInitializationException (P-01).
+    @EntityGraph(attributePaths = {"travelInformation", "accountPay", "grupo", "habitacion", "habitacion.hotel"})
     Optional<ParticipantsEntity> findById(UUID id);
 
     @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento AND codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
