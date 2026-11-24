@@ -74,6 +74,9 @@ class ConnectionPoolSearchPathIsolationTest {
     private final List<String> sqlExecutionLog = new CopyOnWriteArrayList<>();
     private final AtomicBoolean connectionAborted = new AtomicBoolean(false);
     private final AtomicBoolean connectionClosed = new AtomicBoolean(false);
+    // Estado transaccional simulado (P-02): un SET sin commit se pierde cuando el pool hace rollback al cerrar
+    private final AtomicBoolean poolAutoCommit = new AtomicBoolean(true);
+    private final AtomicReference<String> committedSearchPath = new AtomicReference<>("public");
 
     private Connection poolPhysicalConnection;
 
@@ -84,6 +87,8 @@ class ConnectionPoolSearchPathIsolationTest {
         simulatedPoolSearchPath.set("public");
         connectionAborted.set(false);
         connectionClosed.set(false);
+        poolAutoCommit.set(true);
+        committedSearchPath.set("public");
 
         // 1. Simulación de conexión física de HikariCP con seguimiento real de search_path
         Statement mockStatement = (Statement) Proxy.newProxyInstance(
@@ -96,6 +101,9 @@ class ConnectionPoolSearchPathIsolationTest {
                         sqlExecutionLog.add(sql);
                         if (sql.startsWith("SET search_path TO")) {
                             simulatedPoolSearchPath.set(sql.replace("SET search_path TO", "").trim());
+                            if (poolAutoCommit.get()) {
+                                committedSearchPath.set(simulatedPoolSearchPath.get());
+                            }
                         } else if (sql.startsWith("RESET search_path")) {
                             simulatedPoolSearchPath.set("public");
                         }
@@ -125,16 +133,30 @@ class ConnectionPoolSearchPathIsolationTest {
                             return mockStatement;
                         }
                         case "getAutoCommit" -> {
-                            return true;
+                            return poolAutoCommit.get();
                         }
                         case "setAutoCommit" -> {
+                            boolean newAutoCommit = (Boolean) args[0];
+                            if (newAutoCommit && !poolAutoCommit.get()) {
+                                // JDBC: cambiar a autoCommit=true confirma la transacción en curso
+                                committedSearchPath.set(simulatedPoolSearchPath.get());
+                            }
+                            poolAutoCommit.set(newAutoCommit);
+                            return null;
+                        }
+                        case "commit" -> {
+                            committedSearchPath.set(simulatedPoolSearchPath.get());
                             return null;
                         }
                         case "isClosed" -> {
                             return connectionClosed.get();
                         }
                         case "close" -> {
-                            // En un pool HikariCP, close() devuelve la conexión al pool
+                            // En un pool HikariCP, close() devuelve la conexión al pool y hace rollback
+                            // de cualquier transacción pendiente: un SET sin commit se deshace.
+                            if (!poolAutoCommit.get()) {
+                                simulatedPoolSearchPath.set(committedSearchPath.get());
+                            }
                             connectionClosed.set(true);
                             return null;
                         }
@@ -144,6 +166,7 @@ class ConnectionPoolSearchPathIsolationTest {
                             return null;
                         }
                         case "rollback" -> {
+                            simulatedPoolSearchPath.set(committedSearchPath.get());
                             return null;
                         }
                         default -> {
@@ -155,6 +178,7 @@ class ConnectionPoolSearchPathIsolationTest {
         mockDataSource = mock(DataSource.class);
         lenient().when(mockDataSource.getConnection()).thenAnswer(inv -> {
             connectionClosed.set(false);
+            poolAutoCommit.set(true); // Hikari restablece autoCommit al valor por defecto al entregar la conexión
             return poolPhysicalConnection;
         });
 
@@ -278,6 +302,12 @@ class ConnectionPoolSearchPathIsolationTest {
                 (proxy, method, args) -> {
                     String methodName = method.getName();
                     switch (methodName) {
+                        case "getAutoCommit" -> {
+                            return false;
+                        }
+                        case "rollback" -> {
+                            return null;
+                        }
                         case "createStatement" -> {
                             Statement faultyStmt = mock(Statement.class);
                             when(faultyStmt.execute(anyString())).thenThrow(new SQLException("Simulated connection failure on reset"));
@@ -303,5 +333,21 @@ class ConnectionPoolSearchPathIsolationTest {
 
         assertDoesNotThrow(() -> connectionProvider.releaseConnection(tenantA, faultyConn));
         assertTrue(connectionAborted.get(), "La conexión debe haber sido abortada físicamente ante el fallo en reset");
+    }
+
+    @Test
+    @DisplayName("5. [P-02] El reset de search_path en release persiste: el rollback del pool al cerrar no lo deshace")
+    void testSearchPathResetSurvivesPoolRollbackOnClose() throws SQLException {
+        Connection tenantConn = connectionProvider.getConnection(tenantA);
+        assertFalse(poolAutoCommit.get(), "getConnection deja autoCommit=false (transacción implícita)");
+        assertEquals("\"evt_a\", public", simulatedPoolSearchPath.get());
+
+        connectionProvider.releaseConnection(tenantA, tenantConn);
+
+        assertTrue(connectionClosed.get(), "La conexión debe cerrarse al liberar");
+        assertEquals("public", committedSearchPath.get(),
+                "El SET search_path TO public debe estar confirmado (commit) antes de cerrar");
+        assertEquals("public", simulatedPoolSearchPath.get(),
+                "Tras el rollback del pool al cerrar, la conexión debe seguir con search_path=public");
     }
 }

@@ -10,6 +10,7 @@ import org.springframework.transaction.TransactionStatus;
 import javax.sql.DataSource;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
@@ -274,5 +275,166 @@ class SchemaMultiTenantConnectionProviderTest {
         assertTrue(latch.await(5, TimeUnit.SECONDS));
         executor.shutdown();
         assertEquals(threadCount, successCount.get(), "Todos los 20 hilos debieron mantener aislamiento perfecto");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // P-02: orden de operaciones en releaseConnection / getConnection
+    // ---------------------------------------------------------------------------------------------
+
+    private static final String SET_PUBLIC = "SET search_path TO public";
+
+    /**
+     * Conexión simulada que registra en orden cada operación relevante. Si {@code failingSql} no es null,
+     * el {@code execute} de esa sentencia lanza SQLException.
+     */
+    private Connection createRecordingConnection(List<String> events, AtomicBoolean closed, boolean initialAutoCommit,
+            String failingSql) {
+        AtomicBoolean autoCommit = new AtomicBoolean(initialAutoCommit);
+
+        Statement stmt = (Statement) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] { Statement.class },
+                (p, m, args) -> {
+                    if ("execute".equals(m.getName()) && args != null && args.length > 0) {
+                        events.add("execute:" + args[0]);
+                        if (args[0].equals(failingSql)) {
+                            throw new SQLException("Fallo simulado en " + args[0]);
+                        }
+                        return true;
+                    }
+                    return null;
+                });
+
+        return (Connection) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] { Connection.class },
+                (p, m, args) -> {
+                    switch (m.getName()) {
+                        case "getAutoCommit" -> {
+                            return autoCommit.get();
+                        }
+                        case "setAutoCommit" -> {
+                            autoCommit.set((Boolean) args[0]);
+                            events.add("setAutoCommit:" + args[0]);
+                            return null;
+                        }
+                        case "commit" -> {
+                            events.add("commit");
+                            return null;
+                        }
+                        case "rollback" -> {
+                            events.add("rollback");
+                            return null;
+                        }
+                        case "isClosed" -> {
+                            return closed.get();
+                        }
+                        case "close" -> {
+                            events.add("close");
+                            closed.set(true);
+                            return null;
+                        }
+                        case "abort" -> {
+                            events.add("abort");
+                            closed.set(true);
+                            return null;
+                        }
+                        case "createStatement" -> {
+                            return stmt;
+                        }
+                        case "equals" -> {
+                            return p == args[0];
+                        }
+                        case "hashCode" -> {
+                            return System.identityHashCode(p);
+                        }
+                        default -> {
+                            return null;
+                        }
+                    }
+                });
+    }
+
+    private SchemaMultiTenantConnectionProvider providerReturning(Connection connection) {
+        DataSource ds = (DataSource) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] { DataSource.class },
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getConnection" -> connection;
+                    case "isWrapperFor" -> false;
+                    default -> null;
+                });
+        return new SchemaMultiTenantConnectionProvider(ds);
+    }
+
+    @Test
+    @DisplayName("[P-02] releaseConnection: rollback de restos, SET search_path, commit y autoCommit(true) antes de close")
+    void testReleaseConnectionCommitsResetBeforeClose() throws SQLException {
+        List<String> events = new CopyOnWriteArrayList<>();
+        AtomicBoolean closed = new AtomicBoolean(false);
+        Connection conn = createRecordingConnection(events, closed, true, null);
+        SchemaMultiTenantConnectionProvider p = providerReturning(conn);
+
+        Connection acquired = p.getConnection("evt_order");
+        assertSame(conn, acquired);
+        assertEquals(List.of("setAutoCommit:false", "execute:SET search_path TO \"evt_order\", public"), events,
+                "Al adquirir: autoCommit=false y SET del tenant");
+
+        events.clear();
+        p.releaseConnection("evt_order", acquired);
+
+        assertEquals(List.of("rollback", "execute:" + SET_PUBLIC, "commit", "setAutoCommit:true", "close"), events,
+                "Al liberar: el SET debe confirmarse (commit) y restaurarse autoCommit antes de cerrar");
+        assertTrue(closed.get());
+    }
+
+    @Test
+    @DisplayName("[P-02] releaseConnection con autoCommit=true: el SET es durable sin commit y la conexión se cierra")
+    void testReleaseConnectionAutoCommitTrueDoesNotCommit() throws SQLException {
+        List<String> events = new CopyOnWriteArrayList<>();
+        AtomicBoolean closed = new AtomicBoolean(false);
+        Connection conn = createRecordingConnection(events, closed, true, null);
+
+        providerReturning(conn).releaseConnection("evt_order", conn);
+
+        assertEquals(List.of("execute:" + SET_PUBLIC, "close"), events);
+        assertTrue(closed.get());
+    }
+
+    @Test
+    @DisplayName("[P-02] Si el SET de release lanza excepción: no hay commit, no escapa la excepción y la conexión se descarta y cierra")
+    void testReleaseConnectionClosesConnectionWhenResetFails() throws SQLException {
+        List<String> events = new CopyOnWriteArrayList<>();
+        AtomicBoolean closed = new AtomicBoolean(false);
+        Connection conn = createRecordingConnection(events, closed, true, SET_PUBLIC);
+        SchemaMultiTenantConnectionProvider p = providerReturning(conn);
+
+        Connection acquired = p.getConnection("evt_order");
+        events.clear();
+
+        assertDoesNotThrow(() -> p.releaseConnection("evt_order", acquired));
+
+        assertEquals("rollback", events.get(0));
+        assertEquals("execute:" + SET_PUBLIC, events.get(1));
+        assertFalse(events.contains("commit"), "No debe confirmarse tras un reset fallido");
+        assertTrue(closed.get(), "La conexión debe quedar cerrada/abortada aunque el SET falle");
+        String last = events.get(events.size() - 1);
+        assertTrue(last.equals("abort") || last.equals("close"),
+                "La última operación debe ser abort o close, pero fue: " + events);
+    }
+
+    @Test
+    @DisplayName("[P-02] getConnection: si el SET del tenant falla, se hace rollback, se descarta y se cierra la conexión")
+    void testGetConnectionDiscardsConnectionWhenSetFails() {
+        List<String> events = new CopyOnWriteArrayList<>();
+        AtomicBoolean closed = new AtomicBoolean(false);
+        Connection conn = createRecordingConnection(events, closed, true, "SET search_path TO \"evt_order\", public");
+        SchemaMultiTenantConnectionProvider p = providerReturning(conn);
+
+        assertThrows(SQLException.class, () -> p.getConnection("evt_order"));
+
+        assertTrue(events.contains("rollback"), "Debe revertirse la transacción implícita: " + events);
+        assertFalse(events.contains("commit"));
+        assertTrue(closed.get(), "La conexión no debe volver al pool con el search_path del tenant");
     }
 }

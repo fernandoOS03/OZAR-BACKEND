@@ -8,7 +8,6 @@ import com.zendov.modulos.auth.dtos.LoginAdminRequestDTO;
 import com.zendov.modulos.auth.dtos.UserResponse;
 import com.zendov.modulos.usuarios.entities.UsersEntity;
 import com.zendov.core.exceptions.BadRequestException;
-import com.zendov.core.exceptions.UserNotRegisteredException;
 import com.zendov.modulos.usuarios.repositories.UserRepository;
 import com.zendov.core.security.jwt.JwtUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +25,9 @@ import java.util.UUID;
 @Service
 public class AuthService {
     public static final String DUMMY_HASH = "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi9m3k6fQ2k0n0b1k9k8y6bJ0Y0vC1S";
+    public static final String INVALID_CREDENTIALS_MESSAGE = "Usuario o contraseña incorrectos";
+    /** Intentos de login por IP y ventana (sin email) para frenar barridos de correos (P-03). */
+    public static final int MAX_LOGIN_ATTEMPTS_PER_IP = 20;
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -61,9 +63,14 @@ public class AuthService {
 
     public AuthResultDTO login(LoginAdminRequestDTO request, String clientIp) {
         String email = (request.email() != null) ? request.email().trim().toLowerCase() : "";
-        String rateLimitKey = "login:" + (clientIp != null ? clientIp : "0.0.0.0") + ":" + email;
+        String ip = (clientIp != null) ? clientIp : "0.0.0.0";
+        String rateLimitKey = "login:" + ip + ":" + email;
 
-        // 1. Evaluar bloqueo previo por fuerza bruta (AUTH-05)
+        // 1. Límite por IP sin email: cada correo nuevo abre un cubo propio en la clave IP+email,
+        // así que este límite es el que frena el barrido de correos (P-03). No se reinicia en login exitoso.
+        rateLimitingService.checkAllowed("login:ip:" + ip, MAX_LOGIN_ATTEMPTS_PER_IP);
+
+        // 2. Evaluar bloqueo previo por fuerza bruta por IP+email (AUTH-05)
         rateLimitingService.checkAllowed(rateLimitKey);
 
         UsersEntity usuario = userRepository.findByEmail(email).orElse(null);
@@ -73,16 +80,13 @@ public class AuthService {
                 ? usuario.getPassword()
                 : DUMMY_HASH;
 
+        // Se ejecuta siempre (hash ficticio si el usuario no existe) para mantener el tiempo constante.
         boolean passwordMatches = passwordEncoder.matches(rawPassword, hash);
 
-        if (usuario == null) {
-            log.warn("[AuthService] Intento de login con usuario no registrado para email={} desde IP={}", email, clientIp);
-            throw new UserNotRegisteredException("Usuario no registrado");
-        }
-
-        if (usuario.getEstado() == null || usuario.getEstado() != 1 || !passwordMatches) {
-            log.warn("[AuthService] Intento fallido de login para email={} desde IP={}", email, clientIp);
-            throw new BadCredentialsException("Usuario o contraseña incorrectos");
+        // Usuario inexistente, inactivo o contraseña incorrecta: misma excepción y mismo mensaje (401).
+        if (usuario == null || usuario.getEstado() == null || usuario.getEstado() != 1 || !passwordMatches) {
+            log.warn("[AuthService] Intento fallido de login para email={} desde IP={}", email, ip);
+            throw new BadCredentialsException(INVALID_CREDENTIALS_MESSAGE);
         }
 
         // Éxito: restablecer ventana de rate limiting
