@@ -21,7 +21,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.BadCredentialsException;
-import com.zendov.core.exceptions.UserNotRegisteredException;
+import com.zendov.core.exceptions.RateLimitExceededException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.zendov.core.security.RateLimitingService;
@@ -62,19 +62,97 @@ class AuthServiceLoginConstantTimeTest {
     }
 
     @Test
-    @DisplayName("Usuario inexistente devuelve UserNotRegisteredException (404)")
-    void login_usuarioInexistente_lanzaUserNotRegisteredException() {
+    @DisplayName("P-03: Usuario inexistente lanza BadCredentialsException (401) con el mensaje genérico")
+    void login_usuarioInexistente_lanzaBadCredentialsException() {
         String email = "noexiste@zendov.com";
         String password = "Password123!";
         LoginAdminRequestDTO request = new LoginAdminRequestDTO(email, password);
 
         when(userRepository.findByEmail(email)).thenReturn(Optional.empty());
-        UserNotRegisteredException ex = assertThrows(UserNotRegisteredException.class,
+        BadCredentialsException ex = assertThrows(BadCredentialsException.class,
                 () -> authService.login(request, "192.168.1.10"));
 
-        assertEquals("Usuario no registrado", ex.getMessage());
+        assertEquals("Usuario o contraseña incorrectos", ex.getMessage());
         verify(passwordEncoder, times(1)).matches(eq(password), eq(AuthService.DUMMY_HASH));
         verify(rateLimitingService, never()).reset(anyString());
+    }
+
+    @Test
+    @DisplayName("P-03: Correo inexistente y contraseña incorrecta producen la misma excepción y el mismo mensaje")
+    void login_usuarioInexistenteYPasswordIncorrecta_mismaExcepcionYMensaje() {
+        String emailInexistente = "noexiste@zendov.com";
+        String emailExistente = "admin@zendov.com";
+        String password = "WrongPassword!";
+        String userHash = "$2a$10$realUserHashStoredInDatabaseXYZ123456789";
+
+        UsersEntity usuario = UsersEntity.builder()
+                .userId(UUID.randomUUID())
+                .email(emailExistente)
+                .password(userHash)
+                .estado(1)
+                .nombre("Admin")
+                .apellidos("Activo")
+                .build();
+
+        when(userRepository.findByEmail(emailInexistente)).thenReturn(Optional.empty());
+        when(userRepository.findByEmail(emailExistente)).thenReturn(Optional.of(usuario));
+        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
+
+        RuntimeException inexistente = assertThrows(RuntimeException.class,
+                () -> authService.login(new LoginAdminRequestDTO(emailInexistente, password), "192.168.1.10"));
+        RuntimeException passwordMala = assertThrows(RuntimeException.class,
+                () -> authService.login(new LoginAdminRequestDTO(emailExistente, password), "192.168.1.10"));
+
+        assertEquals(BadCredentialsException.class, inexistente.getClass());
+        assertEquals(inexistente.getClass(), passwordMala.getClass());
+        assertEquals(inexistente.getMessage(), passwordMala.getMessage());
+        assertEquals(AuthService.INVALID_CREDENTIALS_MESSAGE, inexistente.getMessage());
+    }
+
+    @Test
+    @DisplayName("P-03: Se aplica un límite por IP sin email (login:ip:{ip}) antes de consultar el usuario")
+    void login_aplicaLimitePorIpSinEmail() {
+        String email = "noexiste@zendov.com";
+        LoginAdminRequestDTO request = new LoginAdminRequestDTO(email, "Password123!");
+
+        when(userRepository.findByEmail(email)).thenReturn(Optional.empty());
+
+        assertThrows(BadCredentialsException.class, () -> authService.login(request, "192.168.1.10"));
+
+        verify(rateLimitingService).checkAllowed("login:ip:192.168.1.10", AuthService.MAX_LOGIN_ATTEMPTS_PER_IP);
+        verify(rateLimitingService).checkAllowed("login:192.168.1.10:" + email);
+        assertEquals(20, AuthService.MAX_LOGIN_ATTEMPTS_PER_IP);
+    }
+
+    @Test
+    @DisplayName("P-03: Si se excede el límite por IP se lanza RateLimitExceededException sin consultar el usuario")
+    void login_limitePorIpExcedido_lanzaRateLimitExceededException() {
+        String email = "otro@zendov.com";
+        LoginAdminRequestDTO request = new LoginAdminRequestDTO(email, "Password123!");
+
+        doThrow(new RateLimitExceededException("Demasiados intentos", 30L))
+                .when(rateLimitingService).checkAllowed("login:ip:192.168.1.10", AuthService.MAX_LOGIN_ATTEMPTS_PER_IP);
+
+        assertThrows(RateLimitExceededException.class, () -> authService.login(request, "192.168.1.10"));
+
+        verifyNoInteractions(userRepository);
+        verifyNoInteractions(passwordEncoder);
+    }
+
+    @Test
+    @DisplayName("P-03: El límite por IP real bloquea el barrido de correos distintos desde la misma IP")
+    void login_barridoDeCorreosDesdeMismaIp_seBloqueaConLimiteReal() {
+        AuthService servicioConLimiteReal = new AuthService(
+                userRepository, passwordEncoder, jwtUtil, new RateLimitingService(), userSessionService);
+        when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
+
+        for (int i = 1; i <= AuthService.MAX_LOGIN_ATTEMPTS_PER_IP; i++) {
+            LoginAdminRequestDTO request = new LoginAdminRequestDTO("barrido" + i + "@zendov.com", "Password123!");
+            assertThrows(BadCredentialsException.class, () -> servicioConLimiteReal.login(request, "10.9.8.7"));
+        }
+
+        LoginAdminRequestDTO siguiente = new LoginAdminRequestDTO("barrido-final@zendov.com", "Password123!");
+        assertThrows(RateLimitExceededException.class, () -> servicioConLimiteReal.login(siguiente, "10.9.8.7"));
     }
 
     @Test
