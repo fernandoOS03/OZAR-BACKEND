@@ -151,7 +151,7 @@ class PayServiceTest {
         evento.setId(UUID.randomUUID());
         evento.setTenantId(TENANT);
 
-        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(accountPayRepository.findByIdForUpdate(cuenta.getId())).thenReturn(Optional.of(cuenta));
         when(eventoRepository.findByTenantId(TENANT)).thenReturn(Optional.of(evento));
 
         payService.registrarNuevoAbono(abono(cuenta.getId(), 100.0));
@@ -178,7 +178,7 @@ class PayServiceTest {
         evento.setId(UUID.randomUUID());
         evento.setTenantId(TENANT);
 
-        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(accountPayRepository.findByIdForUpdate(cuenta.getId())).thenReturn(Optional.of(cuenta));
         when(eventoRepository.findByTenantId(TENANT)).thenReturn(Optional.of(evento));
 
         payService.registrarNuevoAbono(abono(cuenta.getId(), 40.0));
@@ -201,7 +201,7 @@ class PayServiceTest {
         participante.setEstadoPago(EstadoPagoEnum.PENDIENTE);
         AccountPayEntity cuenta = cuentaConTarifaCongelada(100.0, 0.0, participante);
 
-        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(accountPayRepository.findByIdForUpdate(cuenta.getId())).thenReturn(Optional.of(cuenta));
 
         payService.registrarNuevoAbono(abono(cuenta.getId(), 50.0));
 
@@ -221,7 +221,7 @@ class PayServiceTest {
         cuenta.setEstado(EstadoPagoEnum.PENDIENTE);
         cuenta.setParticipante(participante);
 
-        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(accountPayRepository.findByIdForUpdate(cuenta.getId())).thenReturn(Optional.of(cuenta));
 
         payService.registrarNuevoAbono(abono(cuenta.getId(), 40.0));
 
@@ -249,7 +249,7 @@ class PayServiceTest {
                 MonedasEnum.PEN, BigDecimal.valueOf(300),
                 MonedasEnum.USD, BigDecimal.valueOf(100)));
 
-        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(accountPayRepository.findByIdForUpdate(cuenta.getId())).thenReturn(Optional.of(cuenta));
         when(tarifaConfigRepository.buscarTarifasVigentes(any())).thenReturn(List.of(tarifa));
         when(tarifaEvaluatorService.evaluarTarifa(eq(participante), anyList())).thenReturn(tarifa);
 
@@ -284,7 +284,7 @@ class PayServiceTest {
         cuenta.setEstado(EstadoPagoEnum.PARCIAL);
         cuenta.setParticipante(participante);
 
-        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(accountPayRepository.findByIdForUpdate(cuenta.getId())).thenReturn(Optional.of(cuenta));
 
         AbonoRequestDTO abonoPen = new AbonoRequestDTO(
                 cuenta.getId(),
@@ -317,7 +317,7 @@ class PayServiceTest {
                 .activo(true)
                 .build();
 
-        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(accountPayRepository.findByIdForUpdate(cuenta.getId())).thenReturn(Optional.of(cuenta));
         when(canalPagoService.resolverCanalActivo(canalId)).thenReturn(canal);
         when(transaccionRepository.existsByCanalPagoIdAndNroOperacionIgnoreCaseAndEstado(
                 canalId, "OP-123456", EstadoTransaccionEnum.ACTIVA)).thenReturn(true);
@@ -343,7 +343,7 @@ class PayServiceTest {
         ParticipantsEntity participante = new ParticipantsEntity();
         AccountPayEntity cuenta = cuentaConTarifaCongelada(100.0, 100.0, participante);
 
-        when(accountPayRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(accountPayRepository.findByIdForUpdate(cuenta.getId())).thenReturn(Optional.of(cuenta));
 
         assertThrows(UnprocessableEntityException.class,
                 () -> payService.registrarNuevoAbono(abono(cuenta.getId(), 2.0)));
@@ -408,6 +408,7 @@ class PayServiceTest {
 
         when(transaccionRepository.findById(t1.getId())).thenReturn(Optional.of(t1));
         when(transaccionRepository.save(any(TransaccionEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(accountPayRepository.findByIdForUpdate(cuenta.getId())).thenReturn(Optional.of(cuenta));
         when(transaccionRepository.findByAccountPayIdAndEstado(cuenta.getId(), EstadoTransaccionEnum.ACTIVA))
                 .thenReturn(List.of(t2));
         when(accountPayRepository.save(any(AccountPayEntity.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -425,6 +426,7 @@ class PayServiceTest {
         assertEquals(EstadoPagoEnum.PARCIAL, cuenta.getEstado());
         assertEquals(EstadoPagoEnum.PARCIAL, participante.getEstadoPago());
 
+        verify(accountPayRepository).findByIdForUpdate(cuenta.getId());
         verify(participantStateContextService).recalcularEstado(participante, evento);
         verify(participantRepository).save(participante);
         verify(accountPayRepository).save(cuenta);
@@ -458,6 +460,7 @@ class PayServiceTest {
 
         when(transaccionRepository.findById(t1.getId())).thenReturn(Optional.of(t1));
         when(transaccionRepository.save(any(TransaccionEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(accountPayRepository.findByIdForUpdate(cuenta.getId())).thenReturn(Optional.of(cuenta));
         when(transaccionRepository.findByAccountPayIdAndEstado(cuenta.getId(), EstadoTransaccionEnum.ACTIVA))
                 .thenReturn(List.of());
         when(accountPayRepository.save(any(AccountPayEntity.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -475,10 +478,28 @@ class PayServiceTest {
         assertEquals(EstadoPagoEnum.PENDIENTE, cuenta.getEstado());
         assertEquals(EstadoPagoEnum.PENDIENTE, participante.getEstadoPago());
 
+        verify(accountPayRepository).findByIdForUpdate(cuenta.getId());
         verify(participantStateContextService).recalcularEstado(participante, evento);
         verify(participantRepository).save(participante);
         verify(accountPayRepository).save(cuenta);
         verify(reportesService).invalidarCacheEvento(evento.getId());
+    }
+
+    @Test
+    void registrarNuevoAbonoResuelvePorParticipanteIdForUpdateCuandoNoCoincideCuentaId() {
+        TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(UUID.randomUUID());
+        AccountPayEntity cuenta = cuentaConTarifaCongelada(100.0, 0.0, participante);
+
+        when(accountPayRepository.findByIdForUpdate(participante.getId())).thenReturn(Optional.empty());
+        when(accountPayRepository.findByParticipanteIdForUpdate(participante.getId())).thenReturn(Optional.of(cuenta));
+
+        payService.registrarNuevoAbono(abono(participante.getId(), 30.0));
+
+        verify(accountPayRepository).findByIdForUpdate(participante.getId());
+        verify(accountPayRepository).findByParticipanteIdForUpdate(participante.getId());
+        verify(accountPayRepository).save(cuenta);
     }
 
     @Test

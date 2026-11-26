@@ -263,8 +263,9 @@ class BadgeExportJobServiceTest {
         service.processExportAsync(jobId, eventId, "tenant_err", req);
 
         assertThat(entity.getStatus()).isEqualTo(BadgeExportJobStatus.FAILED);
-        assertThat(entity.getErrorMessage()).isEqualTo("Error simulado de render");
-        verify(sseService).emitError(jobId, "Error simulado de render");
+        assertThat(entity.getErrorMessage()).startsWith("Error interno al generar la exportación de fotochecks (ref ");
+        assertThat(entity.getErrorMessage()).doesNotContain("Error simulado de render");
+        verify(sseService).emitError(eq(jobId), org.mockito.ArgumentMatchers.startsWith("Error interno al generar la exportación de fotochecks (ref "));
         assertThat(TenantContext.getCurrentTenant()).isNull();
     }
 }

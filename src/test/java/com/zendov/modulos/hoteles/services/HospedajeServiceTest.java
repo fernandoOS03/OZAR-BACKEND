@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -23,12 +24,12 @@ import com.zendov.modulos.hoteles.entities.HotelEntity;
 import com.zendov.modulos.hoteles.repositories.HabitacionRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
+import com.zendov.modulos.participantes.services.ParticipantStateContextService;
 import com.zendov.shared.enums.EstadoGeneralEnum;
 import com.zendov.shared.enums.EstadoHospedajeEnum;
-import com.zendov.modulos.participantes.services.ParticipantStateContextService;
 
 @ExtendWith(MockitoExtension.class)
-class HospedajeServiceValidationTest {
+class HospedajeServiceTest {
 
     @Mock
     private HabitacionRepository habitacionRepository;
@@ -46,14 +47,13 @@ class HospedajeServiceValidationTest {
     private UUID habitacionId;
     private ParticipantsEntity participante;
     private HabitacionEntity habitacion;
-    private HotelEntity hotel;
 
     @BeforeEach
     void setUp() {
         participanteId = UUID.randomUUID();
         habitacionId = UUID.randomUUID();
 
-        hotel = new HotelEntity();
+        HotelEntity hotel = new HotelEntity();
         hotel.setId(UUID.randomUUID());
         hotel.setNombre("Hotel Central");
 
@@ -76,70 +76,32 @@ class HospedajeServiceValidationTest {
     }
 
     @Test
-    void asignarManual_fallaSiCapacidadAlcanzada() {
+    @DisplayName("asignarManual valida capacidad, género, edad mínima/máxima y asigna cuando cumple")
+    void asignarManual_validacionesYExito() {
         when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
         when(habitacionRepository.findById(habitacionId)).thenReturn(Optional.of(habitacion));
-        when(participantRepository.countByHabitacionId(habitacionId)).thenReturn(2L); // Capacidad 2
 
-        UnprocessableEntityException ex = assertThrows(UnprocessableEntityException.class,
-                () -> hospedajeService.asignarManual(participanteId, habitacionId));
+        when(participantRepository.countByHabitacionId(habitacionId)).thenReturn(2L);
+        assertTrue(assertThrows(UnprocessableEntityException.class,
+                () -> hospedajeService.asignarManual(participanteId, habitacionId)).getMessage().contains("capacidad máxima"));
 
-        assertTrue(ex.getMessage().contains("capacidad máxima"));
-    }
-
-    @Test
-    void asignarManual_fallaSiGeneroIncompatible() {
-        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
-        when(habitacionRepository.findById(habitacionId)).thenReturn(Optional.of(habitacion));
         when(participantRepository.countByHabitacionId(habitacionId)).thenReturn(0L);
-
-        // Participante femenino tratando de ingresar a habitacion masculina
         participante.getRespuestasDinamicas().put("genero", "FEMENINO");
+        assertTrue(assertThrows(UnprocessableEntityException.class,
+                () -> hospedajeService.asignarManual(participanteId, habitacionId)).getMessage().contains("género"));
 
-        UnprocessableEntityException ex = assertThrows(UnprocessableEntityException.class,
-                () -> hospedajeService.asignarManual(participanteId, habitacionId));
-
-        assertTrue(ex.getMessage().contains("género"));
-    }
-
-    @Test
-    void asignarManual_fallaSiEdadMenorQueMinima() {
-        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
-        when(habitacionRepository.findById(habitacionId)).thenReturn(Optional.of(habitacion));
-        when(participantRepository.countByHabitacionId(habitacionId)).thenReturn(0L);
-
-        // 15 años cuando minimo es 18
+        participante.getRespuestasDinamicas().put("genero", "MASCULINO");
         participante.getRespuestasDinamicas().put("fechaNacimiento", LocalDate.now().minusYears(15).toString());
+        assertTrue(assertThrows(UnprocessableEntityException.class,
+                () -> hospedajeService.asignarManual(participanteId, habitacionId)).getMessage().contains("edad mínima"));
 
-        UnprocessableEntityException ex = assertThrows(UnprocessableEntityException.class,
-                () -> hospedajeService.asignarManual(participanteId, habitacionId));
-
-        assertTrue(ex.getMessage().contains("edad mínima"));
-    }
-
-    @Test
-    void asignarManual_fallaSiEdadMayorQueMaxima() {
-        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
-        when(habitacionRepository.findById(habitacionId)).thenReturn(Optional.of(habitacion));
-        when(participantRepository.countByHabitacionId(habitacionId)).thenReturn(0L);
-
-        // 40 años cuando maximo es 35
         participante.getRespuestasDinamicas().put("fechaNacimiento", LocalDate.now().minusYears(40).toString());
+        assertTrue(assertThrows(UnprocessableEntityException.class,
+                () -> hospedajeService.asignarManual(participanteId, habitacionId)).getMessage().contains("edad máxima"));
 
-        UnprocessableEntityException ex = assertThrows(UnprocessableEntityException.class,
-                () -> hospedajeService.asignarManual(participanteId, habitacionId));
-
-        assertTrue(ex.getMessage().contains("edad máxima"));
-    }
-
-    @Test
-    void asignarManual_exitoCuandoCumpleTodosLosRequisitos() {
-        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
-        when(habitacionRepository.findById(habitacionId)).thenReturn(Optional.of(habitacion));
+        participante.getRespuestasDinamicas().put("fechaNacimiento", LocalDate.now().minusYears(25).toString());
         when(participantRepository.countByHabitacionId(habitacionId)).thenReturn(1L);
-
         assertDoesNotThrow(() -> hospedajeService.asignarManual(participanteId, habitacionId));
-
         assertEquals(habitacion, participante.getHabitacion());
         assertEquals(EstadoHospedajeEnum.ASIGNADO, participante.getEstadoHospedaje());
         verify(participantRepository).save(participante);

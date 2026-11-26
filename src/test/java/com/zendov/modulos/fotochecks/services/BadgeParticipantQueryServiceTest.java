@@ -187,6 +187,21 @@ class BadgeParticipantQueryServiceTest {
                 .containsExactly(vipId, hotelId);
     }
 
+    @Test
+    @DisplayName("P-09: Lanza BadRequestException cuando los elegibles superan el límite de 3000 fotochecks")
+    void testFindEligibleExceedingMaxLimitThrowsBadRequest() {
+        List<BadgeParticipantProjection> rows = new java.util.ArrayList<>(3001);
+        for (int i = 0; i < 3001; i++) {
+            rows.add(new StubProjection(UUID.randomUUID(), "VIP", null, null, "{}"));
+        }
+        when(repository.findAllEligible()).thenReturn(rows);
+
+        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, true, null, null, null);
+        assertThatThrownBy(() -> service.findEligible(req))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("3000");
+    }
+
     private BadgeConfigDTO configWithVariants(List<BadgeVariantDTO> variants) {
         return new BadgeConfigDTO(
                 2,

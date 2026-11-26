@@ -64,6 +64,10 @@ class EventModuleCapabilityServiceTest {
         @RequiresModule(ModuloEnum.VIAJES)
         public void executeTravelOperation() {
         }
+
+        @RequiresModule(ModuloEnum.CHECKIN)
+        public void executeCheckinWithPathVar(@org.springframework.web.bind.annotation.PathVariable("eventoId") UUID eventoId) {
+        }
     }
 
     @BeforeEach
@@ -170,6 +174,7 @@ class EventModuleCapabilityServiceTest {
                 .fotochecksActivo(false)
                 .boletosActivo(true)
                 .notificacionesActivo(true)
+                .checkinActivo(false)
                 .build();
 
         when(eventConfigurationRepository.findByEventoTenantId(TENANT_ID)).thenReturn(Optional.of(config));
@@ -179,9 +184,44 @@ class EventModuleCapabilityServiceTest {
         assertFalse(standaloneService.isModuleEnabledForTenant(TENANT_ID, ModuloEnum.VIAJES));
         assertTrue(standaloneService.isModuleEnabledForTenant(TENANT_ID, ModuloEnum.HOSPEDAJE));
         assertTrue(standaloneService.isModuleEnabledForTenant(TENANT_ID, ModuloEnum.CORREOS));
+        assertFalse(standaloneService.isModuleEnabledForTenant(TENANT_ID, ModuloEnum.CHECKIN));
 
         assertTrue(standaloneService.isModuleEnabled(eventoId, ModuloEnum.BOLETOS));
         assertFalse(standaloneService.isModuleEnabled(eventoId, ModuloEnum.GRUPOS));
+        assertFalse(standaloneService.isModuleEnabled(eventoId, ModuloEnum.CHECKIN));
+    }
+
+    @Test
+    @DisplayName("ModuleGuardAspect resuelve eventoId de @PathVariable cuando TenantContext es public")
+    @SuppressWarnings("unchecked")
+    void testModuleGuardAspectResolvesPathVariableWhenTenantIsPublic() throws Exception {
+        TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+        TenantMetadataCacheService.TenantMetadata disabledMeta = new TenantMetadataCacheService.TenantMetadata(
+                eventoId, TENANT_ID, "congreso-2026", ownerId, true,
+                Set.of(ModuloEnum.PAGOS)
+        );
+        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), eq(eventoId)))
+                .thenReturn(disabledMeta);
+
+        Method method = DummyService.class.getMethod("executeCheckinWithPathVar", UUID.class);
+        MethodSignature methodSignature = mock(MethodSignature.class);
+        when(methodSignature.getMethod()).thenReturn(method);
+
+        JoinPoint joinPoint = mock(JoinPoint.class);
+        when(joinPoint.getSignature()).thenReturn(methodSignature);
+        when(joinPoint.getArgs()).thenReturn(new Object[]{eventoId});
+
+        assertThrows(ModuleDisabledException.class, () -> moduleGuardAspect.validateModuleAccess(joinPoint));
+
+        capabilityService.evict(eventoId);
+        TenantMetadataCacheService.TenantMetadata enabledMeta = new TenantMetadataCacheService.TenantMetadata(
+                eventoId, TENANT_ID, "congreso-2026", ownerId, true,
+                Set.of(ModuloEnum.CHECKIN)
+        );
+        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), eq(eventoId)))
+                .thenReturn(enabledMeta);
+
+        assertDoesNotThrow(() -> moduleGuardAspect.validateModuleAccess(joinPoint));
     }
 
     @Test

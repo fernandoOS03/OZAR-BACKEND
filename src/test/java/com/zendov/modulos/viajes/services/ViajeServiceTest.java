@@ -26,7 +26,13 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import static org.mockito.Mockito.lenient;
 
 import java.time.LocalDateTime;
@@ -200,6 +206,42 @@ class ViajeServiceTest {
         assertThrows(AccessDeniedException.class, () -> viajeService.listarViajes());
 
         verify(participantRepository, never()).findAllWithRelations();
+        TenantContext.clear();
+    }
+
+    @Test
+    @DisplayName("listarViajesPaginado sanitiza Sort desconocido y acota size a máximo 100")
+    void testListarViajesPaginado_AcotaYSanitizaSort() {
+        TenantContext.setCurrentTenant("evt_test");
+        Pageable pageable = PageRequest.of(0, 500, Sort.by(Sort.Direction.DESC, "hackProperty"));
+        when(participantRepository.findAllWithTravelInformation(any(Pageable.class)))
+                .thenReturn(new PageImpl<>(Collections.emptyList()));
+
+        Page<ViajeAdminDTO> pagina = viajeService.listarViajesPaginado(pageable);
+
+        assertNotNull(pagina);
+        ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+        verify(participantRepository).findAllWithTravelInformation(captor.capture());
+        assertEquals(100, captor.getValue().getPageSize());
+        assertNotNull(captor.getValue().getSort().getOrderFor("createdAt"));
+        TenantContext.clear();
+    }
+
+    @Test
+    @DisplayName("listarViajes sin paginar acota a máximo 100 registros")
+    void testListarViajes_AcotaAMaximo100() {
+        TenantContext.setCurrentTenant("evt_test");
+        List<ParticipantsEntity> lista130 = new ArrayList<>();
+        for (int i = 0; i < 130; i++) {
+            ParticipantsEntity p = new ParticipantsEntity();
+            p.setId(UUID.randomUUID());
+            lista130.add(p);
+        }
+        when(participantRepository.findAllWithRelations()).thenReturn(lista130);
+
+        List<ViajeAdminDTO> resultado = viajeService.listarViajes();
+
+        assertEquals(100, resultado.size());
         TenantContext.clear();
     }
 }

@@ -7,12 +7,15 @@ import com.zendov.modulos.pagos.dtos.CanalPagoRequestDTO;
 import com.zendov.modulos.pagos.entities.CanalPagoEntity;
 import com.zendov.modulos.pagos.enums.TipoMetodoPago;
 import com.zendov.modulos.pagos.repositories.CanalPagoRepository;
+import com.zendov.shared.services.CatalogoService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ParameterizedPreparedStatementSetter;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -113,5 +116,27 @@ class CanalPagoServiceTest {
 
         assertThat(actualizado.nombre()).isEqualTo("Plin Actualizado");
         assertThat(actualizado.activo()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Debe sembrar canales desde CatalogoService + Efectivo en batch solo para tenant válido")
+    @SuppressWarnings("unchecked")
+    void debeSembrarCanalesInicialesEnEsquema() {
+        CatalogoService catalogoService = mock(CatalogoService.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        when(catalogoService.obtenerEntidadesFinancieras()).thenReturn(
+                new CatalogoService.EntidadesFinancieras(List.of("Yape"), List.of("BCP"), List.of("Caja Arequipa")));
+
+        CanalPagoService batchService = new CanalPagoService(repository, catalogoService, jdbcTemplate);
+        batchService.sembrarCanalesInicialesEnEsquema("evt_pagos_test");
+
+        verify(jdbcTemplate).batchUpdate(
+                argThat((String sql) -> sql.contains("\"evt_pagos_test\".canal_pago") && sql.contains("ON CONFLICT")),
+                argThat((List<?> list) -> list.size() == 4),
+                eq(4),
+                any(ParameterizedPreparedStatementSetter.class));
+
+        assertThatThrownBy(() -> batchService.sembrarCanalesInicialesEnEsquema("public"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

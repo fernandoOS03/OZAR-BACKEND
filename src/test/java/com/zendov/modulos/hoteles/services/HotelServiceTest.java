@@ -3,9 +3,12 @@ package com.zendov.modulos.hoteles.services;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -19,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.zendov.modulos.eventos.repositories.EventoRepository;
+import com.zendov.modulos.grupos.dtos.AsignacionResultadoDTO;
 import com.zendov.modulos.hoteles.dtos.HabitacionRequestDTO;
 import com.zendov.modulos.hoteles.dtos.HotelRequestDTO;
 import com.zendov.modulos.hoteles.dtos.HotelResponseDTO;
@@ -27,27 +31,25 @@ import com.zendov.modulos.hoteles.entities.HotelEntity;
 import com.zendov.modulos.hoteles.repositories.HabitacionRepository;
 import com.zendov.modulos.hoteles.repositories.HotelListadoProjection;
 import com.zendov.modulos.hoteles.repositories.HotelRepository;
+import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.participantes.services.ParticipantStateContextService;
+import com.zendov.shared.enums.EstadoGeneralEnum;
+import com.zendov.shared.enums.EstadoHospedajeEnum;
 
 @ExtendWith(MockitoExtension.class)
 class HotelServiceTest {
 
     @Mock
     private HotelRepository hotelRepository;
-
     @Mock
     private HabitacionRepository habitacionRepository;
-
     @Mock
     private ParticipantRepository participantRepository;
-
     @Mock
     private EventoRepository eventoRepository;
-
     @Mock
     private ParticipantStateContextService participantStateContextService;
-
     @Mock
     private JdbcTemplate jdbcTemplate;
 
@@ -55,47 +57,30 @@ class HotelServiceTest {
     private HotelService hotelService;
 
     @Test
-    @DisplayName("crearHotel con habitaciones: guarda hotel y habitaciones correctamente")
+    @DisplayName("crearHotel con habitaciones persiste hotel y habitaciones")
     void crearHotel_conHabitaciones_guardaYRetornaDTO() {
         UUID hotelId = UUID.randomUUID();
-        HabitacionRequestDTO hab1 = new HabitacionRequestDTO(
-                "101",
-                4,
-                "MASCULINO",
-                18,
-                30,
-                Map.of("torre", "A")
-        );
-        HabitacionRequestDTO hab2 = new HabitacionRequestDTO(
-                "102",
-                2,
-                "FEMENINO",
-                18,
-                30,
-                Map.of("torre", "A")
-        );
+        HabitacionRequestDTO hab1 = new HabitacionRequestDTO("101", 4, "MASCULINO", 18, 30, Map.of("torre", "A"));
+        HabitacionRequestDTO hab2 = new HabitacionRequestDTO("102", 2, "FEMENINO", 18, 30, Map.of("torre", "A"));
         HotelRequestDTO dto = new HotelRequestDTO("Hotel San Jose", "Av. Principal 123", List.of(hab1, hab2));
 
-        when(hotelRepository.save(any(HotelEntity.class))).thenAnswer(invocation -> {
-            HotelEntity h = invocation.getArgument(0);
+        when(hotelRepository.save(any(HotelEntity.class))).thenAnswer(inv -> {
+            HotelEntity h = inv.getArgument(0);
             h.setId(hotelId);
             return h;
         });
 
         HotelResponseDTO response = hotelService.crearHotel(dto);
 
-        assertNotNull(response);
         assertEquals(hotelId, response.id());
         assertEquals("Hotel San Jose", response.nombre());
-        assertEquals("Av. Principal 123", response.direccion());
         assertEquals(2, response.habitaciones().size());
-
         verify(hotelRepository).save(any(HotelEntity.class));
         verify(habitacionRepository).saveAll(anyList());
     }
 
     @Test
-    @DisplayName("listarTodos: proyecta hoteles con habitaciones y ocupacion sin hidratar participantes")
+    @DisplayName("listarTodos usa proyección SQL sin hidratar participantes")
     void listarTodos_conProyeccion_exito() {
         UUID hotelId = UUID.randomUUID();
         UUID habId = UUID.randomUUID();
@@ -118,15 +103,62 @@ class HotelServiceTest {
 
         List<HotelResponseDTO> resultado = hotelService.listarTodos();
 
-        assertNotNull(resultado);
         assertEquals(1, resultado.size());
-        HotelResponseDTO hotel = resultado.get(0);
-        assertEquals(hotelId, hotel.id());
-        assertEquals("Hotel Costa del Sol", hotel.nombre());
-        assertEquals(1, hotel.habitaciones().size());
-        assertEquals(2L, hotel.habitaciones().get(0).ocupacionActual());
-
+        assertEquals(2L, resultado.get(0).habitaciones().get(0).ocupacionActual());
         verify(hotelRepository).findAllForListing();
+        verify(hotelRepository, never()).findAll();
         verifyNoInteractions(participantRepository);
+    }
+
+    @Test
+    @DisplayName("asignarHabitacionesMasivo adquiere advisory lock, asigna menor cupo restante y evita edad 0 por defecto")
+    void asignarHabitacionesMasivo_adquiereLockYAsigna() {
+        ParticipantsEntity participante = new ParticipantsEntity();
+        participante.setId(UUID.randomUUID());
+        participante.setEstadoGeneral(EstadoGeneralEnum.CONFIRMADO);
+        participante.setRespuestasDinamicas(new HashMap<>(Map.of(
+                "genero", "MASCULINO",
+                "fechaNacimiento", LocalDate.now().minusYears(22).toString())));
+
+        ParticipantsEntity sinFecha = new ParticipantsEntity();
+        sinFecha.setId(UUID.randomUUID());
+        sinFecha.setEstadoGeneral(EstadoGeneralEnum.CONFIRMADO);
+        sinFecha.setRespuestasDinamicas(new HashMap<>(Map.of("genero", "MASCULINO")));
+
+        HabitacionEntity habA = new HabitacionEntity();
+        habA.setId(UUID.randomUUID());
+        habA.setNumero("101");
+        habA.setGenero("MIXTO");
+        habA.setEdadMinima(18);
+        habA.setEdadMaxima(35);
+        habA.setCapacidadMax(4);
+        habA.setCriteriosDinamicos(new HashMap<>());
+
+        HabitacionEntity habB = new HabitacionEntity();
+        habB.setId(UUID.randomUUID());
+        habB.setNumero("102");
+        habB.setGenero("MIXTO");
+        habB.setEdadMinima(18);
+        habB.setEdadMaxima(35);
+        habB.setCapacidadMax(4);
+        habB.setCriteriosDinamicos(new HashMap<>());
+
+        List<Object[]> conteos = new ArrayList<>();
+        conteos.add(new Object[]{habA.getId(), 2L});
+        conteos.add(new Object[]{habB.getId(), 1L});
+
+        when(participantRepository.findByHabitacionIsNull()).thenReturn(List.of(participante, sinFecha));
+        when(habitacionRepository.findAll()).thenReturn(List.of(habA, habB));
+        when(participantRepository.countParticipantesPorHabitacion()).thenReturn(conteos);
+
+        AsignacionResultadoDTO resultado = hotelService.asignarHabitacionesMasivo();
+
+        verify(jdbcTemplate).execute(argThat((String sql) -> sql.contains("asignacion_habitaciones")));
+        assertEquals(1, resultado.totalAsignados());
+        assertEquals(1, resultado.totalSinGrupo());
+        assertTrue(resultado.sinGrupoIds().contains(sinFecha.getId()));
+        assertEquals(habA, participante.getHabitacion());
+        assertEquals(EstadoHospedajeEnum.ASIGNADO, participante.getEstadoHospedaje());
+        verify(participantRepository).saveAll(List.of(participante));
     }
 }

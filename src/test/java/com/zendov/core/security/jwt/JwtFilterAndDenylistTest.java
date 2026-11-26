@@ -42,6 +42,7 @@ class JwtFilterAndDenylistTest {
 
         mockUserSessionService = mock(UserSessionService.class);
         when(mockUserSessionService.isTokenVersionValid(any(UUID.class), any())).thenReturn(true);
+        lenient().when(mockUserSessionService.isStaffTokenVersionValid(any(UUID.class), any())).thenReturn(true);
 
         jwtFilter = new JwtFilter();
         ReflectionTestUtils.setField(jwtFilter, "jwtUtil", jwtUtil);
@@ -187,6 +188,31 @@ class JwtFilterAndDenylistTest {
         verify(filterChain, times(1)).doFilter(request, response);
         assertNull(SecurityContextHolder.getContext().getAuthentication(),
                 "No debe autenticarse un token con token_version anterior al actual");
+    }
+
+    @Test
+    @DisplayName("JwtFilter: Token de staff con versión obsoleta o desactivado es rechazado (P-07)")
+    void testObsoleteStaffTokenVersionRejected() throws Exception {
+        UUID staffId = UUID.randomUUID();
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("token_type", "STAFF");
+        claims.put("evento_id", UUID.randomUUID().toString());
+        claims.put("tenant_id", "evt_test");
+        claims.put("sv", 1);
+
+        String token = jwtUtil.generarToken(staffId.toString(), claims);
+
+        when(mockUserSessionService.isStaffTokenVersionValid(eq(staffId), eq(1))).thenReturn(false);
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer " + token);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        jwtFilter.doFilter(request, response, filterChain);
+
+        verify(filterChain, times(1)).doFilter(request, response);
+        assertNull(SecurityContextHolder.getContext().getAuthentication(),
+                "No debe autenticarse un token de staff con versión obsoleta o dado de baja");
     }
 
     @Test

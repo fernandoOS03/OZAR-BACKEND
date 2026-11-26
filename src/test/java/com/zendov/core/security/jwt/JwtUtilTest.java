@@ -98,4 +98,19 @@ class JwtUtilTest {
         assertEquals("ADMIN", claims.get("rol"));
         assertEquals("USER", claims.get("token_type"));
     }
+
+    @Test
+    @DisplayName("generarToken() usa TTL separado de 8 horas para tokens STAFF (P-07)")
+    void testGenerarTokenStaffUsaTtlDeOchoHoras() {
+        ReflectionTestUtils.setField(jwtUtil, "secretBase64", CLAVE_VALIDA_BASE64);
+        ReflectionTestUtils.setField(jwtUtil, "expirationMs", 86400000L);
+        ReflectionTestUtils.setField(jwtUtil, "staffExpirationMs", 28800000L);
+        jwtUtil.init();
+
+        String staffToken = jwtUtil.generarToken("staff-1", Map.of("token_type", "STAFF"));
+        Claims staffClaims = jwtUtil.obtenerDatos(staffToken);
+
+        long diffMs = staffClaims.getExpiration().getTime() - staffClaims.getIssuedAt().getTime();
+        assertEquals(28800000L, diffMs);
+    }
 }

@@ -521,4 +521,48 @@ class AlmacenamientoServiceSecurityTest {
         assertNull(subirLogo.getAnnotation(Transactional.class),
                 "subirLogoEmpresa no debe tener @Transactional");
     }
+
+    @Test
+    @DisplayName("[P-12] Cuota fail-closed: si listObjectsV2 falla en R2, rechaza la subida sin invocar putObject")
+    void testCalculoCuota_fallaCerradoCuandoR2LanzaExcepcion() {
+        UsersEntity usuario = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Carlos")
+                .apellidos("García")
+                .build();
+        when(userRepository.findById(testUserId)).thenReturn(Optional.of(usuario));
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class)))
+                .thenThrow(software.amazon.awssdk.services.s3.model.S3Exception.builder()
+                        .message("R2 timeout")
+                        .build());
+
+        byte[] validPngBytes = new byte[] {
+                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D
+        };
+        MockMultipartFile file = new MockMultipartFile("archivo", "logo.png", "image/png", validPngBytes);
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () ->
+                service.subirArchivoSeguro(file, TipoRecurso.LOGO_EMPRESA, testUserId, null));
+        assertTrue(ex.getMessage().contains("cuota"));
+        verify(s3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    }
+
+    @Test
+    @DisplayName("[P-12] Permite eliminar logo propio previo cuando el usuario cambió de nombre conservando su shortId")
+    void testEliminarArchivoPorUrl_permiteBorrarLogoPropioTrasRenombrarUsuario() {
+        UsersEntity propietarioRenombrado = UsersEntity.builder()
+                .userId(testUserId)
+                .nombre("Pedro Alberto")
+                .apellidos("Ramirez")
+                .build();
+
+        String shortId = testUserId.toString().substring(0, 8);
+        String urlNombreAnterior = "https://cdn.zendovevents.com/pedro-ramirez-" + shortId + "/logo/viejo.png";
+
+        service.eliminarArchivoPorUrl(urlNombreAnterior, propietarioRenombrado);
+
+        ArgumentCaptor<DeleteObjectRequest> captor = ArgumentCaptor.forClass(DeleteObjectRequest.class);
+        verify(s3Client).deleteObject(captor.capture());
+        assertEquals("pedro-ramirez-" + shortId + "/logo/viejo.png", captor.getValue().key());
+    }
 }

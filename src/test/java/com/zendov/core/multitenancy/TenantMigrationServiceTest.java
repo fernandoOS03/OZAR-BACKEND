@@ -54,12 +54,11 @@ class TenantMigrationServiceTest {
     }
 
     @Test
-    @DisplayName("M-14: Versión máxima no usa '21' fija y se calcula dinámicamente desde los scripts")
+    @DisplayName("M-14: Versión máxima se calcula dinámicamente desde V1__init_tenant.sql")
     void testCachedMaxVersionCalculatedDynamically() {
         String maxVersion = migrationService.getCachedMaxVersion();
         assertNotNull(maxVersion);
-        assertNotEquals("21", maxVersion, "La versión máxima no debe estar fija en '21'");
-        assertTrue(Integer.parseInt(maxVersion) >= 25, "La versión debe ser al menos 25 según los scripts V*.sql existentes");
+        assertEquals("1", maxVersion, "La versión máxima debe calcularse dinámicamente desde V1__init_tenant.sql");
     }
 
     @Test
@@ -166,12 +165,12 @@ class TenantMigrationServiceTest {
                 (ConcurrentHashMap<String, String>) ReflectionTestUtils.getField(migrationService, "migratedTenants");
         assertNotNull(map);
 
-        // Simulamos que el tenant fue migrado a una versión anterior (ej. 24)
-        map.put(tenantId, "24");
+        // Simulamos que el tenant fue migrado a una versión anterior (ej. 0)
+        map.put(tenantId, "0");
 
-        // Si la versión actual es >= 25, isTenantMigrated debe reportar false forzando re-chequeo
+        // Si la versión actual es 1, isTenantMigrated debe reportar false forzando re-chequeo
         assertFalse(migrationService.isTenantMigrated(tenantId),
-                "Un tenant en versión 24 debe ser considerado no migrado cuando la versión más reciente es >= 25");
+                "Un tenant en versión 0 debe ser considerado no migrado cuando la versión más reciente es 1");
     }
 
     @Test

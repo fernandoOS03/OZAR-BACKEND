@@ -139,7 +139,9 @@ class ViajeControllerTest {
                                 .andExpect(jsonPath("$.nombres").value("Carlos Santana"));
 
                 verify(rateLimitingService).checkAllowed("viaje:verify:ip:192.168.1.100", 10);
-                verify(rateLimitingService).checkAllowed(contains("viaje:verify:doc:"), eq(5));
+                verify(rateLimitingService).checkAllowed(
+                                org.mockito.ArgumentMatchers.matches("^viaje:verify:doc:[0-9a-f]{16}:192\\.168\\.1\\.100$"),
+                                eq(5));
                 verify(rateLimitingService).checkAllowed("viaje:verify:tenant:evt_viajes_test", 120);
                 verify(viajeService).verificarCodigoViaje(any(VerificarViajeDTO.class));
         }

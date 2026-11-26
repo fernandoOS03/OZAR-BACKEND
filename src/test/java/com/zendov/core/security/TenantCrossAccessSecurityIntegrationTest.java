@@ -170,12 +170,12 @@ class TenantCrossAccessSecurityIntegrationTest {
         TenantMetadataCacheService.TenantMetadata metaA = new TenantMetadataCacheService.TenantMetadata(
                 eventoAId, tenantA, "evento-a", userAId, true,
                 Set.of(ModuloEnum.PAGOS, ModuloEnum.VIAJES, ModuloEnum.HOSPEDAJE,
-                       ModuloEnum.GRUPOS, ModuloEnum.BOLETOS, ModuloEnum.FOTOCHECKS, ModuloEnum.NOTIFICACIONES));
+                       ModuloEnum.GRUPOS, ModuloEnum.BOLETOS, ModuloEnum.FOTOCHECKS, ModuloEnum.NOTIFICACIONES, ModuloEnum.CHECKIN));
 
         TenantMetadataCacheService.TenantMetadata metaB = new TenantMetadataCacheService.TenantMetadata(
                 eventoBId, tenantB, "evento-b", userBId, true,
                 Set.of(ModuloEnum.PAGOS, ModuloEnum.VIAJES, ModuloEnum.HOSPEDAJE,
-                       ModuloEnum.GRUPOS, ModuloEnum.BOLETOS, ModuloEnum.FOTOCHECKS, ModuloEnum.NOTIFICACIONES));
+                       ModuloEnum.GRUPOS, ModuloEnum.BOLETOS, ModuloEnum.FOTOCHECKS, ModuloEnum.NOTIFICACIONES, ModuloEnum.CHECKIN));
 
         lenient().when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any()))
                 .thenAnswer(invocation -> {

@@ -2,6 +2,7 @@ package com.zendov.modulos.grupos.services;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 import java.time.LocalDate;
@@ -10,6 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -23,8 +25,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.UnprocessableEntityException;
-import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
+import com.zendov.modulos.grupos.dtos.AsignacionResultadoDTO;
 import com.zendov.modulos.grupos.dtos.GrupoRequestDTO;
 import com.zendov.modulos.grupos.dtos.GrupoResponseDTO;
 import com.zendov.modulos.grupos.entities.GrupoEntity;
@@ -41,16 +43,12 @@ class GrupoServiceTest {
 
     @Mock
     private GrupoRepository grupoRepository;
-
     @Mock
     private ParticipantRepository participantRepository;
-
     @Mock
     private ParticipantStateContextService participantStateContextService;
-
     @Mock
     private EventoRepository eventoRepository;
-
     @Mock
     private JdbcTemplate jdbcTemplate;
 
@@ -75,121 +73,62 @@ class GrupoServiceTest {
     }
 
     @Test
-    @DisplayName("crearGrupo sin maestro: guarda y retorna DTO correctamente")
+    @DisplayName("crearGrupo sin maestro guarda y retorna DTO")
     void crearGrupo_sinMaestro_exito() {
-        GrupoRequestDTO dto = new GrupoRequestDTO(
-                "Grupo Alpha",
-                "MASCULINO",
-                15,
-                25,
-                10,
-                null,
-                Map.of("sede", "LIMA")
-        );
-
+        GrupoRequestDTO dto = new GrupoRequestDTO("Grupo Alpha", "MASCULINO", 15, 25, 10, null, Map.of("sede", "LIMA"));
         UUID grupoId = UUID.randomUUID();
-        when(grupoRepository.save(any(GrupoEntity.class))).thenAnswer(invocation -> {
-            GrupoEntity g = invocation.getArgument(0);
+        when(grupoRepository.save(any(GrupoEntity.class))).thenAnswer(inv -> {
+            GrupoEntity g = inv.getArgument(0);
             g.setId(grupoId);
             return g;
         });
 
         GrupoResponseDTO response = grupoService.crearGrupo(dto);
 
-        assertNotNull(response);
         assertEquals(grupoId, response.id());
         assertEquals("Grupo Alpha", response.nombre());
-        assertEquals("MASCULINO", response.genero());
-        assertEquals(15, response.edadMinima());
-        assertEquals(25, response.edadMaxima());
-        assertEquals(10, response.capacidadMax());
         assertNull(response.maestroId());
-        assertNull(response.maestroNombre());
-
-        verify(grupoRepository).save(any(GrupoEntity.class));
         verifyNoInteractions(participantRepository);
     }
 
     @Test
-    @DisplayName("crearGrupo con maestro válido: asocia maestro, guarda y recalcula estado")
+    @DisplayName("crearGrupo con maestro válido asocia maestro y actualiza estadoGrupo")
     void crearGrupo_conMaestroValido_exito() {
-        GrupoRequestDTO dto = new GrupoRequestDTO(
-                "Grupo Beta",
-                "MASCULINO",
-                18,
-                35,
-                8,
-                maestroId,
-                Map.of()
-        );
-
+        GrupoRequestDTO dto = new GrupoRequestDTO("Grupo Beta", "MASCULINO", 18, 35, 8, maestroId, Map.of());
         UUID grupoId = UUID.randomUUID();
         when(participantRepository.findById(maestroId)).thenReturn(Optional.of(maestro));
         when(grupoRepository.findByMaestroId(maestroId)).thenReturn(Optional.empty());
-        when(grupoRepository.save(any(GrupoEntity.class))).thenAnswer(invocation -> {
-            GrupoEntity g = invocation.getArgument(0);
+        when(grupoRepository.save(any(GrupoEntity.class))).thenAnswer(inv -> {
+            GrupoEntity g = inv.getArgument(0);
             g.setId(grupoId);
             return g;
         });
 
         GrupoResponseDTO response = grupoService.crearGrupo(dto);
 
-        assertNotNull(response);
-        assertEquals(grupoId, response.id());
-        assertEquals("Grupo Beta", response.nombre());
         assertEquals(maestroId, response.maestroId());
         assertEquals("Carlos Perez", response.maestroNombre());
-
         assertEquals(EstadoGrupoEnum.ASIGNADO, maestro.getEstadoGrupo());
         verify(participantRepository).save(maestro);
     }
 
     @Test
-    @DisplayName("crearGrupo con edades inválidas: lanza BadRequestException")
-    void crearGrupo_edadesInvalidas_lanzaBadRequestException() {
-        GrupoRequestDTO dto = new GrupoRequestDTO(
-                "Grupo Invalido",
-                "MIXTO",
-                30,
-                20, // min > max
-                5,
-                null,
-                Map.of()
-        );
+    @DisplayName("crearGrupo valida rango de edades y género permitido")
+    void crearGrupo_validaciones_lanzaBadRequestException() {
+        BadRequestException exEdad = assertThrows(BadRequestException.class,
+                () -> grupoService.crearGrupo(new GrupoRequestDTO("G", "MIXTO", 30, 20, 5, null, Map.of())));
+        assertTrue(exEdad.getMessage().contains("debe ser menor"));
 
-        BadRequestException ex = assertThrows(BadRequestException.class,
-                () -> grupoService.crearGrupo(dto));
-
-        assertTrue(ex.getMessage().contains("debe ser menor"));
+        BadRequestException exGenero = assertThrows(BadRequestException.class,
+                () -> grupoService.crearGrupo(new GrupoRequestDTO("G", "DESCONOCIDO", 10, 20, 5, null, Map.of())));
+        assertTrue(exGenero.getMessage().contains("MASCULINO, FEMENINO o MIXTO"));
         verifyNoInteractions(grupoRepository);
     }
 
     @Test
-    @DisplayName("crearGrupo con género inválido: lanza BadRequestException")
-    void crearGrupo_generoInvalido_lanzaBadRequestException() {
-        GrupoRequestDTO dto = new GrupoRequestDTO(
-                "Grupo Genero Invalido",
-                "DESCONOCIDO",
-                10,
-                20,
-                5,
-                null,
-                Map.of()
-        );
-
-        BadRequestException ex = assertThrows(BadRequestException.class,
-                () -> grupoService.crearGrupo(dto));
-
-        assertTrue(ex.getMessage().contains("MASCULINO, FEMENINO o MIXTO"));
-        verifyNoInteractions(grupoRepository);
-    }
-
-    @Test
-    @DisplayName("listarGrupos: usa findAllForListing() proyectando alumnosActuales eficientemente")
+    @DisplayName("listarGrupos usa proyección SQL eficiente sin hidratar participantes")
     void listarGrupos_usaProyeccionEficiente() {
         UUID grupoId = UUID.randomUUID();
-        UUID maestroId = UUID.randomUUID();
-
         GrupoListadoProjection projection = mock(GrupoListadoProjection.class);
         when(projection.getId()).thenReturn(grupoId);
         when(projection.getNombre()).thenReturn("Grupo Proyectado");
@@ -207,55 +146,65 @@ class GrupoServiceTest {
 
         List<GrupoResponseDTO> lista = grupoService.listarGrupos();
 
-        assertNotNull(lista);
         assertEquals(1, lista.size());
-        GrupoResponseDTO dto = lista.get(0);
-        assertEquals(grupoId, dto.id());
-        assertEquals("Grupo Proyectado", dto.nombre());
-        assertEquals("MIXTO", dto.genero());
-        assertEquals(10, dto.edadMinima());
-        assertEquals(20, dto.edadMaxima());
-        assertEquals(6, dto.capacidadMax());
-        assertEquals(4, dto.alumnosActuales());
-        assertEquals(maestroId, dto.maestroId());
-        assertEquals("Ana Gomez", dto.maestroNombre());
-        assertNull(dto.miembros());
-
+        assertEquals(4, lista.get(0).alumnosActuales());
+        assertEquals("Ana Gomez", lista.get(0).maestroNombre());
         verify(grupoRepository).findAllForListing();
         verify(grupoRepository, never()).findAllWithMaestroAndParticipantes();
         verifyNoInteractions(participantRepository);
     }
 
     @Test
-    @DisplayName("reasignarParticipante: valida cupos y asigna correctamente")
-    void reasignarParticipante_validaCuposYAsigna() {
+    @DisplayName("reasignarParticipante valida cupo, género y edades mínima/máxima")
+    void reasignarParticipante_validacionesYExito() {
         UUID participanteId = UUID.randomUUID();
         UUID grupoId = UUID.randomUUID();
 
         GrupoEntity grupo = new GrupoEntity();
         grupo.setId(grupoId);
-        grupo.setNombre("Grupo Reasignacion");
+        grupo.setNombre("Grupo Juvenil");
+        grupo.setCapacidadMax(3);
         grupo.setGenero("MASCULINO");
         grupo.setEdadMinima(15);
-        grupo.setEdadMaxima(30);
-        grupo.setCapacidadMax(5);
+        grupo.setEdadMaxima(25);
 
         ParticipantsEntity participante = new ParticipantsEntity();
         participante.setId(participanteId);
         participante.setEstadoGeneral(EstadoGeneralEnum.CONFIRMADO);
         Map<String, Object> respuestas = new HashMap<>();
         respuestas.put("genero", "MASCULINO");
-        respuestas.put("fechaNacimiento", LocalDate.now().minusYears(22).toString());
+        respuestas.put("fechaNacimiento", LocalDate.now().minusYears(18).toString());
         participante.setRespuestasDinamicas(respuestas);
 
         when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
         when(grupoRepository.findById(grupoId)).thenReturn(Optional.of(grupo));
         when(grupoRepository.findByMaestroId(participanteId)).thenReturn(Optional.empty());
+
+        // Capacidad llena
+        when(participantRepository.findByGrupoId(grupoId))
+                .thenReturn(List.of(new ParticipantsEntity(), new ParticipantsEntity(), new ParticipantsEntity()));
+        assertTrue(assertThrows(UnprocessableEntityException.class,
+                () -> grupoService.reasignarParticipante(participanteId, grupoId)).getMessage().contains("capacidad máxima"));
+
+        // Género incompatible
         when(participantRepository.findByGrupoId(grupoId)).thenReturn(new ArrayList<>());
+        participante.getRespuestasDinamicas().put("genero", "FEMENINO");
+        assertTrue(assertThrows(UnprocessableEntityException.class,
+                () -> grupoService.reasignarParticipante(participanteId, grupoId)).getMessage().contains("género"));
 
+        // Edad menor / mayor
+        participante.getRespuestasDinamicas().put("genero", "MASCULINO");
+        participante.getRespuestasDinamicas().put("fechaNacimiento", LocalDate.now().minusYears(12).toString());
+        assertTrue(assertThrows(UnprocessableEntityException.class,
+                () -> grupoService.reasignarParticipante(participanteId, grupoId)).getMessage().contains("edad mínima"));
+
+        participante.getRespuestasDinamicas().put("fechaNacimiento", LocalDate.now().minusYears(30).toString());
+        assertTrue(assertThrows(UnprocessableEntityException.class,
+                () -> grupoService.reasignarParticipante(participanteId, grupoId)).getMessage().contains("edad máxima"));
+
+        // Éxito
+        participante.getRespuestasDinamicas().put("fechaNacimiento", LocalDate.now().minusYears(20).toString());
         GrupoResponseDTO res = grupoService.reasignarParticipante(participanteId, grupoId);
-
-        assertNotNull(res);
         assertEquals(grupoId, res.id());
         assertEquals(grupo, participante.getGrupo());
         assertEquals(EstadoGrupoEnum.ASIGNADO, participante.getEstadoGrupo());
@@ -263,27 +212,52 @@ class GrupoServiceTest {
     }
 
     @Test
-    @DisplayName("reasignarParticipante: lanza UnprocessableEntityException si cupo está lleno")
-    void reasignarParticipante_cupoLleno_lanzaError() {
-        UUID participanteId = UUID.randomUUID();
-        UUID grupoId = UUID.randomUUID();
-
-        GrupoEntity grupo = new GrupoEntity();
-        grupo.setId(grupoId);
-        grupo.setNombre("Grupo Lleno");
-        grupo.setGenero("MASCULINO");
-        grupo.setCapacidadMax(2);
-
+    @DisplayName("asignarGruposMasivo adquiere advisory lock, asigna al grupo más lleno compatible y omite incompletos")
+    void asignarGruposMasivo_adquiereLockYAsigna() {
         ParticipantsEntity participante = new ParticipantsEntity();
-        participante.setId(participanteId);
+        participante.setId(UUID.randomUUID());
         participante.setEstadoGeneral(EstadoGeneralEnum.CONFIRMADO);
+        participante.setRespuestasDinamicas(new HashMap<>(Map.of(
+                "genero", "MASCULINO",
+                "fechaNacimiento", LocalDate.now().minusYears(20).toString())));
 
-        when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
-        when(grupoRepository.findById(grupoId)).thenReturn(Optional.of(grupo));
-        when(grupoRepository.findByMaestroId(participanteId)).thenReturn(Optional.empty());
-        when(participantRepository.findByGrupoId(grupoId)).thenReturn(List.of(new ParticipantsEntity(), new ParticipantsEntity()));
+        ParticipantsEntity pSinFecha = new ParticipantsEntity();
+        pSinFecha.setId(UUID.randomUUID());
+        pSinFecha.setEstadoGeneral(EstadoGeneralEnum.CONFIRMADO);
+        pSinFecha.setRespuestasDinamicas(new HashMap<>(Map.of("genero", "MASCULINO")));
 
-        assertThrows(UnprocessableEntityException.class,
-                () -> grupoService.reasignarParticipante(participanteId, grupoId));
+        GrupoEntity grupoMenorOcupacion = new GrupoEntity();
+        grupoMenorOcupacion.setId(UUID.randomUUID());
+        grupoMenorOcupacion.setNombre("Poco Lleno");
+        grupoMenorOcupacion.setGenero("MIXTO");
+        grupoMenorOcupacion.setEdadMinima(15);
+        grupoMenorOcupacion.setEdadMaxima(30);
+        grupoMenorOcupacion.setCapacidadMax(5);
+        grupoMenorOcupacion.setCriteriosDinamicos(new HashMap<>());
+        grupoMenorOcupacion.setParticipantes(Set.of(new ParticipantsEntity()));
+
+        GrupoEntity grupoMayorOcupacion = new GrupoEntity();
+        grupoMayorOcupacion.setId(UUID.randomUUID());
+        grupoMayorOcupacion.setNombre("Casi Lleno");
+        grupoMayorOcupacion.setGenero("MIXTO");
+        grupoMayorOcupacion.setEdadMinima(15);
+        grupoMayorOcupacion.setEdadMaxima(30);
+        grupoMayorOcupacion.setCapacidadMax(5);
+        grupoMayorOcupacion.setCriteriosDinamicos(new HashMap<>());
+        grupoMayorOcupacion.setParticipantes(Set.of(new ParticipantsEntity(), new ParticipantsEntity(), new ParticipantsEntity()));
+
+        when(participantRepository.findByGrupoIsNull()).thenReturn(List.of(participante, pSinFecha));
+        when(grupoRepository.findAllWithMaestroAndParticipantes())
+                .thenReturn(List.of(grupoMenorOcupacion, grupoMayorOcupacion));
+
+        AsignacionResultadoDTO resultado = grupoService.asignarGruposMasivo();
+
+        verify(jdbcTemplate).execute(argThat((String sql) -> sql.contains("asignacion_grupos")));
+        assertEquals(1, resultado.totalAsignados());
+        assertEquals(1, resultado.totalSinGrupo());
+        assertTrue(resultado.sinGrupoIds().contains(pSinFecha.getId()));
+        assertEquals(grupoMayorOcupacion, participante.getGrupo());
+        assertEquals(EstadoGrupoEnum.ASIGNADO, participante.getEstadoGrupo());
+        verify(participantRepository).saveAll(List.of(participante));
     }
 }

@@ -26,4 +26,21 @@ class AsyncConfigTest {
 
         executor.destroy();
     }
+
+    @Test
+    @DisplayName("badgeExportExecutor configura pool dedicado de 1 core, 2 max, 20 cola y AbortPolicy (P-09)")
+    void testBadgeExportExecutorConfiguration() {
+        AsyncConfig config = new AsyncConfig();
+        ThreadPoolTaskExecutor executor = config.badgeExportExecutor();
+
+        assertNotNull(executor);
+        assertEquals(1, executor.getCorePoolSize(), "Core pool size debe ser 1");
+        assertEquals(2, executor.getMaxPoolSize(), "Max pool size debe ser 2");
+        assertEquals(20, executor.getQueueCapacity(), "Queue capacity debe ser 20");
+        assertTrue(executor.getThreadPoolExecutor().getRejectedExecutionHandler() instanceof ThreadPoolExecutor.AbortPolicy,
+                "RejectedExecutionHandler debe ser AbortPolicy");
+        assertEquals("badge-export-", executor.getThreadNamePrefix(), "Thread name prefix debe ser badge-export-");
+
+        executor.destroy();
+    }
 }

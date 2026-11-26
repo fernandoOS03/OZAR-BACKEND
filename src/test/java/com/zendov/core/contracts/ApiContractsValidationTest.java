@@ -26,10 +26,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -42,6 +44,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -186,5 +189,46 @@ class ApiContractsValidationTest {
                 .andExpect(status().isNoContent());
 
         verify(eventoService).actualizarFormConfig(eq(eventoId), any());
+    }
+
+    @Test
+    @DisplayName("EventoController POST /api/v1/eventos acepta tanto JSON como multipart/form-data (evento + banner)")
+    void testEventoControllerCreateJsonAndMultipart() throws Exception {
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new EventoController(eventoService, tenantOwnershipGuard))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        com.zendov.modulos.eventos.dtos.EventoResponseDTO dtoResp = new com.zendov.modulos.eventos.dtos.EventoResponseDTO();
+        dtoResp.setId(UUID.randomUUID());
+        dtoResp.setNombre("Evento Multipart");
+        dtoResp.setSlug("evento-multipart");
+
+        when(eventoService.crearEvento(any())).thenReturn(dtoResp);
+        when(eventoService.crearEvento(any(), any())).thenReturn(dtoResp);
+
+        mvc.perform(post("/api/v1/eventos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombre\":\"Evento JSON\",\"slug\":\"evento-json\"}"))
+                .andExpect(status().isCreated());
+        verify(eventoService).crearEvento(any());
+
+        MockMultipartFile eventoPart = new MockMultipartFile(
+                "evento",
+                "",
+                MediaType.APPLICATION_JSON_VALUE,
+                "{\"nombre\":\"Evento Multipart\",\"slug\":\"evento-multipart\"}".getBytes(StandardCharsets.UTF_8)
+        );
+        MockMultipartFile bannerPart = new MockMultipartFile(
+                "banner",
+                "banner.png",
+                "image/png",
+                new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47}
+        );
+
+        mvc.perform(multipart("/api/v1/eventos")
+                        .file(eventoPart)
+                        .file(bannerPart))
+                .andExpect(status().isCreated());
+        verify(eventoService).crearEvento(any(), eq(bannerPart));
     }
 }

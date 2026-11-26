@@ -31,13 +31,17 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.ModuleDisabledException;
 import com.zendov.core.exceptions.RateLimitExceededException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantRunner;
 import com.zendov.core.security.RateLimitingService;
 import com.zendov.core.security.jwt.JwtUtil;
+import com.zendov.core.security.jwt.UserSessionService;
+import com.zendov.core.security.services.EventModuleCapabilityService;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
+import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.modulos.scanner.dtos.CrearStaffRequestDTO;
 import com.zendov.modulos.scanner.dtos.CrearStaffResponseDTO;
 import com.zendov.modulos.scanner.dtos.StaffLoginRequestDTO;
@@ -66,6 +70,12 @@ class StaffServiceTest {
 
     @Mock
     private RateLimitingService rateLimitingService;
+
+    @Mock
+    private EventModuleCapabilityService eventModuleCapabilityService;
+
+    @Mock
+    private UserSessionService userSessionService;
 
     @InjectMocks
     private StaffService staffService;
@@ -154,6 +164,7 @@ class StaffServiceTest {
 
         when(staffRepository.findActivosByDocumentoIdentidad("72819201")).thenReturn(List.of(staff));
         when(passwordEncoder.matches("12345678", "encodedPin123")).thenReturn(true);
+        when(eventModuleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.CHECKIN)).thenReturn(true);
         when(tenantRunner.runInTenant(eq("evt_conf_anual"), any(Supplier.class))).thenAnswer(inv -> {
             Supplier<?> supplier = inv.getArgument(1);
             return supplier.get();
@@ -180,6 +191,7 @@ class StaffServiceTest {
         assertEquals("STAFF", claims.get("token_type"));
         assertEquals(eventoId.toString(), claims.get("evento_id"));
         assertEquals("evt_conf_anual", claims.get("tenant_id"));
+        assertEquals(1, claims.get("sv"));
     }
 
     @Test
@@ -248,5 +260,57 @@ class StaffServiceTest {
         assertNotNull(resultado);
         assertEquals(1, resultado.size());
         assertEquals("Operador Puerta", resultado.get(0).nombreCompleto());
+    }
+
+    @Test
+    @DisplayName("Debe rechazar login de staff con ModuleDisabledException cuando CHECKIN está desactivado")
+    void login_moduloCheckinDeshabilitado() {
+        StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "12345678");
+
+        when(staffRepository.findActivosByDocumentoIdentidad("72819201")).thenReturn(List.of(staff));
+        when(passwordEncoder.matches("12345678", "encodedPin123")).thenReturn(true);
+        when(eventModuleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.CHECKIN)).thenReturn(false);
+
+        assertThrows(ModuleDisabledException.class, () -> staffService.login(request, "192.168.1.100"));
+        verify(jwtUtil, never()).generarToken(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("P-07: regenerarPin incrementa tokenVersion e invalida caché de sesión del staff")
+    void regenerarPin_incrementaTokenVersionEInvalidaSesion() {
+        staff.setTokenVersion(1);
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        when(tenantRunner.runInTenant(eq("evt_conf_anual"), any(Supplier.class))).thenAnswer(inv -> {
+            Supplier<?> supplier = inv.getArgument(1);
+            return supplier.get();
+        });
+        when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
+        when(passwordEncoder.encode(anyString())).thenReturn("newEncodedPin");
+        when(staffRepository.save(any(StaffEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CrearStaffResponseDTO response = staffService.regenerarPin(eventoId, staff.getId());
+
+        assertNotNull(response.pinGenerado());
+        assertEquals(2, staff.getTokenVersion());
+        verify(userSessionService).invalidateStaff(staff.getId());
+    }
+
+    @Test
+    @DisplayName("P-07: cambiarEstado incrementa tokenVersion e invalida caché de sesión del staff")
+    void cambiarEstado_incrementaTokenVersionEInvalidaSesion() {
+        staff.setTokenVersion(2);
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+        when(tenantRunner.runInTenant(eq("evt_conf_anual"), any(Supplier.class))).thenAnswer(inv -> {
+            Supplier<?> supplier = inv.getArgument(1);
+            return supplier.get();
+        });
+        when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
+        when(staffRepository.save(any(StaffEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        StaffResponseDTO response = staffService.cambiarEstado(eventoId, staff.getId(), false);
+
+        assertEquals(false, response.estadoActivo());
+        assertEquals(3, staff.getTokenVersion());
+        verify(userSessionService).invalidateStaff(staff.getId());
     }
 }

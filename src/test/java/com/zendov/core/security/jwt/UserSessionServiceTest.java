@@ -1,5 +1,6 @@
 package com.zendov.core.security.jwt;
 
+import com.zendov.modulos.scanner.repositories.StaffRepository;
 import com.zendov.modulos.usuarios.repositories.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -11,16 +12,18 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-@DisplayName("UserSessionService: Validación de versiones de token e invalidación de sesiones (M-16)")
+@DisplayName("UserSessionService: Validación de versiones de token e invalidación de sesiones (M-16, P-07)")
 class UserSessionServiceTest {
 
     private UserRepository userRepository;
+    private StaffRepository staffRepository;
     private UserSessionService userSessionService;
 
     @BeforeEach
     void setUp() {
         userRepository = mock(UserRepository.class);
-        userSessionService = new UserSessionService(userRepository);
+        staffRepository = mock(StaffRepository.class);
+        userSessionService = new UserSessionService(userRepository, staffRepository);
     }
 
     @Test
@@ -81,5 +84,50 @@ class UserSessionServiceTest {
     @DisplayName("isTokenVersionValid retorna false con userId nulo")
     void testNullUserIdReturnsFalse() {
         assertFalse(userSessionService.isTokenVersionValid(null, 1));
+    }
+
+    @Test
+    @DisplayName("isStaffTokenVersionValid retorna true si el staff está activo y la versión coincide (P-07)")
+    void testStaffValidTokenVersionMatches() {
+        UUID staffId = UUID.randomUUID();
+        when(staffRepository.findActiveTokenVersionById(staffId)).thenReturn(Optional.of(1));
+
+        assertTrue(userSessionService.isStaffTokenVersionValid(staffId, 1));
+        assertTrue(userSessionService.isStaffTokenVersionValid(staffId, 1));
+        verify(staffRepository, times(1)).findActiveTokenVersionById(staffId);
+    }
+
+    @Test
+    @DisplayName("isStaffTokenVersionValid retorna false si el token de staff tiene versión obsoleta (P-07)")
+    void testStaffObsoleteTokenVersionReturnsFalse() {
+        UUID staffId = UUID.randomUUID();
+        when(staffRepository.findActiveTokenVersionById(staffId)).thenReturn(Optional.of(2));
+
+        assertFalse(userSessionService.isStaffTokenVersionValid(staffId, 1));
+    }
+
+    @Test
+    @DisplayName("isStaffTokenVersionValid retorna false si el staff está inactivo o no existe (P-07)")
+    void testInactiveStaffReturnsFalse() {
+        UUID staffId = UUID.randomUUID();
+        when(staffRepository.findActiveTokenVersionById(staffId)).thenReturn(Optional.empty());
+
+        assertFalse(userSessionService.isStaffTokenVersionValid(staffId, 1));
+        assertFalse(userSessionService.isStaffTokenVersionValid(null, 1));
+    }
+
+    @Test
+    @DisplayName("invalidateStaff limpia caché y fuerza consulta actualizada de versión en BD (P-07)")
+    void testInvalidateStaffClearsCache() {
+        UUID staffId = UUID.randomUUID();
+        when(staffRepository.findActiveTokenVersionById(staffId)).thenReturn(Optional.of(1), Optional.of(2));
+
+        assertTrue(userSessionService.isStaffTokenVersionValid(staffId, 1));
+        verify(staffRepository, times(1)).findActiveTokenVersionById(staffId);
+
+        userSessionService.invalidateStaff(staffId);
+
+        assertFalse(userSessionService.isStaffTokenVersionValid(staffId, 1));
+        verify(staffRepository, times(2)).findActiveTokenVersionById(staffId);
     }
 }

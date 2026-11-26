@@ -65,9 +65,11 @@ class TenantMetadataCacheServiceTest {
         assertFalse(meta.boletosActivo());
         assertFalse(meta.fotochecksActivo());
         assertFalse(meta.notificacionesActivo());
+        assertFalse(meta.checkinActivo());
         assertTrue(meta.isModuleEnabled(ModuloEnum.PAGOS));
         assertTrue(meta.isModuleEnabled("PAGOS"));
         assertFalse(meta.isModuleEnabled(ModuloEnum.VIAJES));
+        assertFalse(meta.isModuleEnabled(ModuloEnum.CHECKIN));
 
         // Verificar que ambas claves (UUID, schemaName) y slug queden inscritas en cacheManager
         assertNotNull(cacheManager.getCache(CacheConfig.TENANT_METADATA_CACHE).get("evt_test"));
@@ -145,5 +147,42 @@ class TenantMetadataCacheServiceTest {
         assertTrue(dummy.isModuleEnabled(ModuloEnum.NOTIFICACIONES));
         assertTrue(dummy.isModuleEnabled(ModuloEnum.CORREOS));
         assertFalse(dummy.isModuleEnabled(ModuloEnum.BOLETOS));
+        assertFalse(dummy.isModuleEnabled(ModuloEnum.CHECKIN));
+    }
+
+    @Test
+    @DisplayName("isModuleEnabled y RowMapper evalúan ModuloEnum.CHECKIN y devuelven false cuando no existe event_configurations")
+    void testModuloCheckinYOptInSinConfig() throws Exception {
+        TenantMetadataCacheService.TenantMetadata withCheckin = new TenantMetadataCacheService.TenantMetadata(
+                UUID.randomUUID(), "evt_checkin", "checkin-slug", UUID.randomUUID(), true,
+                Set.of(ModuloEnum.CHECKIN)
+        );
+        assertTrue(withCheckin.checkinActivo());
+        assertTrue(withCheckin.isModuleEnabled(ModuloEnum.CHECKIN));
+        assertFalse(withCheckin.isModuleEnabled(ModuloEnum.NOTIFICACIONES));
+
+        java.lang.reflect.Field rowMapperField = TenantMetadataCacheService.class.getDeclaredField("rowMapper");
+        rowMapperField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        RowMapper<TenantMetadataCacheService.TenantMetadata> mapper =
+                (RowMapper<TenantMetadataCacheService.TenantMetadata>) rowMapperField.get(service);
+
+        java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+        UUID id = UUID.randomUUID();
+        UUID orgId = UUID.randomUUID();
+        when(rs.getObject("evento_id", UUID.class)).thenReturn(id);
+        when(rs.getString("tenant_id")).thenReturn("evt_sin_config");
+        when(rs.getString("slug")).thenReturn("sin-config");
+        when(rs.getObject("organizador_id", UUID.class)).thenReturn(orgId);
+        when(rs.getBoolean("activo")).thenReturn(true);
+        when(rs.getObject("pagos_activo")).thenReturn(null);
+
+        TenantMetadataCacheService.TenantMetadata sinConfig = mapper.mapRow(rs, 0);
+        assertNotNull(sinConfig);
+        assertFalse(sinConfig.pagosActivo());
+        assertFalse(sinConfig.notificacionesActivo());
+        assertFalse(sinConfig.checkinActivo());
+        assertFalse(sinConfig.isModuleEnabled(ModuloEnum.CHECKIN));
+        assertFalse(sinConfig.isModuleEnabled(ModuloEnum.NOTIFICACIONES));
     }
 }
