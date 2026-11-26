@@ -5,10 +5,66 @@ on:
     branches:
       - main
       - develop
+  pull_request:
+    branches:
+      - main
+      - develop
 
 jobs:
+  security-gates:
+    name: Security Gates
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Bloquear archivos prohibidos trackeados
+        shell: bash
+        run: |
+          if git ls-files -z | tr '\0' '\n' | grep -Eq '(^|/)(\.vscode(/|$)|init$)'; then
+            echo "ERROR: Se detectaron archivos prohibidos trackeados (.vscode/ o init)."
+            git ls-files | grep -E '(^|/)(\.vscode(/|$)|init$)' || true
+            exit 1
+          fi
+
+      - name: Bloquear configuración maliciosa de tareas automáticas
+        shell: bash
+        run: |
+          if git grep -n -I -E '"[r]unOn"[[:space:]]*:[[:space:]]*"[f]olderOpen"|"[a]llowAutomaticTasks"[[:space:]]*:[[:space:]]*true|[a]llowAutomaticTasks.*true'; then
+            echo "ERROR: Se detectó configuración maliciosa de tareas automáticas."
+            exit 1
+          fi
+
+      - name: Bloquear padding oculto en configuración y scripts
+        shell: bash
+        run: |
+          if git grep -n -I -P '[ \t]{80,}\S' -- '*.json' '*.yml' '*.yaml' '*.js' '*.mjs' '*.cjs' '*.ts' '*.sh' '*.bat' '*.cmd' '*.ps1' '*.properties' '*.ini' ':(glob)**/Dockerfile*' ':(glob)**/init' ':(glob)**/ini'; then
+            echo "ERROR: Se detectó padding oculto (>=80 espacios/tabs) seguido de código en config/scripts."
+            exit 1
+          fi
+
+      - name: Verificar protección de .vscode/ y *.env en .gitignore
+        shell: bash
+        run: |
+          if [ ! -f .gitignore ]; then
+            echo "ERROR: Falta .gitignore."
+            exit 1
+          fi
+          if ! tr -d '\r' < .gitignore | grep -qxF '.vscode/'; then
+            echo "ERROR: .gitignore debe contener '.vscode/'."
+            exit 1
+          fi
+          if ! tr -d '\r' < .gitignore | grep -qxF '*.env'; then
+            echo "ERROR: .gitignore debe contener '*.env'."
+            exit 1
+          fi
+
   test:
     name: Run Automated Tests
+    needs: security-gates
     runs-on: ubuntu-latest
 
     steps:
@@ -30,7 +86,8 @@ jobs:
 
   build-and-push:
     name: Build and Push Docker Image
-    needs: test
+    needs: [security-gates, test]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     env:
       PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
