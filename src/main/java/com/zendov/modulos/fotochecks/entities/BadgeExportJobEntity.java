@@ -10,7 +10,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "badge_export_jobs")
+@Table(name = "badge_export_jobs", schema = "public")
 @Getter
 @Setter
 @NoArgsConstructor

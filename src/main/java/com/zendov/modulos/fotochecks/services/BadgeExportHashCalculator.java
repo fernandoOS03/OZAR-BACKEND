@@ -2,7 +2,6 @@ package com.zendov.modulos.fotochecks.services;
 
 import com.zendov.modulos.fotochecks.dtos.BadgeConfigDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportRequestDTO;
-import com.zendov.modulos.fotochecks.dtos.FotocheckExportRequestDTO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -70,28 +69,6 @@ public class BadgeExportHashCalculator {
         } catch (Exception e) {
             throw new IllegalStateException("Error calculando SHA-256 para exportación de fotochecks", e);
         }
-    }
-
-    public String calculateHash(
-            UUID eventId,
-            Instant configUpdatedAt,
-            FotocheckExportRequestDTO request,
-            Instant maxParticipantUpdatedAt
-    ) {
-        String eventIdStr = eventId != null ? eventId.toString() : "null";
-        String configUpdatedStr = configUpdatedAt != null ? configUpdatedAt.toString() : "epoch";
-        String maxParticipantStr = maxParticipantUpdatedAt != null ? maxParticipantUpdatedAt.toString() : "empty";
-
-        StringBuilder paramsBuilder = new StringBuilder();
-        if (request != null) {
-            paramsBuilder.append("size=").append(request.size()).append(";");
-            paramsBuilder.append("page=").append(request.page()).append(";");
-            paramsBuilder.append("layout=").append(request.layout()).append(";");
-            paramsBuilder.append("rules=").append(request.rules()).append(";");
-        }
-
-        String input = eventIdStr + "|" + configUpdatedStr + "|" + paramsBuilder + "|" + maxParticipantStr;
-        return sha256Hex(input);
     }
 
     private String serializeRequest(BadgeExportRequestDTO request) {

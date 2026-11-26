@@ -68,7 +68,7 @@ public class BadgeImageCacheUserAgent extends NaiveUserAgent {
             return super.openStream(uriStr);
         }
 
-        if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(uriStr)) {
+        if (safeAssetUrlValidator == null || !safeAssetUrlValidator.isValid(uriStr)) {
             log.warn("Bloqueada descarga de recurso no autorizado en fotochecks: {}", uriStr);
             return null;
         }

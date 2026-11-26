@@ -18,6 +18,8 @@ import java.util.UUID;
 @Service
 public class BadgeParticipantQueryService {
 
+    public static final int MAX_BADGES_POR_EXPORT = 3000;
+
     private final BadgeParticipantRepository repository;
     private final ObjectMapper objectMapper;
     private final BadgeParticipantFieldResolver fieldResolver;
@@ -47,6 +49,7 @@ public class BadgeParticipantQueryService {
 
     @Transactional(readOnly = true)
     public List<BadgeParticipantSnapshot> findEligible(BadgeExportRequestDTO request, BadgeConfigDTO config) {
+        List<BadgeParticipantSnapshot> result;
         if (request.variantId() != null && !request.variantId().isBlank()) {
             List<BadgeVariantDTO> variants = config != null && config.variants() != null ? config.variants() : List.of();
             BadgeVariantDTO targetVariant = variants.stream()
@@ -54,34 +57,38 @@ public class BadgeParticipantQueryService {
                     .findFirst()
                     .orElseThrow(() -> new BadRequestException("Variante de fotocheck no encontrada: " + request.variantId()));
 
-            return repository.findAllEligible().stream()
+            result = repository.findAllEligible().stream()
                     .map(this::snapshot)
                     .filter(snapshot -> fieldResolver.matchesVariant(snapshot, targetVariant))
                     .toList();
-        }
-
-        if (Boolean.TRUE.equals(request.allVariants())) {
+        } else if (Boolean.TRUE.equals(request.allVariants())) {
             List<BadgeVariantDTO> variants = config != null && config.variants() != null ? config.variants() : List.of();
             if (variants.isEmpty()) {
                 return List.of();
             }
-            return repository.findAllEligible().stream()
+            result = repository.findAllEligible().stream()
                     .map(this::snapshot)
                     .filter(snapshot -> variants.stream().anyMatch(v -> fieldResolver.matchesVariant(snapshot, v)))
                     .toList();
+        } else {
+            List<BadgeParticipantProjection> rows;
+            if (Boolean.TRUE.equals(request.all())) {
+                rows = repository.findAllEligible();
+            } else if (request.groupId() != null) {
+                rows = repository.findEligibleByGroup(request.groupId());
+            } else if (request.participantIds() != null && !request.participantIds().isEmpty()) {
+                rows = repository.findEligibleByIds(request.participantIds());
+            } else {
+                rows = List.of();
+            }
+            result = rows.stream().map(this::snapshot).toList();
         }
 
-        List<BadgeParticipantProjection> rows;
-        if (Boolean.TRUE.equals(request.all())) {
-            rows = repository.findAllEligible();
-        } else if (request.groupId() != null) {
-            rows = repository.findEligibleByGroup(request.groupId());
-        } else if (request.participantIds() != null && !request.participantIds().isEmpty()) {
-            rows = repository.findEligibleByIds(request.participantIds());
-        } else {
-            rows = List.of();
+        if (result.size() > MAX_BADGES_POR_EXPORT) {
+            throw new BadRequestException("El lote supera el límite máximo permitido de "
+                    + MAX_BADGES_POR_EXPORT + " fotochecks por exportación. Exporta por grupo o variante.");
         }
-        return rows.stream().map(this::snapshot).toList();
+        return result;
     }
 
     private BadgeParticipantSnapshot snapshot(BadgeParticipantProjection row) {

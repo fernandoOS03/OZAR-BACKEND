@@ -118,7 +118,7 @@ public class BadgeExportJobService {
         return toDto(job);
     }
 
-    @Async
+    @Async("badgeExportExecutor")
     public void processExportAsync(UUID jobId, UUID eventId, String tenantId, BadgeExportRequestDTO request) {
         TenantContext.setCurrentTenant(tenantId);
         try {
@@ -162,9 +162,12 @@ public class BadgeExportJobService {
             sseService.emitComplete(jobId, presignedUrl);
             log.info("Procesamiento asíncrono completado con éxito para jobId={}", jobId);
         } catch (Exception e) {
-            log.error("Fallo al procesar exportación asíncrona de fotochecks para jobId={}: {}", jobId, e.getMessage(), e);
-            updateJobStatus(jobId, BadgeExportJobStatus.FAILED, null, e.getMessage());
-            sseService.emitError(jobId, e.getMessage());
+            String ref = UUID.randomUUID().toString().substring(0, 8);
+            log.error("[ref={}] Fallo al procesar exportación asíncrona de fotochecks para jobId={}: {}",
+                    ref, jobId, e.getMessage(), e);
+            String safeError = "Error interno al generar la exportación de fotochecks (ref " + ref + ")";
+            updateJobStatus(jobId, BadgeExportJobStatus.FAILED, null, safeError);
+            sseService.emitError(jobId, safeError);
         } finally {
             TenantContext.clear();
         }

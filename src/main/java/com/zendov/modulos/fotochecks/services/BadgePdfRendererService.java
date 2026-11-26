@@ -147,7 +147,8 @@ public class BadgePdfRendererService {
         } catch (IOException exception) {
             throw new IllegalStateException("No se pudo generar el PDF de fotochecks.", exception);
         } catch (Exception exception) {
-            throw new BadRequestException("No se pudo renderizar el PDF de fotochecks: " + exception.getMessage());
+            log.error("No se pudo renderizar el PDF de fotochecks", exception);
+            throw new BadRequestException("No se pudo renderizar el PDF de fotochecks.");
         }
     }
 
