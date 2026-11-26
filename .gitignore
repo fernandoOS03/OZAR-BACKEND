@@ -15,6 +15,7 @@ target/
 # IDEs and Editors
 # ==========================================
 .idea/
+.vscode/
 *.iml
 *.iws
 *.ipr
