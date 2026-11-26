@@ -112,6 +112,14 @@ public class JwtFilter extends OncePerRequestFilter {
                     } catch (Exception ignored) {
                     }
 
+                    Integer sv = datos.get("sv", Integer.class);
+                    if (userSessionService != null && staffId != null && !userSessionService.isStaffTokenVersionValid(staffId, sv)) {
+                        log.warn("[JwtFilter] Acceso denegado: Token de staff revocado o versión obsoleta para staffId={}", staffId);
+                        SecurityContextHolder.clearContext();
+                        filterChain.doFilter(request, response);
+                        return;
+                    }
+
                     CustomUserDetails userDetails = new CustomUserDetails(
                             staffId,
                             sub,

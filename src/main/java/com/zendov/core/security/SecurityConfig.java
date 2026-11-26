@@ -101,6 +101,7 @@ public class SecurityConfig {
 					auth.requestMatchers("/api/v1/scanner/eventos/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/admin/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/auth/me").hasAuthority("SCOPE_USER");
+					auth.requestMatchers("/actuator/**").hasAuthority("SCOPE_USER");
 
 					// 8. Cualquier otra petición autenticada requiere SCOPE_USER
 					auth.anyRequest().hasAuthority("SCOPE_USER");

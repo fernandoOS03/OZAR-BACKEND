@@ -33,6 +33,9 @@ public class JwtUtil {
     @Value("${jwt.expiration.ms:${JWT_EXPIRATION_MS:86400000}}")
     private long expirationMs;
 
+    @Value("${jwt.staff.expiration.ms:${JWT_STAFF_EXPIRATION_MS:28800000}}")
+    private long staffExpirationMs = 28800000L;
+
     private SecretKey clave;
 
     @PostConstruct
@@ -79,12 +82,16 @@ public class JwtUtil {
             claims.put("token_type", "USER");
         }
 
+        long ttl = ("STAFF".equalsIgnoreCase(String.valueOf(claims.get("token_type"))) && expirationMs > 0 && staffExpirationMs > 0)
+                ? staffExpirationMs
+                : expirationMs;
+
         long now = System.currentTimeMillis();
         return Jwts.builder()
                 .claims(claims)
                 .subject(sub)
                 .issuedAt(new Date(now))
-                .expiration(new Date(now + expirationMs))
+                .expiration(new Date(now + ttl))
                 .signWith(clave)
                 .compact();
     }
