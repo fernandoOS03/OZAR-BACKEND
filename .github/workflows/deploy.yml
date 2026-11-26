@@ -19,7 +19,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
           cache: maven
 
       - name: Dar permisos de ejecución a Maven Wrapper
@@ -62,8 +62,6 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Solo main despliega a producción. El secreto se expone a nivel de job
-      # porque `if` de un paso no puede leer el `env` de ese mismo paso.
       - name: Notificar a Portainer (Webhook)
         if: github.ref == 'refs/heads/main' && env.PORTAINER_WEBHOOK_URL != ''
         run: |
