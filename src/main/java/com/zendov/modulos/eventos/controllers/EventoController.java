@@ -12,8 +12,10 @@ import com.zendov.modulos.eventos.services.EventoService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.UUID;
@@ -55,9 +57,17 @@ public class EventoController {
     // ==========================================================
     // 4. ENDPOINT : Crear nuevo evento y aprovisionar su esquema (Tenant)
     // ==========================================================
-    @PostMapping
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<EventoResponseDTO> crearEvento(@Valid @RequestBody EventoRequestDTO requestDTO) {
         EventoResponseDTO nuevoEvento = eventoService.crearEvento(requestDTO);
+        return new ResponseEntity<>(nuevoEvento, HttpStatus.CREATED);
+    }
+
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<EventoResponseDTO> crearEventoConBanner(
+            @Valid @RequestPart("evento") EventoRequestDTO requestDTO,
+            @RequestPart(value = "banner", required = false) MultipartFile banner) {
+        EventoResponseDTO nuevoEvento = eventoService.crearEvento(requestDTO, banner);
         return new ResponseEntity<>(nuevoEvento, HttpStatus.CREATED);
     }
 

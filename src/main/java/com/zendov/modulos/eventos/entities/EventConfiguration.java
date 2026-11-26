@@ -61,6 +61,9 @@ public class EventConfiguration {
     @Column(name = "notificaciones_activo", nullable = false)
     private boolean notificacionesActivo;
 
+    @Column(name = "checkin_activo", nullable = false)
+    private boolean checkinActivo;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "fotocheck_config", columnDefinition = "jsonb")
     private JsonNode fotocheckConfig;
@@ -90,13 +93,14 @@ public class EventConfiguration {
     public static EventConfiguration defaultForEvento(EventoEntity evento) {
         return EventConfiguration.builder()
                 .evento(evento)
-                .pagosActivo(evento != null ? evento.isRequierePagos() : true)
-                .viajesActivo(evento != null ? evento.isRequiereViajes() : true)
-                .hotelesActivo(evento != null ? evento.isRequiereHoteles() : true)
-                .gruposActivo(evento != null ? evento.isRequiereGrupos() : true)
-                .fotochecksActivo(evento != null ? evento.isRequiereFotochecks() : true)
-                .boletosActivo(evento != null ? evento.isRequiereBoletos() : true)
-                .notificacionesActivo(evento != null ? evento.isRequiereNotificaciones() : true)
+                .pagosActivo(evento != null && evento.isRequierePagos())
+                .viajesActivo(evento != null && evento.isRequiereViajes())
+                .hotelesActivo(evento != null && evento.isRequiereHoteles())
+                .gruposActivo(evento != null && evento.isRequiereGrupos())
+                .fotochecksActivo(evento != null && evento.isRequiereFotochecks())
+                .boletosActivo(evento != null && evento.isRequiereBoletos())
+                .notificacionesActivo(evento != null && evento.isRequiereNotificaciones())
+                .checkinActivo(evento != null && evento.isRequiereCheckin())
                 .build();
     }
 }

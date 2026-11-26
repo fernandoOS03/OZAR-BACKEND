@@ -14,7 +14,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Parameter;
 import java.util.Objects;
+import java.util.UUID;
+
+import org.springframework.web.bind.annotation.PathVariable;
 
 /**
  * Aspecto AOP que intercepta cualquier petición a métodos o clases anotados
@@ -48,19 +52,52 @@ public class ModuleGuardAspect {
         }
 
         String currentTenant = TenantContext.getCurrentTenant();
+        boolean isEnabled;
         if (currentTenant == null || currentTenant.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(currentTenant)) {
-            log.warn("[ModuleGuard] Acceso bloqueado en {}: Se requiere un contexto de tenant válido para acceder al módulo '{}'",
-                    joinPoint.getSignature().toShortString(), annotation.value());
-            throw new BadRequestException("Se requiere un contexto de tenant válido para acceder a este módulo");
+            UUID eventoId = extractEventoIdFromPathVariable(joinPoint);
+            if (eventoId == null) {
+                log.warn("[ModuleGuard] Acceso bloqueado en {}: Se requiere un contexto de tenant válido para acceder al módulo '{}'",
+                        joinPoint.getSignature().toShortString(), annotation.value());
+                throw new BadRequestException("Se requiere un contexto de tenant válido para acceder a este módulo");
+            }
+            isEnabled = moduleCapabilityService.isModuleEnabled(eventoId, annotation.value());
+        } else {
+            isEnabled = moduleCapabilityService.isCurrentTenantModuleEnabled(annotation.value());
         }
-
-        boolean isEnabled = moduleCapabilityService.isCurrentTenantModuleEnabled(annotation.value());
 
         if (!isEnabled) {
             log.warn("[ModuleGuard] Acceso bloqueado en {}: El módulo '{}' está deshabilitado.",
                     joinPoint.getSignature().toShortString(), annotation.value());
             throw new ModuleDisabledException(annotation.value());
         }
+    }
+
+    private UUID extractEventoIdFromPathVariable(JoinPoint joinPoint) {
+        if (!(joinPoint.getSignature() instanceof MethodSignature signature)) {
+            return null;
+        }
+        Method method = signature.getMethod();
+        Parameter[] parameters = method.getParameters();
+        Object[] args = joinPoint.getArgs();
+        if (parameters == null || args == null) {
+            return null;
+        }
+        int len = Math.min(parameters.length, args.length);
+        for (int i = 0; i < len; i++) {
+            if (!(args[i] instanceof UUID uuidArg)) {
+                continue;
+            }
+            PathVariable pathVariable = parameters[i].getAnnotation(PathVariable.class);
+            if (pathVariable == null) {
+                continue;
+            }
+            String explicitName = !pathVariable.name().isBlank() ? pathVariable.name() : pathVariable.value();
+            String resolvedName = !explicitName.isBlank() ? explicitName : parameters[i].getName();
+            if ("eventoId".equals(resolvedName) || "eventId".equals(resolvedName)) {
+                return uuidArg;
+            }
+        }
+        return null;
     }
 
     private RequiresModule extractAnnotation(JoinPoint joinPoint) {

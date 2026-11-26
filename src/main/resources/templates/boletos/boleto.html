@@ -275,9 +275,9 @@
                     <!-- Datos del Evento (Fecha y Lugar) -->
                     <table class="info-grid">
                         <tr>
-                            <td class="info-cell" style="width: 50%;">
+                            <td class="info-cell" style="width: 50%;" th:if="${!#strings.isEmpty(dto.fechasEvento)}">
                                 <div class="meta-label">FECHA / CRONOGRAMA</div>
-                                <div class="meta-value" th:text="${dto.fechasEvento}">Por confirmar</div>
+                                <div class="meta-value" th:text="${dto.fechasEvento}"></div>
                             </td>
                             <td class="info-cell" style="width: 50%;">
                                 <div class="meta-label">LUGAR / RECINTO</div>

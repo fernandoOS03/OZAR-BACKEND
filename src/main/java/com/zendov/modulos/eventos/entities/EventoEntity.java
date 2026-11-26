@@ -19,7 +19,6 @@ import org.hibernate.type.SqlTypes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
-import java.time.LocalDate;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -41,12 +40,6 @@ public class EventoEntity {
 
     @Column(nullable = false, length = 100)
     private String nombre;
-
-    @Column(name = "fecha_inicio")
-    private LocalDate fechaInicio;
-
-    @Column(name = "fecha_fin")
-    private LocalDate fechaFin;
 
     @Column(name = "tenant_id", nullable = false, unique = true, length = 100)
     private String tenantId;
@@ -79,13 +72,14 @@ public class EventoEntity {
         if (this.configuration == null) {
             this.configuration = EventConfiguration.builder()
                     .evento(this)
-                    .pagosActivo(true)
-                    .viajesActivo(true)
-                    .hotelesActivo(true)
-                    .gruposActivo(true)
-                    .fotochecksActivo(true)
-                    .boletosActivo(true)
-                    .notificacionesActivo(true)
+                    .pagosActivo(false)
+                    .viajesActivo(false)
+                    .hotelesActivo(false)
+                    .gruposActivo(false)
+                    .fotochecksActivo(false)
+                    .boletosActivo(false)
+                    .notificacionesActivo(false)
+                    .checkinActivo(false)
                     .build();
         }
         return this.configuration;
@@ -153,6 +147,14 @@ public class EventoEntity {
 
     public void setRequiereCorreos(boolean requiereCorreos) {
         setRequiereNotificaciones(requiereCorreos);
+    }
+
+    public boolean isRequiereCheckin() {
+        return getOrCreateConfiguration().isCheckinActivo();
+    }
+
+    public void setRequiereCheckin(boolean requiereCheckin) {
+        getOrCreateConfiguration().setCheckinActivo(requiereCheckin);
     }
 
     @Override

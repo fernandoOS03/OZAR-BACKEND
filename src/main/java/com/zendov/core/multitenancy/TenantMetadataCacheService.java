@@ -43,7 +43,8 @@ public class TenantMetadataCacheService {
                    ec.grupos_activo,
                    ec.fotochecks_activo,
                    ec.boletos_activo,
-                   ec.notificaciones_activo
+                   ec.notificaciones_activo,
+                   ec.checkin_activo
             FROM public.eventos e
             LEFT JOIN public.event_configurations ec ON ec.evento_id = e.id
             """;
@@ -68,6 +69,7 @@ public class TenantMetadataCacheService {
             boolean boletosActivo,
             boolean fotochecksActivo,
             boolean notificacionesActivo,
+            boolean checkinActivo,
             Set<ModuloEnum> activeModules) {
 
         // Constructor para retrocompatibilidad con llamadas existentes
@@ -91,6 +93,7 @@ public class TenantMetadataCacheService {
                     activeModules != null && activeModules.contains(ModuloEnum.BOLETOS),
                     activeModules != null && activeModules.contains(ModuloEnum.FOTOCHECKS),
                     activeModules != null && (activeModules.contains(ModuloEnum.NOTIFICACIONES) || activeModules.contains(ModuloEnum.CORREOS)),
+                    activeModules != null && activeModules.contains(ModuloEnum.CHECKIN),
                     activeModules != null ? activeModules : Collections.emptySet()
             );
         }
@@ -121,6 +124,7 @@ public class TenantMetadataCacheService {
                 case BOLETOS -> boletosActivo;
                 case FOTOCHECKS -> fotochecksActivo;
                 case NOTIFICACIONES, CORREOS -> notificacionesActivo;
+                case CHECKIN -> checkinActivo;
             };
         }
 
@@ -144,13 +148,14 @@ public class TenantMetadataCacheService {
         boolean activo = rs.getBoolean("activo");
 
         boolean hasConfig = rs.getObject("pagos_activo") != null;
-        boolean pagosActivo = !hasConfig || rs.getBoolean("pagos_activo");
-        boolean viajesActivo = !hasConfig || rs.getBoolean("viajes_activo");
-        boolean hotelesActivo = !hasConfig || rs.getBoolean("hoteles_activo");
-        boolean gruposActivo = !hasConfig || rs.getBoolean("grupos_activo");
-        boolean fotochecksActivo = !hasConfig || rs.getBoolean("fotochecks_activo");
-        boolean boletosActivo = !hasConfig || rs.getBoolean("boletos_activo");
-        boolean notificacionesActivo = !hasConfig || rs.getBoolean("notificaciones_activo");
+        boolean pagosActivo = hasConfig && rs.getBoolean("pagos_activo");
+        boolean viajesActivo = hasConfig && rs.getBoolean("viajes_activo");
+        boolean hotelesActivo = hasConfig && rs.getBoolean("hoteles_activo");
+        boolean gruposActivo = hasConfig && rs.getBoolean("grupos_activo");
+        boolean fotochecksActivo = hasConfig && rs.getBoolean("fotochecks_activo");
+        boolean boletosActivo = hasConfig && rs.getBoolean("boletos_activo");
+        boolean notificacionesActivo = hasConfig && rs.getBoolean("notificaciones_activo");
+        boolean checkinActivo = hasConfig && rs.getBoolean("checkin_activo");
 
         Set<ModuloEnum> modulos = EnumSet.noneOf(ModuloEnum.class);
         if (pagosActivo) modulos.add(ModuloEnum.PAGOS);
@@ -163,6 +168,7 @@ public class TenantMetadataCacheService {
             modulos.add(ModuloEnum.NOTIFICACIONES);
             modulos.add(ModuloEnum.CORREOS);
         }
+        if (checkinActivo) modulos.add(ModuloEnum.CHECKIN);
 
         return new TenantMetadata(
                 eventoId,
@@ -177,6 +183,7 @@ public class TenantMetadataCacheService {
                 boletosActivo,
                 fotochecksActivo,
                 notificacionesActivo,
+                checkinActivo,
                 Collections.unmodifiableSet(modulos)
         );
     };

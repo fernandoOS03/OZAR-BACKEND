@@ -28,6 +28,7 @@ import com.zendov.shared.dtos.RespuestaSubidaRecurso;
 import com.zendov.shared.enums.TipoRecurso;
 
 import lombok.extern.slf4j.Slf4j;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
@@ -137,6 +138,35 @@ public class AlmacenamientoService {
      * asignando el Content-Type estático del servidor y prefijando la clave por tenantId o userId.
      */
     public String subirArchivoSeguro(MultipartFile archivo, TipoRecurso tipoRecurso, UUID userId, UUID eventoId) {
+        if (userId == null) {
+            throw new BadRequestException("El identificador del usuario es obligatorio para almacenar este recurso");
+        }
+
+        if (tipoRecurso != null && tipoRecurso.esRecursoEvento()) {
+            tenantOwnershipGuard.assertUserOwnsEvento(eventoId, userId);
+        }
+
+        return ejecutarSubidaValidada(archivo, tipoRecurso, userId);
+    }
+
+    /**
+     * Sube el banner de un evento recién creado antes de persistirlo en BD.
+     * No exige eventoId previo porque forma parte del flujo atómico de creación;
+     * la autorización del usuario autenticado es validada previamente por el flujo de creación.
+     */
+    public String subirBannerNuevoEvento(MultipartFile archivo, UUID userId) {
+        if (userId == null) {
+            throw new BadRequestException("El identificador del usuario es obligatorio para almacenar este recurso");
+        }
+
+        if (rateLimitingService != null) {
+            rateLimitingService.checkAllowed("upload:" + userId, 20);
+        }
+
+        return ejecutarSubidaValidada(archivo, TipoRecurso.EVENTO_BANNER, userId);
+    }
+
+    private String ejecutarSubidaValidada(MultipartFile archivo, TipoRecurso tipoRecurso, UUID userId) {
         validarArchivo(archivo, tipoRecurso);
 
         // 1. Validar extensión declarada (prohibiendo SVG)
@@ -147,15 +177,6 @@ public class AlmacenamientoService {
 
         // 3. Verificar coherencia entre tipo detectado y extensión declarada
         validarCoherenciaTipoYExtension(tipoDetectado, extensionDeclarada, tipoRecurso);
-
-        // 4. Determinar prefijo seguro en el bucket (Aislamiento por Usuario en la raíz: {nombre-apellido-shortUuid})
-        if (userId == null) {
-            throw new BadRequestException("El identificador del usuario es obligatorio para almacenar este recurso");
-        }
-
-        if (tipoRecurso.esRecursoEvento()) {
-            tenantOwnershipGuard.assertUserOwnsEvento(eventoId, userId);
-        }
 
         UsersEntity usuario = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + userId));
@@ -185,10 +206,16 @@ public class AlmacenamientoService {
             throw new BadRequestException(
                     "No fue posible leer el archivo para su almacenamiento: " + excepcionIo.getMessage());
         } catch (S3Exception excepcionS3) {
-            log.error("Error retornado por Cloudflare R2 al almacenar objeto: {}",
-                    excepcionS3.awsErrorDetails().errorMessage(), excepcionS3);
-            throw new BadRequestException("Error en el servicio de almacenamiento Cloudflare R2: "
-                    + excepcionS3.awsErrorDetails().errorMessage());
+            String detalleS3 = excepcionS3.awsErrorDetails() != null
+                    ? excepcionS3.awsErrorDetails().errorMessage()
+                    : excepcionS3.getMessage();
+            log.error("Error retornado por Cloudflare R2 al almacenar objeto: {}", detalleS3, excepcionS3);
+            throw new BadRequestException("Error en el servicio de almacenamiento Cloudflare R2: " + detalleS3);
+        } catch (SdkException excepcionSdk) {
+            log.error("Error de comunicación con Cloudflare R2 al almacenar objeto: {}",
+                    excepcionSdk.getMessage(), excepcionSdk);
+            throw new BadRequestException(
+                    "No se pudo conectar con el servicio de almacenamiento Cloudflare R2: " + excepcionSdk.getMessage());
         }
 
         return construirUrlPublica(claveDestino);
@@ -279,6 +306,18 @@ public class AlmacenamientoService {
      * @param urlOClave  URL pública o clave interna del objeto a eliminar.
      * @param propietario Entidad del usuario propietario; la clave debe colgar de su directorio.
      */
+    public void eliminarArchivoPorUrl(String urlOClave, UUID userId) {
+        if (urlOClave == null || urlOClave.isBlank() || userId == null) {
+            return;
+        }
+        UsersEntity propietario = userRepository.findById(userId).orElse(null);
+        if (propietario == null) {
+            log.warn("Borrado omitido: propietario {} no encontrado para URL '{}'", userId, urlOClave);
+            return;
+        }
+        eliminarArchivoPorUrl(urlOClave, propietario);
+    }
+
     public void eliminarArchivoPorUrl(String urlOClave, UsersEntity propietario) {
         if (urlOClave == null || urlOClave.isBlank()) {
             return;
@@ -297,11 +336,10 @@ public class AlmacenamientoService {
             return;
         }
 
-        // Validar que la clave cuelga del prefijo del propio usuario
-        String prefijoPropietario = generarDirectorioUsuario(propietario) + "/";
-        if (!clave.startsWith(prefijoPropietario)) {
-            log.warn("Borrado rechazado: clave '{}' fuera del prefijo del usuario {} (prefijo esperado: '{}')",
-                    clave, propietario.getUserId(), prefijoPropietario);
+        // Validar que la clave cuelga del prefijo del propio usuario (o de su prefijo previo con el mismo shortId)
+        if (!perteneceAlPropietario(clave, propietario)) {
+            log.warn("Borrado rechazado: clave '{}' fuera del prefijo del usuario {} (prefijo esperado: '{}/')",
+                    clave, propietario.getUserId(), generarDirectorioUsuario(propietario));
             return;
         }
 
@@ -540,6 +578,8 @@ public class AlmacenamientoService {
                     .bucket(nombreBucket)
                     .key(claveDestino)
                     .contentType("application/pdf")
+                    .contentDisposition("attachment; filename=\"fotochecks.pdf\"")
+                    .expires(java.time.Instant.now().plus(Duration.ofHours(24)))
                     .build();
 
             s3Client.putObject(peticion, RequestBody.fromBytes(contenidoPdf));
@@ -615,6 +655,27 @@ public class AlmacenamientoService {
         return resto.startsWith("/") ? resto.substring(1) : resto;
     }
 
+    private boolean perteneceAlPropietario(String clave, UsersEntity propietario) {
+        if (clave == null || propietario == null) {
+            return false;
+        }
+        String prefijoActual = generarDirectorioUsuario(propietario) + "/";
+        if (clave.startsWith(prefijoActual)) {
+            return true;
+        }
+        if (propietario.getUserId() == null) {
+            return false;
+        }
+        String idStr = propietario.getUserId().toString();
+        String shortId = idStr.length() >= 8 ? idStr.substring(0, 8) : idStr;
+        int slashIdx = clave.indexOf('/');
+        if (slashIdx <= 0) {
+            return false;
+        }
+        String primerSegmento = clave.substring(0, slashIdx);
+        return primerSegmento.endsWith("-" + shortId) || primerSegmento.equals("u-" + idStr);
+    }
+
     /**
      * Genera el slug normalizado de directorio para un usuario combinando su nombre, apellido
      * y un sufijo corto derivado de su identificador único (ej: 'jose-perez-8e1b6f04').
@@ -669,7 +730,8 @@ public class AlmacenamientoService {
                 continuationToken = Boolean.TRUE.equals(respuesta.isTruncated()) ? respuesta.nextContinuationToken() : null;
             } while (continuationToken != null);
         } catch (Exception e) {
-            log.warn("No se pudo verificar la cuota en R2 para el prefijo '{}': {}", prefijoUsuario, e.getMessage());
+            log.error("No se pudo verificar la cuota en R2 para el prefijo '{}': {}", prefijoUsuario, e.getMessage(), e);
+            throw new BadRequestException("No se pudo verificar la cuota de almacenamiento en este momento; por favor reintente.");
         }
         return totalBytes;
     }

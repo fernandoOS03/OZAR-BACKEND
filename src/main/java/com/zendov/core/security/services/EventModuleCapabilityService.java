@@ -191,6 +191,7 @@ public class EventModuleCapabilityService {
             case BOLETOS -> config.isBoletosActivo();
             case CORREOS, NOTIFICACIONES -> config.isNotificacionesActivo();
             case FOTOCHECKS -> config.isFotochecksActivo();
+            case CHECKIN -> config.isCheckinActivo();
         };
     }
 
@@ -204,6 +205,7 @@ public class EventModuleCapabilityService {
             case BOLETOS -> evento.isRequiereBoletos();
             case CORREOS, NOTIFICACIONES -> evento.isRequiereNotificaciones();
             case FOTOCHECKS -> evento.isRequiereFotochecks();
+            case CHECKIN -> evento.isRequiereCheckin();
         };
     }
 }

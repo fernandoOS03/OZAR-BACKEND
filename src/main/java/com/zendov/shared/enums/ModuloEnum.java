@@ -8,5 +8,6 @@ public enum ModuloEnum {
     BOLETOS,
     CORREOS,
     NOTIFICACIONES,
-    FOTOCHECKS
+    FOTOCHECKS,
+    CHECKIN
 }

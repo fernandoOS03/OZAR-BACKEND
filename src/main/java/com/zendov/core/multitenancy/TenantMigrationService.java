@@ -115,6 +115,12 @@ public class TenantMigrationService {
         }
     }
 
+    public void marcarTenantMigrado(String tenantId) {
+        if (tenantId != null && !tenantId.isBlank() && !TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
+            migratedTenants.put(tenantId.trim(), getCachedMaxVersion());
+        }
+    }
+
     public void evictAll() {
         migratedTenants.clear();
     }
@@ -252,6 +258,30 @@ public class TenantMigrationService {
         ejecutarMigracion(tenantId);
     }
 
+    /**
+     * Elimina un esquema de tenant recién provisionado durante la compensación
+     * de un fallo en la creación atómica de un evento.
+     */
+    public void eliminarEsquemaTenant(String tenantId) {
+        if (tenantId == null || !tenantId.startsWith("evt_") || !VALID_TENANT_ID.matcher(tenantId).matches()) {
+            throw new IllegalArgumentException("Identificador de tenant inválido para eliminación de esquema: " + tenantId);
+        }
+
+        String dropSql = "DROP SCHEMA IF EXISTS \"" + tenantId + "\" CASCADE";
+        if (jdbcTemplate != null) {
+            jdbcTemplate.execute(dropSql);
+        } else if (dataSource != null) {
+            try (Connection connection = dataSource.getConnection();
+                 Statement statement = connection.createStatement()) {
+                statement.execute(dropSql);
+            } catch (Exception e) {
+                throw new IllegalStateException("No se pudo eliminar el esquema del tenant '" + tenantId + "': " + e.getMessage(), e);
+            }
+        }
+        evictTenant(tenantId);
+        log.info("[TenantMigration] Esquema '{}' eliminado tras rollback de creación", tenantId);
+    }
+
     private void ejecutarMigracion(String tenantId) {
         long inicio = System.currentTimeMillis();
         if (!esTenantInicializado(tenantId)) {
@@ -280,11 +310,23 @@ public class TenantMigrationService {
         String sql = "CREATE SCHEMA IF NOT EXISTS \"" + tenantId + "\";\n"
                 + "SET LOCAL search_path TO \"" + tenantId + "\", public;\n"
                 + cachedConsolidatedSql + "\n"
-                + cachedFlywayHistoryTemplate.replace("{SCHEMA}", "\"" + tenantId + "\"");
+                + cachedFlywayHistoryTemplate.replace("{SCHEMA}", "\"" + tenantId + "\"")
+                + "\nSET LOCAL search_path TO public;\n";
 
-        try (Connection connection = dataSource.getConnection();
-                Statement statement = connection.createStatement()) {
-            statement.execute(sql);
+        try {
+            if (jdbcTemplate != null) {
+                jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+                    try (Statement statement = connection.createStatement()) {
+                        statement.execute(sql);
+                    }
+                    return null;
+                });
+            } else {
+                try (Connection connection = dataSource.getConnection();
+                        Statement statement = connection.createStatement()) {
+                    statement.execute(sql);
+                }
+            }
             log.debug("[TenantMigration] Script consolidado ejecutado en 1 solo viaje JDBC para schema '{}'", tenantId);
         } catch (Exception e) {
             log.error("[TenantMigration] Error al ejecutar el script consolidado para el tenant '{}': {}",
