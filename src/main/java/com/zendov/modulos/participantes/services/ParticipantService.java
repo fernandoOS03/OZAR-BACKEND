@@ -146,7 +146,12 @@ public class ParticipantService {
 
 	public List<ParticipanteAdminDTO> listarTodos() {
 		assertOwnership();
-		List<ParticipantsEntity> participantes = participantRepository.findAllWithRelations();
+		org.springframework.data.domain.Pageable bounded = org.springframework.data.domain.PageRequest.of(
+				0, 100, sanitizeSort(null));
+		org.springframework.data.domain.Page<ParticipantsEntity> page = participantRepository.findAllWithRelations(bounded);
+		List<ParticipantsEntity> participantes = (page != null)
+				? page.getContent()
+				: participantRepository.findAllWithRelations();
 		if (participantes.size() > 100) {
 			participantes = participantes.subList(0, 100);
 		}

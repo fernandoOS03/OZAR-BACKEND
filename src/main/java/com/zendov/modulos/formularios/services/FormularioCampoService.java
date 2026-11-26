@@ -11,8 +11,10 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,19 +33,35 @@ import com.zendov.modulos.formularios.enums.TipoCampoEnum;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 @Transactional
 public class FormularioCampoService {
 
     private static final Pattern LLAVE_PATTERN = Pattern.compile("^[a-zA-Z0-9_]{1,50}$");
+    private static final Pattern VALID_TENANT_ID = Pattern.compile("^evt_[a-z0-9_]{1,59}$");
 
     private final FormularioCampoRepository repository;
     private final PlantillaCampoRepository plantillaRepository;
+    private final JdbcTemplate jdbcTemplate;
+
+    public FormularioCampoService(
+            FormularioCampoRepository repository,
+            PlantillaCampoRepository plantillaRepository) {
+        this(repository, plantillaRepository, null);
+    }
+
+    @Autowired
+    public FormularioCampoService(
+            FormularioCampoRepository repository,
+            PlantillaCampoRepository plantillaRepository,
+            JdbcTemplate jdbcTemplate) {
+        this.repository = repository;
+        this.plantillaRepository = plantillaRepository;
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     private void requireTenantContext() {
         String tenant = TenantContext.getCurrentTenant();
@@ -267,6 +285,80 @@ public class FormularioCampoService {
 
         FormularioCampoEntity actualizado = repository.save(entity);
         return new FormularioCampoResponseDTO(actualizado);
+    }
+
+    /**
+     * Valida en memoria un lote de campos iniciales sin consultar ni modificar la base de datos.
+     */
+    public void validarLoteInicialEnMemoria(List<FormularioCampoBulkItemDTO> dtos) {
+        if (dtos == null || dtos.isEmpty()) {
+            return;
+        }
+
+        Set<String> llavesDelLote = new HashSet<>();
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            validarLlave(dto.llave());
+            if (!llavesDelLote.add(dto.llave())) {
+                throw new BadRequestException("Llave duplicada dentro del lote: " + dto.llave());
+            }
+            validarOpcionesSegunTipo(dto.tipo(), dto.opciones(), dto.reglasValidacion());
+        }
+
+        Map<String, CampoInfo> contexto = new HashMap<>();
+        int tempOrden = 1;
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            Integer ord = dto.orden() != null ? dto.orden() : tempOrden++;
+            contexto.put(dto.llave(),
+                    new CampoInfo(dto.llave(), dto.etiqueta(), ord, extraerGrupo(dto.reglasValidacion())));
+        }
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            validarReglasCondicionales(dto.llave(), dto.etiqueta(), contexto.get(dto.llave()).orden(),
+                    dto.reglasValidacion(), contexto, false);
+        }
+    }
+
+    /**
+     * Inserta en lote (1 round-trip JDBC) los campos iniciales de un evento recién provisionado,
+     * evitando consultas N+1 sobre una tabla recién creada.
+     */
+    public void insertarCamposInicialesEnEsquema(String tenantId, List<FormularioCampoBulkItemDTO> dtos) {
+        if (dtos == null || dtos.isEmpty()) {
+            return;
+        }
+        if (tenantId == null || !VALID_TENANT_ID.matcher(tenantId).matches()) {
+            throw new IllegalArgumentException("Identificador de tenant inválido: " + tenantId);
+        }
+        if (jdbcTemplate == null) {
+            throw new IllegalStateException("JdbcTemplate no disponible para inserción batch de campos iniciales");
+        }
+
+        String sql = String.format("""
+                INSERT INTO "%s".campos_formulario
+                    (id, llave, etiqueta, tipo, requerido, opciones, orden, es_esencial, reglas_validacion)
+                VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb)
+                """, tenantId);
+
+        int[] ordenHolder = { 1 };
+        jdbcTemplate.batchUpdate(sql, dtos, dtos.size(), (ps, dto) -> {
+            int orden = dto.orden() != null ? dto.orden() : ordenHolder[0]++;
+            if (dto.orden() != null && dto.orden() >= ordenHolder[0]) {
+                ordenHolder[0] = dto.orden() + 1;
+            }
+            ps.setObject(1, UUID.randomUUID());
+            ps.setString(2, dto.llave());
+            ps.setString(3, dto.etiqueta());
+            ps.setString(4, dto.tipo().name());
+            ps.setBoolean(5, Boolean.TRUE.equals(dto.requerido()));
+            ps.setString(6, toJsonStringOrNull(dto.opciones()));
+            ps.setInt(7, orden);
+            ps.setBoolean(8, Boolean.TRUE.equals(dto.esEsencial()));
+            ps.setString(9, toJsonStringOrNull(dto.reglasValidacion()));
+        });
+        log.info("{} campos iniciales insertados en lote para el esquema '{}'", dtos.size(), tenantId);
+    }
+
+    private String toJsonStringOrNull(JsonNode node) {
+        return node != null && !node.isNull() ? node.toString() : null;
     }
 
     @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
@@ -495,6 +587,11 @@ public class FormularioCampoService {
 
     private void validarReglasCondicionales(String llaveActual, String etiquetaActual, Integer ordenActual,
             JsonNode reglasValidacion, Map<String, CampoInfo> contextoCampos) {
+        validarReglasCondicionales(llaveActual, etiquetaActual, ordenActual, reglasValidacion, contextoCampos, true);
+    }
+
+    private void validarReglasCondicionales(String llaveActual, String etiquetaActual, Integer ordenActual,
+            JsonNode reglasValidacion, Map<String, CampoInfo> contextoCampos, boolean buscarPadreEnBd) {
         if (reglasValidacion == null || reglasValidacion.isNull()) {
             return;
         }
@@ -527,7 +624,7 @@ public class FormularioCampoService {
         CampoInfo padreInfo = null;
         if (contextoCampos != null && contextoCampos.containsKey(campoPadreTrim)) {
             padreInfo = contextoCampos.get(campoPadreTrim);
-        } else {
+        } else if (buscarPadreEnBd) {
             Optional<FormularioCampoEntity> opt = repository.findByLlave(campoPadreTrim);
             if (opt.isPresent()) {
                 FormularioCampoEntity p = opt.get();

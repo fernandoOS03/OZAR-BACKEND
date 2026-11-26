@@ -126,7 +126,11 @@ public class ViajeService {
     @Transactional(readOnly = true)
     public List<ViajeAdminDTO> listarViajes() {
         tenantOwnershipGuard.assertCurrentUserOwnsTenant(TenantContext.getCurrentTenant());
-        List<ParticipantsEntity> participantes = participantRepository.findAllWithRelations();
+        Pageable bounded = PageRequest.of(0, 100, sanitizeSort(null));
+        Page<ParticipantsEntity> page = participantRepository.findAllWithTravelInformation(bounded);
+        List<ParticipantsEntity> participantes = (page != null)
+                ? page.getContent()
+                : participantRepository.findAllWithRelations();
         if (participantes.size() > 100) {
             participantes = participantes.subList(0, 100);
         }

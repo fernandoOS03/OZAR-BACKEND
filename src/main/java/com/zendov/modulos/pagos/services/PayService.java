@@ -412,6 +412,9 @@ public class PayService {
 
         AccountPayEntity cuenta = transaccion.getAccountPay();
         if (cuenta != null) {
+            if (cuenta.getId() != null) {
+                cuenta = accountPayRepository.findByIdForUpdate(cuenta.getId()).orElse(cuenta);
+            }
             List<TransaccionEntity> transaccionesActivas = transaccionRepository
                     .findByAccountPayIdAndEstado(cuenta.getId(), EstadoTransaccionEnum.ACTIVA);
 
@@ -466,8 +469,8 @@ public class PayService {
     }
 
     private AccountPayEntity resolverCuenta(AbonoRequestDTO dto) {
-        return accountPayRepository.findById(dto.cuentaId())
-                .or(() -> accountPayRepository.findByParticipanteId(dto.cuentaId()))
+        return accountPayRepository.findByIdForUpdate(dto.cuentaId())
+                .or(() -> accountPayRepository.findByParticipanteIdForUpdate(dto.cuentaId()))
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Cuenta de pago no encontrada para el ID: " + dto.cuentaId()));
     }

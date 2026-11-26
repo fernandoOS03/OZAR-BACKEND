@@ -6,21 +6,22 @@ import java.util.UUID;
 import com.zendov.modulos.viajes.enums.MedTransporteEnum;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 public record ActualizarViajeDTO(
 		UUID id,
 		@NotBlank(message = "El número de documento es obligatorio")
-		String nroDocumento,
+		@Size(max = 50) String nroDocumento,
 		@NotBlank(message = "El código de viaje es obligatorio")
-		String codigoViaje,
+		@Size(max = 20) String codigoViaje,
 		@NotNull(message = "El tipo de transporte es obligatorio")
 		MedTransporteEnum tipoTransporte,
-		String empresaTransporte,
-		String nroVuelo,
-		String lugarLlegada,
+		@Size(max = 60) String empresaTransporte,
+		@Size(max = 20) String nroVuelo,
+		@Size(max = 100) String lugarLlegada,
 		LocalDateTime fechaLlegada,
 		LocalDateTime fechaIda,
-		String boletoUrl) implements ViajeData {
+		@Size(max = 1000) String boletoUrl) implements ViajeData {
 
 	public ActualizarViajeDTO(
 			String nroDocumento,

@@ -2,6 +2,7 @@ package com.zendov.modulos.participantes.services;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.security.SafeAssetUrlValidator;
 import com.zendov.modulos.formularios.entities.FormularioCampoEntity;
 import com.zendov.modulos.formularios.enums.TipoCampoEnum;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
@@ -42,6 +43,7 @@ public class FormularioRespuestasValidator {
     private final FormularioCampoService formularioCampoService;
     private final CatalogoService catalogoService;
     private final String storagePublicUrl;
+    private final SafeAssetUrlValidator safeAssetUrlValidator;
 
     @Autowired
     public FormularioRespuestasValidator(
@@ -53,6 +55,9 @@ public class FormularioRespuestasValidator {
         this.formularioCampoService = formularioCampoService;
         this.catalogoService = catalogoService;
         this.storagePublicUrl = storagePublicUrl;
+        this.safeAssetUrlValidator = (storagePublicUrl != null && !storagePublicUrl.isBlank())
+                ? new SafeAssetUrlValidator(storagePublicUrl)
+                : null;
     }
 
     public void validarRespuestasDinamicas(Map<String, Object> respuestas) {
@@ -402,21 +407,17 @@ public class FormularioRespuestasValidator {
     }
 
     public void validarUrlArchivo(Object valor, String etiqueta) {
-        if (!(valor instanceof String url)) {
+        if (!(valor instanceof String url) || url.isBlank()) {
             throw new BadRequestException("El archivo del campo '" + etiqueta + "' no es válido.");
         }
+        String trimmed = url.trim();
         try {
-            URI uri = URI.create(url.trim());
-            String host = uri.getHost();
-            String hostR2 = storagePublicUrl == null || storagePublicUrl.isBlank()
-                    ? null : URI.create(storagePublicUrl).getHost();
-            boolean proveedorPermitido = "res.cloudinary.com".equalsIgnoreCase(host)
-                    || (hostR2 != null && hostR2.equalsIgnoreCase(host));
-            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo() != null || !proveedorPermitido) {
-                throw new BadRequestException("El archivo del campo '" + etiqueta + "' debe tener una URL segura.");
-            }
+            URI.create(trimmed);
         } catch (IllegalArgumentException ex) {
             throw new BadRequestException("El archivo del campo '" + etiqueta + "' debe tener una URL válida.");
+        }
+        if (safeAssetUrlValidator == null || !safeAssetUrlValidator.isValid(trimmed)) {
+            throw new BadRequestException("El archivo del campo '" + etiqueta + "' debe tener una URL segura.");
         }
     }
 

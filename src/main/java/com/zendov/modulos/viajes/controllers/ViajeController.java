@@ -78,7 +78,7 @@ public class ViajeController {
             HttpServletRequest req) {
         String ip = rateLimitingService.resolveClientIp(req);
         rateLimitingService.checkAllowed("viaje:verify:ip:" + ip, 10);
-        rateLimitingService.checkAllowed("viaje:verify:doc:" + hashDoc(dto.nroDocumento()), 5);
+        rateLimitingService.checkAllowed("viaje:verify:doc:" + hashDoc(dto.nroDocumento()) + ":" + ip, 5);
         rateLimitingService.checkAllowed("viaje:verify:tenant:" + TenantContext.getCurrentTenant(), 120);
 
         log.info("Verificando código de viaje para documento {}", LogMasker.maskDocument(dto.nroDocumento()));
