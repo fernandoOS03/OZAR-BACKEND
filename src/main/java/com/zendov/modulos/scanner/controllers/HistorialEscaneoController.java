@@ -13,14 +13,17 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.zendov.core.config.ApiRoutes;
+import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.scanner.dtos.ParticipanteHistorialDTO;
 import com.zendov.modulos.scanner.services.HistorialEscaneoService;
+import com.zendov.shared.enums.ModuloEnum;
 
 import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/admin/eventos")
+@RequiresModule(ModuloEnum.CHECKIN)
 @RequiredArgsConstructor
 public class HistorialEscaneoController {
 

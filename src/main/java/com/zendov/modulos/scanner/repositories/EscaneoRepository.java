@@ -43,7 +43,7 @@ public interface EscaneoRepository extends JpaRepository<EscaneoEntity, UUID> {
                         ' ',
                         COALESCE(p.respuestas_dinamicas->>'apellidos', p.respuestas_dinamicas->>'apellido', '')
                     )) AS nombreCompleto,
-                    COALESCE(p.respuestas_dinamicas->>'nroDocumento', p.respuestas_dinamicas->>'dni', p.identificador) AS documento,
+                    COALESCE(p.respuestas_dinamicas->>'nroDocumento', p.respuestas_dinamicas->>'nro_documento', p.respuestas_dinamicas->>'dni', p.respuestas_dinamicas->>'documento') AS documento,
                     COALESCE(p.respuestas_dinamicas->>'email', p.respuestas_dinamicas->>'correo', p.respuestas_dinamicas->>'correo_electronico') AS correo,
                     COUNT(e.id) > 0 AS tieneEscaneo,
                     MAX(e.fecha_escaneo) AS fechaEscaneo,
@@ -63,7 +63,6 @@ public interface EscaneoRepository extends JpaRepository<EscaneoEntity, UUID> {
                 GROUP BY
                     p.id,
                     p.respuestas_dinamicas,
-                    p.identificador,
                     p.created_at
                 ORDER BY p.created_at ASC, p.id ASC
             """, nativeQuery = true)
@@ -77,7 +76,7 @@ public interface EscaneoRepository extends JpaRepository<EscaneoEntity, UUID> {
                         ' ',
                         COALESCE(p.respuestas_dinamicas->>'apellidos', p.respuestas_dinamicas->>'apellido', '')
                     )) AS nombreCompleto,
-                    COALESCE(p.respuestas_dinamicas->>'nroDocumento', p.respuestas_dinamicas->>'dni', p.identificador) AS documento,
+                    COALESCE(p.respuestas_dinamicas->>'nroDocumento', p.respuestas_dinamicas->>'nro_documento', p.respuestas_dinamicas->>'dni', p.respuestas_dinamicas->>'documento') AS documento,
                     COALESCE(p.respuestas_dinamicas->>'email', p.respuestas_dinamicas->>'correo', p.respuestas_dinamicas->>'correo_electronico') AS correo,
                     FALSE AS tieneEscaneo,
                     NULL AS fechaEscaneo,
@@ -100,7 +99,7 @@ public interface EscaneoRepository extends JpaRepository<EscaneoEntity, UUID> {
                         ' ',
                         COALESCE(p.respuestas_dinamicas->>'apellidos', p.respuestas_dinamicas->>'apellido', '')
                     )) AS nombreCompleto,
-                    COALESCE(p.respuestas_dinamicas->>'nroDocumento', p.respuestas_dinamicas->>'dni', p.identificador) AS documento,
+                    COALESCE(p.respuestas_dinamicas->>'nroDocumento', p.respuestas_dinamicas->>'nro_documento', p.respuestas_dinamicas->>'dni', p.respuestas_dinamicas->>'documento') AS documento,
                     COALESCE(p.respuestas_dinamicas->>'email', p.respuestas_dinamicas->>'correo', p.respuestas_dinamicas->>'correo_electronico') AS correo,
                     FALSE AS tieneEscaneo,
                     NULL AS fechaEscaneo,

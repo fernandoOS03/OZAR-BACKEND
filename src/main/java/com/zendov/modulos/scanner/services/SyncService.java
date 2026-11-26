@@ -6,6 +6,7 @@ import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
+import com.zendov.modulos.eventos.utils.FormConfigFechaHelper;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.scanner.dtos.*;
@@ -174,9 +175,11 @@ public class SyncService {
         if (currentTenant != null && !currentTenant.isBlank()
                 && !TenantContext.DEFAULT_TENANT.equalsIgnoreCase(currentTenant)) {
             EventoEntity evento = eventoRepository.findByTenantId(currentTenant).orElse(null);
-            if (evento != null && evento.getFechaInicio() != null) {
-                minAllowedMs = evento.getFechaInicio().minusDays(7)
-                        .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            if (evento != null) {
+                minAllowedMs = FormConfigFechaHelper.extraerFechaInicio(evento.getFormConfig())
+                        .map(fechaInicio -> fechaInicio.minusDays(7)
+                                .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                        .orElse(null);
             }
         }
 
@@ -325,8 +328,9 @@ public class SyncService {
                                 "Escaneo sincronizado exitosamente"));
                 }
             } catch (Exception e) {
-                log.error("Error al procesar escaneo de sincronizacion para participante {}: {}", item.idParticipante(),
-                        e.getMessage());
+                String ref = java.util.UUID.randomUUID().toString().substring(0, 8);
+                log.error("[ref={}] Error al procesar escaneo de sincronizacion para participante {}", ref,
+                        item.idParticipante(), e);
                 rechazados++;
                 resultados.add(new EscaneoSyncResultadoDTO(
                         item.idParticipante(),
@@ -335,7 +339,7 @@ public class SyncService {
                         EscaneoSyncEstado.RECHAZADO,
                         null,
                         null,
-                        "Error interno al procesar escaneo: " + e.getMessage()));
+                        "Error interno al procesar escaneo (ref " + ref + ")"));
             }
         }
 

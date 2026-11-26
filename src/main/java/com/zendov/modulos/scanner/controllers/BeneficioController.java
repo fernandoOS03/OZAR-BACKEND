@@ -18,14 +18,17 @@ import com.zendov.modulos.scanner.dtos.ActualizarBeneficioRequestDTO;
 import com.zendov.modulos.scanner.dtos.BeneficioResponseDTO;
 import com.zendov.modulos.scanner.dtos.CrearBeneficioRequestDTO;
 import com.zendov.core.config.ApiRoutes;
+import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.scanner.services.BeneficioService;
+import com.zendov.shared.enums.ModuloEnum;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/scanner")
+@RequiresModule(ModuloEnum.CHECKIN)
 @RequiredArgsConstructor
 public class BeneficioController {
 

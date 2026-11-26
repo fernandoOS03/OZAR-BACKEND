@@ -18,10 +18,14 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.ModuleDisabledException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantRunner;
 import com.zendov.core.security.RateLimitingService;
 import com.zendov.core.security.jwt.JwtUtil;
+import com.zendov.core.security.jwt.UserSessionService;
+import com.zendov.core.security.services.EventModuleCapabilityService;
+import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.scanner.dtos.CrearStaffRequestDTO;
@@ -43,6 +47,8 @@ public class StaffService {
     private final JwtUtil jwtUtil;
     private final TenantRunner tenantRunner;
     private final RateLimitingService rateLimitingService;
+    private final EventModuleCapabilityService eventModuleCapabilityService;
+    private final UserSessionService userSessionService;
 
     @Autowired
     public StaffService(
@@ -51,13 +57,39 @@ public class StaffService {
             PasswordEncoder passwordEncoder,
             JwtUtil jwtUtil,
             TenantRunner tenantRunner,
-            RateLimitingService rateLimitingService) {
+            RateLimitingService rateLimitingService,
+            @Autowired(required = false) EventModuleCapabilityService eventModuleCapabilityService,
+            @Autowired(required = false) UserSessionService userSessionService) {
         this.staffRepository = Objects.requireNonNull(staffRepository, "staffRepository no puede ser null");
         this.eventoRepository = Objects.requireNonNull(eventoRepository, "eventoRepository no puede ser null");
         this.passwordEncoder = Objects.requireNonNull(passwordEncoder, "passwordEncoder no puede ser null");
         this.jwtUtil = Objects.requireNonNull(jwtUtil, "jwtUtil no puede ser null");
         this.tenantRunner = Objects.requireNonNull(tenantRunner, "tenantRunner no puede ser null");
         this.rateLimitingService = Objects.requireNonNull(rateLimitingService, "rateLimitingService no puede ser null");
+        this.eventModuleCapabilityService = eventModuleCapabilityService;
+        this.userSessionService = userSessionService;
+    }
+
+    public StaffService(
+            StaffRepository staffRepository,
+            EventoRepository eventoRepository,
+            PasswordEncoder passwordEncoder,
+            JwtUtil jwtUtil,
+            TenantRunner tenantRunner,
+            RateLimitingService rateLimitingService,
+            EventModuleCapabilityService eventModuleCapabilityService) {
+        this(staffRepository, eventoRepository, passwordEncoder, jwtUtil, tenantRunner, rateLimitingService,
+                eventModuleCapabilityService, null);
+    }
+
+    public StaffService(
+            StaffRepository staffRepository,
+            EventoRepository eventoRepository,
+            PasswordEncoder passwordEncoder,
+            JwtUtil jwtUtil,
+            TenantRunner tenantRunner,
+            RateLimitingService rateLimitingService) {
+        this(staffRepository, eventoRepository, passwordEncoder, jwtUtil, tenantRunner, rateLimitingService, null, null);
     }
 
     public StaffService(
@@ -66,7 +98,7 @@ public class StaffService {
             PasswordEncoder passwordEncoder,
             JwtUtil jwtUtil,
             TenantRunner tenantRunner) {
-        this(staffRepository, eventoRepository, passwordEncoder, jwtUtil, tenantRunner, new RateLimitingService());
+        this(staffRepository, eventoRepository, passwordEncoder, jwtUtil, tenantRunner, new RateLimitingService(), null, null);
     }
 
     public CrearStaffResponseDTO crearStaff(UUID eventoId, CrearStaffRequestDTO request) {
@@ -87,6 +119,7 @@ public class StaffService {
             staff.setNombreCompleto(request.nombreCompleto().trim());
             staff.setPinAcceso(passwordEncoder.encode(pinEnTextoPlano));
             staff.setEstadoActivo(true);
+            staff.setTokenVersion(1);
             staff.setEvento(finalEvento);
 
             StaffEntity staffGuardado = staffRepository.save(staff);
@@ -140,7 +173,12 @@ public class StaffService {
             String pin = generarPin();
             staff.setPinAcceso(passwordEncoder.encode(pin));
             staff.setEstadoActivo(true);
+            int nextVersion = (staff.getTokenVersion() != null ? staff.getTokenVersion() : 1) + 1;
+            staff.setTokenVersion(nextVersion);
             StaffEntity guardado = staffRepository.save(staff);
+            if (userSessionService != null && guardado.getId() != null) {
+                userSessionService.invalidateStaff(guardado.getId());
+            }
 
             return new CrearStaffResponseDTO(
                     guardado.getId(),
@@ -161,7 +199,12 @@ public class StaffService {
                     .orElseThrow(() -> new ResourceNotFoundException("Staff no encontrado con ID: " + staffId));
             validarStaffDelEvento(staff, eventoId);
             staff.setEstadoActivo(activo);
+            int nextVersion = (staff.getTokenVersion() != null ? staff.getTokenVersion() : 1) + 1;
+            staff.setTokenVersion(nextVersion);
             StaffEntity actualizado = staffRepository.save(staff);
+            if (userSessionService != null && actualizado.getId() != null) {
+                userSessionService.invalidateStaff(actualizado.getId());
+            }
             return new StaffResponseDTO(
                     actualizado.getId(),
                     actualizado.getNombreCompleto(),
@@ -229,6 +272,10 @@ public class StaffService {
         if (finalEvento == null || !finalEvento.isActivo()) {
             throw new BadRequestException("El evento asignado se encuentra inactivo o no existe");
         }
+        if (eventModuleCapabilityService != null
+                && !eventModuleCapabilityService.isModuleEnabledForEntity(finalEvento, ModuloEnum.CHECKIN)) {
+            throw new ModuleDisabledException(ModuloEnum.CHECKIN);
+        }
 
         final StaffEntity finalStaff = staff;
 
@@ -244,6 +291,7 @@ public class StaffService {
             claims.put("tenant_id", finalEvento.getTenantId());
             claims.put("staffId", finalStaff.getId().toString());
             claims.put("tenantId", finalEvento.getTenantId());
+            claims.put("sv", finalStaff.getTokenVersion() != null ? finalStaff.getTokenVersion() : 1);
 
             String token = jwtUtil.generarToken(finalStaff.getId().toString(), claims);
 

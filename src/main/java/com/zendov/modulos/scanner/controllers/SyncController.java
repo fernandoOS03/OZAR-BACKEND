@@ -1,11 +1,13 @@
 package com.zendov.modulos.scanner.controllers;
 
 import com.zendov.core.config.ApiRoutes;
+import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.scanner.dtos.SyncDownloadResponseDTO;
 import com.zendov.modulos.scanner.dtos.SyncUploadRequestDTO;
 import com.zendov.modulos.scanner.dtos.SyncUploadResponseDTO;
 import com.zendov.modulos.scanner.services.SyncService;
+import com.zendov.shared.enums.ModuloEnum;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.UUID;
 
 @RestController
+@RequiresModule(ModuloEnum.CHECKIN)
 @RequiredArgsConstructor
 public class SyncController {
 

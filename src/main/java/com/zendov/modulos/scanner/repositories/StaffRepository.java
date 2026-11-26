@@ -26,4 +26,7 @@ public interface StaffRepository extends JpaRepository<StaffEntity, UUID> {
     List<StaffEntity> findByEventoId(@Param("eventoId") UUID eventoId);
 
     boolean existsByDocumentoIdentidadAndEventoId(String documentoIdentidad, UUID eventoId);
+
+    @Query("SELECT s.tokenVersion FROM StaffEntity s WHERE s.id = :staffId AND s.estadoActivo = true AND s.evento.activo = true")
+    Optional<Integer> findActiveTokenVersionById(@Param("staffId") UUID staffId);
 }

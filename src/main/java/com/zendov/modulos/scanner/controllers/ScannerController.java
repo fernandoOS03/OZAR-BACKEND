@@ -1,7 +1,9 @@
 package com.zendov.modulos.scanner.controllers;
 
 import com.zendov.core.security.RateLimitingService;
+import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
+import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.modulos.scanner.dtos.CrearStaffRequestDTO;
 import com.zendov.modulos.scanner.dtos.CrearStaffResponseDTO;
 import com.zendov.modulos.scanner.dtos.CambiarEstadoStaffRequestDTO;
@@ -52,6 +54,7 @@ public class ScannerController {
     // ==========================================================
 
     @PostMapping("/eventos/{eventoId}/staff")
+    @RequiresModule(ModuloEnum.CHECKIN)
     public ResponseEntity<CrearStaffResponseDTO> crearStaff(
             @PathVariable UUID eventoId,
             @RequestBody @Valid CrearStaffRequestDTO request) {
@@ -61,6 +64,7 @@ public class ScannerController {
     }
 
     @GetMapping("/eventos/{eventoId}/staff")
+    @RequiresModule(ModuloEnum.CHECKIN)
     public ResponseEntity<List<StaffResponseDTO>> listarStaffPorEvento(
             @PathVariable UUID eventoId) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
@@ -69,6 +73,7 @@ public class ScannerController {
     }
 
     @PostMapping("/eventos/{eventoId}/staff/{staffId}/regenerar-pin")
+    @RequiresModule(ModuloEnum.CHECKIN)
     public ResponseEntity<CrearStaffResponseDTO> regenerarPin(
             @PathVariable UUID eventoId,
             @PathVariable UUID staffId) {
@@ -77,6 +82,7 @@ public class ScannerController {
     }
 
     @PatchMapping("/eventos/{eventoId}/staff/{staffId}/estado")
+    @RequiresModule(ModuloEnum.CHECKIN)
     public ResponseEntity<StaffResponseDTO> cambiarEstado(
             @PathVariable UUID eventoId,
             @PathVariable UUID staffId,
@@ -91,6 +97,7 @@ public class ScannerController {
     // ==========================================================
 
     @PostMapping("/escaneos")
+    @RequiresModule(ModuloEnum.CHECKIN)
     public ResponseEntity<RegistrarEscaneoResponseDTO> registrarEscaneo(
             @RequestBody @Valid RegistrarEscaneoRequestDTO request) {
         RegistrarEscaneoResponseDTO response = escaneoService.registrarEscaneo(request);
