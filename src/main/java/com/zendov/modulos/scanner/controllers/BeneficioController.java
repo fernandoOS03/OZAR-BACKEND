@@ -40,6 +40,7 @@ public class BeneficioController {
             @PathVariable UUID eventoId,
             @RequestBody @Valid CrearBeneficioRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        tenantOwnershipGuard.assertEventoEditable(eventoId);
         BeneficioResponseDTO response = beneficioService.crearBeneficio(eventoId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
@@ -58,6 +59,7 @@ public class BeneficioController {
             @PathVariable UUID id,
             @RequestBody @Valid ActualizarBeneficioRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        tenantOwnershipGuard.assertEventoEditable(eventoId);
         BeneficioResponseDTO response = beneficioService.actualizarBeneficio(eventoId, id, request);
         return ResponseEntity.ok(response);
     }
@@ -67,6 +69,7 @@ public class BeneficioController {
             @PathVariable UUID eventoId,
             @PathVariable UUID id) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        tenantOwnershipGuard.assertEventoEditable(eventoId);
         beneficioService.desactivarBeneficio(eventoId, id);
         return ResponseEntity.noContent().build();
     }

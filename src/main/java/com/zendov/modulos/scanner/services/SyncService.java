@@ -1,5 +1,6 @@
 package com.zendov.modulos.scanner.services;
 
+import com.zendov.core.exceptions.EventFinishedException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantRunner;
 import com.zendov.core.security.CustomUserDetails;
@@ -305,6 +306,15 @@ public class SyncService {
                                 "Conflicto rechazado: El beneficio ya fue escaneado previamente a las "
                                         + escaneoPrevio.getFechaEscaneo()));
                     }
+                } else if (escaneoPrevio != null) {
+                    escaneoPrevio.setStaff(staff);
+                    escaneoPrevio.setFechaEscaneo(fechaItem);
+                    escaneoPrevio.setEstado(true);
+                    escaneoPrevio.setDeviceId(item.deviceId() != null ? item.deviceId() : request.deviceId());
+                    escaneoPrevio.setUpdatedAt(LocalDateTime.now());
+                    escaneosAGuardar.add(escaneoPrevio);
+                    confirmados++;
+                    resultados.add(new EscaneoSyncResultadoDTO(item.idParticipante(), item.beneficioId(), true, EscaneoSyncEstado.CONFIRMADO, itemTimestampMs, staff != null ? staff.getNombreCompleto() : null, "Escaneo sincronizado exitosamente"));
                 } else {
                     EscaneoEntity nuevo = new EscaneoEntity();
                     nuevo.setParticipante(participante);
@@ -414,6 +424,12 @@ public class SyncService {
             Integer size) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new IllegalArgumentException("Evento no encontrado con ID: " + eventoId));
+        if (evento.isFinalizado() && securityHelper != null) {
+            CustomUserDetails cud = securityHelper.getCurrentUserOrNull();
+            if (cud != null && cud.isStaff()) {
+                throw new EventFinishedException("El evento ya ha finalizado. Tus credenciales han sido deshabilitadas.");
+            }
+        }
 
         long serverStartMs = System.currentTimeMillis();
         boolean isDelta = sinceMs != null && sinceMs > 0L;
@@ -441,7 +457,7 @@ public class SyncService {
                     : filasRaw;
 
             List<BeneficioEntity> beneficiosActivos = effectivePage == 0
-                    ? beneficioRepository.findByEstadoTrueOrderByOrdenAsc()
+                    ? beneficioRepository.findAllByOrderByOrdenAsc()
                     : Collections.emptyList();
 
             List<BeneficioResponseDTO> beneficiosDto = beneficiosActivos.stream()

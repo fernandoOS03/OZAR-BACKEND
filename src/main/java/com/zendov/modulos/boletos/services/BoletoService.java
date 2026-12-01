@@ -213,11 +213,10 @@ public class BoletoService {
 
     private byte[] construirPdf(BoletoParticipanteDTO dto) {
         try {
-            String qrContenido = (dto.id() != null)
-                    ? dto.id().toString()
-                    : (dto.nroDocumento() != null && !dto.nroDocumento().isBlank()
-                            ? dto.nroDocumento()
-                            : UUID.randomUUID().toString());
+            if (dto.id() == null) {
+                throw new IllegalStateException("El participante no tiene un UUID válido para generar el código QR");
+            }
+            String qrContenido = dto.id().toString();
 
             byte[] qrBytes = qrGeneratorService.generarQrPng(qrContenido, 300);
             String qrBase64 = Base64.getEncoder().encodeToString(qrBytes);
