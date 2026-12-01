@@ -37,6 +37,7 @@ public class TenantMetadataCacheService {
                    e.slug,
                    e.organizador_id,
                    e.activo,
+                   e.estado_evento,
                    ec.pagos_activo,
                    ec.viajes_activo,
                    ec.hoteles_activo,
@@ -70,7 +71,42 @@ public class TenantMetadataCacheService {
             boolean fotochecksActivo,
             boolean notificacionesActivo,
             boolean checkinActivo,
-            Set<ModuloEnum> activeModules) {
+            Set<ModuloEnum> activeModules,
+            boolean finalizado) {
+
+        public TenantMetadata(
+                UUID eventoId,
+                String tenantId,
+                String slug,
+                UUID organizadorId,
+                boolean activo,
+                boolean pagosActivo,
+                boolean viajesActivo,
+                boolean hotelesActivo,
+                boolean gruposActivo,
+                boolean boletosActivo,
+                boolean fotochecksActivo,
+                boolean notificacionesActivo,
+                boolean checkinActivo,
+                Set<ModuloEnum> activeModules) {
+            this(
+                    eventoId,
+                    tenantId,
+                    slug,
+                    organizadorId,
+                    activo,
+                    pagosActivo,
+                    viajesActivo,
+                    hotelesActivo,
+                    gruposActivo,
+                    boletosActivo,
+                    fotochecksActivo,
+                    notificacionesActivo,
+                    checkinActivo,
+                    activeModules,
+                    false
+            );
+        }
 
         // Constructor para retrocompatibilidad con llamadas existentes
         public TenantMetadata(
@@ -94,7 +130,8 @@ public class TenantMetadataCacheService {
                     activeModules != null && activeModules.contains(ModuloEnum.FOTOCHECKS),
                     activeModules != null && (activeModules.contains(ModuloEnum.NOTIFICACIONES) || activeModules.contains(ModuloEnum.CORREOS)),
                     activeModules != null && activeModules.contains(ModuloEnum.CHECKIN),
-                    activeModules != null ? activeModules : Collections.emptySet()
+                    activeModules != null ? activeModules : Collections.emptySet(),
+                    false
             );
         }
 
@@ -170,6 +207,12 @@ public class TenantMetadataCacheService {
         }
         if (checkinActivo) modulos.add(ModuloEnum.CHECKIN);
 
+        boolean finalizado = false;
+        try {
+            finalizado = "FINALIZADO".equalsIgnoreCase(rs.getString("estado_evento"));
+        } catch (java.sql.SQLException ignored) {
+        }
+
         return new TenantMetadata(
                 eventoId,
                 tenantId,
@@ -184,7 +227,8 @@ public class TenantMetadataCacheService {
                 fotochecksActivo,
                 notificacionesActivo,
                 checkinActivo,
-                Collections.unmodifiableSet(modulos)
+                Collections.unmodifiableSet(modulos),
+                finalizado
         );
     };
 

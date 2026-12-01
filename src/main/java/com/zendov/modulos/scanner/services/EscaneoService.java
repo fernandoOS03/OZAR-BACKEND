@@ -130,7 +130,7 @@ public class EscaneoService {
                     staffPrevNombre);
         }
 
-        EscaneoEntity nuevoEscaneo = new EscaneoEntity();
+        EscaneoEntity nuevoEscaneo = escaneoPrevio.orElseGet(EscaneoEntity::new);
         nuevoEscaneo.setParticipante(participante);
         nuevoEscaneo.setBeneficio(beneficio);
         nuevoEscaneo.setStaff(staff);

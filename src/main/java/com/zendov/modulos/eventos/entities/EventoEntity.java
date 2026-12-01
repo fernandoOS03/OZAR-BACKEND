@@ -18,7 +18,11 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.zendov.modulos.eventos.enums.EstadoEvento;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 
+import java.time.OffsetDateTime;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -47,6 +51,18 @@ public class EventoEntity {
     @Column(name = "activo", nullable = false)
     @Builder.Default
     private boolean activo = true;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "estado_evento", nullable = false, length = 20)
+    @Builder.Default
+    private EstadoEvento estadoEvento = EstadoEvento.ACTIVO;
+
+    @Column(name = "finalizado_at")
+    private OffsetDateTime finalizadoAt;
+
+    public boolean isFinalizado() {
+        return EstadoEvento.FINALIZADO.equals(this.estadoEvento);
+    }
 
     @Column(name = "organizador_id")
     private UUID organizadorId;

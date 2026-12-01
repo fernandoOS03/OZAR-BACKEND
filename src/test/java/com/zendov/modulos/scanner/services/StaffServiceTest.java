@@ -180,7 +180,7 @@ class StaffServiceTest {
         assertEquals("evt_conf_anual", response.staff().evento().tenantId());
 
         // Verificar 3 cubos independientes de rate limit (M-10)
-        verify(rateLimitingService, times(1)).checkAllowed("scanner:ip:192.168.1.100", 20);
+        verify(rateLimitingService, times(1)).checkAllowed("scanner:ip:192.168.1.100", 80);
         verify(rateLimitingService, times(1)).checkAllowed(org.mockito.ArgumentMatchers.startsWith("scanner:doc:"), eq(5));
         verify(rateLimitingService, times(1)).checkAllowed("scanner:global", 300);
         // Reset ante login exitoso
@@ -199,7 +199,7 @@ class StaffServiceTest {
     void login_rateLimitExcedidoPorDocumento() {
         StaffLoginRequestDTO request = new StaffLoginRequestDTO("72819201", "12345678");
 
-        org.mockito.Mockito.doNothing().when(rateLimitingService).checkAllowed(org.mockito.ArgumentMatchers.startsWith("scanner:ip:"), eq(20));
+        org.mockito.Mockito.doNothing().when(rateLimitingService).checkAllowed(org.mockito.ArgumentMatchers.startsWith("scanner:ip:"), eq(80));
         doThrow(new RateLimitExceededException("Demasiados intentos", 60))
                 .when(rateLimitingService).checkAllowed(org.mockito.ArgumentMatchers.startsWith("scanner:doc:"), eq(5));
 

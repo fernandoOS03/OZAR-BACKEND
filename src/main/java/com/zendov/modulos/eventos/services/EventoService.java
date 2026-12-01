@@ -1,21 +1,25 @@
 package com.zendov.modulos.eventos.services;
 
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.EventFinishedException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantMigrationService;
 import com.zendov.core.multitenancy.TenantRunner;
 import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.core.security.SafeAssetUrlValidator;
+import com.zendov.core.security.jwt.UserSessionService;
 import com.zendov.modulos.eventos.dtos.EventoRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoResponseDTO;
 import com.zendov.modulos.eventos.dtos.FormularioPublicoResponseDTO;
 import com.zendov.modulos.eventos.entities.EventConfiguration;
 import com.zendov.modulos.eventos.entities.EventoEntity;
+import com.zendov.modulos.eventos.enums.EstadoEvento;
 import com.zendov.modulos.eventos.events.EventoActualizadoEvent;
 import com.zendov.modulos.eventos.events.EventoEliminadoEvent;
 import com.zendov.modulos.eventos.repositories.EventConfigurationRepository;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
+import com.zendov.modulos.scanner.repositories.StaffRepository;
 import com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
 import com.zendov.modulos.formularios.services.FormularioCampoService;
@@ -37,6 +41,8 @@ import org.springframework.web.multipart.MultipartFile;
 import com.zendov.modulos.eventos.utils.FormConfigFechaHelper;
 
 import javax.sql.DataSource;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -70,6 +76,12 @@ public class EventoService {
     private final PlatformTransactionManager transactionManager;
     private final AlmacenamientoService almacenamientoService;
     private final CanalPagoService canalPagoService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private StaffRepository staffRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UserSessionService userSessionService;
 
     @Transactional(readOnly = true)
     public List<EventoResponseDTO> obtenerTodosLosEventos() {
@@ -280,6 +292,9 @@ public class EventoService {
     private CambiosEvento aplicarCambiosEvento(UUID id, EventoRequestDTO requestDTO) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
+        if (entidad.isFinalizado()) {
+            throw new EventFinishedException("El evento está finalizado en modo solo lectura. Reábrelo para realizar cambios.");
+        }
 
         if (requestDTO.getConfiguracion() != null && requestDTO.getConfiguracion().config() != null) {
             FormConfigFechaHelper.validarFechasEnFormConfig(requestDTO.getConfiguracion().config());
@@ -341,10 +356,58 @@ public class EventoService {
 
         entidad.setActivo(false);
         eventoRepository.save(entidad);
+        invalidarSesionesStaffEvento(id);
         if (applicationEventPublisher != null) {
             applicationEventPublisher.publishEvent(new EventoEliminadoEvent(id, entidad.getTenantId()));
         }
         log.info("Evento '{}' eliminado lógicamente (activo=false)", entidad.getNombre());
+    }
+
+    @Transactional
+    public EventoResponseDTO finalizarEvento(UUID id) {
+        EventoEntity entidad = eventoRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
+        if (!entidad.isActivo()) {
+            throw new ResourceNotFoundException("Evento no encontrado con ID: " + id);
+        }
+
+        entidad.setEstadoEvento(EstadoEvento.FINALIZADO);
+        entidad.setFinalizadoAt(OffsetDateTime.now(ZoneOffset.UTC));
+        EventoEntity guardado = eventoRepository.save(entidad);
+        invalidarSesionesStaffEvento(id);
+        if (applicationEventPublisher != null) {
+            applicationEventPublisher.publishEvent(new EventoActualizadoEvent(id, guardado.getTenantId()));
+        }
+        log.info("Evento '{}' marcado como FINALIZADO", guardado.getNombre());
+        return mapToDTO(guardado, true);
+    }
+
+    @Transactional
+    public EventoResponseDTO reabrirEvento(UUID id) {
+        EventoEntity entidad = eventoRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
+        if (!entidad.isActivo()) {
+            throw new ResourceNotFoundException("Evento no encontrado con ID: " + id);
+        }
+
+        entidad.setEstadoEvento(EstadoEvento.ACTIVO);
+        entidad.setFinalizadoAt(null);
+        EventoEntity guardado = eventoRepository.save(entidad);
+        if (applicationEventPublisher != null) {
+            applicationEventPublisher.publishEvent(new EventoActualizadoEvent(id, guardado.getTenantId()));
+        }
+        log.info("Evento '{}' reabierto a estado ACTIVO", guardado.getNombre());
+        return mapToDTO(guardado, true);
+    }
+
+    private void invalidarSesionesStaffEvento(UUID eventoId) {
+        if (staffRepository != null && eventoId != null) {
+            List<UUID> staffIds = staffRepository.findIdsByEventoId(eventoId);
+            staffRepository.incrementTokenVersionByEventoId(eventoId);
+            if (userSessionService != null && staffIds != null && !staffIds.isEmpty()) {
+                userSessionService.invalidateStaffAll(staffIds);
+            }
+        }
     }
 
     private String slugToTenantId(String slug) {
@@ -391,6 +454,9 @@ public class EventoService {
         dto.setRequiereCheckin(checkin);
         dto.setTenantId(entidad.getTenantId());
         dto.setStatus(entidad.isActivo() ? "Activo" : "Inactivo");
+        EstadoEvento estadoEvento = entidad.getEstadoEvento() != null ? entidad.getEstadoEvento() : EstadoEvento.ACTIVO;
+        dto.setEstadoEvento(estadoEvento.name());
+        dto.setFinalizadoAt(entidad.getFinalizadoAt());
 
         if (esNuevo) {
             dto.setParticipantsCount(0);
@@ -481,6 +547,18 @@ public class EventoService {
             throw new ResourceNotFoundException("Evento no encontrado con slug: " + cleanSlug);
         }
 
+        String estadoEventoStr = evento.getEstadoEvento() != null ? evento.getEstadoEvento().name() : EstadoEvento.ACTIVO.name();
+        if (evento.isFinalizado()) {
+            return new FormularioPublicoResponseDTO(
+                    evento.getId(),
+                    evento.getSlug(),
+                    List.of(),
+                    evento.getFormConfig(),
+                    evento.getBannerUrl(),
+                    evento.getNombre(),
+                    estadoEventoStr);
+        }
+
         String tenantId = evento.getTenantId();
         if (tenantId == null || tenantId.isBlank()) {
             log.warn("[Formulario] El evento '{}' (slug: '{}') no tiene tenant_id: se devuelve sin campos",
@@ -491,7 +569,8 @@ public class EventoService {
                     List.of(),
                     evento.getFormConfig(),
                     evento.getBannerUrl(),
-                    evento.getNombre());
+                    evento.getNombre(),
+                    estadoEventoStr);
         }
 
         List<FormularioCampoResponseDTO> campos = tenantRunner.runInTenantContext(
@@ -504,7 +583,8 @@ public class EventoService {
                 campos,
                 evento.getFormConfig(),
                 evento.getBannerUrl(),
-                evento.getNombre());
+                evento.getNombre(),
+                estadoEventoStr);
         return dto;
     }
 
@@ -540,6 +620,9 @@ public class EventoService {
 
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
+        if (evento.isFinalizado()) {
+            throw new EventFinishedException("El evento está finalizado en modo solo lectura. Reábrelo para realizar cambios.");
+        }
 
         evento.setFormConfig(configFinal);
         eventoRepository.save(evento);
@@ -554,6 +637,9 @@ public class EventoService {
         }
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
+        if (entidad.isFinalizado()) {
+            throw new EventFinishedException("El evento está finalizado en modo solo lectura. Reábrelo para realizar cambios.");
+        }
 
         entidad.setBannerUrl(bannerUrl);
         EventoEntity actualizado = eventoRepository.save(entidad);

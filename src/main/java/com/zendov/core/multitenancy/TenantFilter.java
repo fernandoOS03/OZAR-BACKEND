@@ -174,6 +174,25 @@ public class TenantFilter extends OncePerRequestFilter {
                 }
             }
 
+            // 6.1 Bloqueo por evento FINALIZADO (staff, registro público y mutaciones admin solo-lectura)
+            boolean isFinalizado = tenantMetadataCacheService.getTenantMetadata(resolvedTenantId)
+                    .map(TenantMetadataCacheService.TenantMetadata::finalizado)
+                    .orElse(false);
+            if (isFinalizado) {
+                if (currentUser != null && currentUser.isStaff()) {
+                    sendEventFinished(response, "El evento ya ha finalizado. Tus credenciales han sido deshabilitadas.");
+                    return;
+                }
+                if (isPublicRegistrationOrFormPath(uri, method) && !"GET".equalsIgnoreCase(method)) {
+                    sendEventFinished(response, "El evento ya ha finalizado y no admite nuevos registros.");
+                    return;
+                }
+                if (currentUser != null && !currentUser.isStaff() && !"GET".equalsIgnoreCase(method)) {
+                    sendEventFinished(response, "El evento está finalizado en modo solo lectura. Reábrelo para realizar cambios.");
+                    return;
+                }
+            }
+
             // 7. Establecer esquema resuelto y autorizado
             tenantMigrationService.ensureTenantMigrated(resolvedTenantId);
             TenantContext.setCurrentTenant(resolvedTenantId);
@@ -193,6 +212,14 @@ public class TenantFilter extends OncePerRequestFilter {
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
         response.getWriter().write(ERROR_FORBIDDEN_JSON);
+    }
+
+    private void sendEventFinished(HttpServletResponse response, String message) throws IOException {
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding("UTF-8");
+        String escaped = message.replace("\\", "\\\\").replace("\"", "\\\"");
+        response.getWriter().write("{\"status\":403,\"error\":\"EVENT_FINISHED\",\"code\":\"EVENT_FINISHED\",\"message\":\"" + escaped + "\"}");
     }
 
     private CustomUserDetails resolveCurrentUser() {
@@ -315,6 +342,6 @@ public class TenantFilter extends OncePerRequestFilter {
                 || uri.startsWith("/api/v1/plantillas-campo")
                 || uri.startsWith("/api/v1/catalogos")
                 || uri.equals("/api/v1/scanner/auth")
-                || (uri.startsWith("/api/v1/scanner/eventos/") && (uri.endsWith("/staff") || uri.endsWith("/beneficios") || uri.endsWith("/beneficios/activos")));
+                || uri.startsWith("/api/v1/scanner/eventos/");
     }
 }

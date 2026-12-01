@@ -33,13 +33,24 @@ public record FormularioPublicoResponseDTO(
                 List<FormularioCampoResponseDTO> campos,
                 JsonNode config,
                 String bannerUrl,
-                String nombre) {
+                String nombre,
+                String estadoEvento) {
+
+        public FormularioPublicoResponseDTO(
+                        UUID eventoId,
+                        String slug,
+                        List<FormularioCampoResponseDTO> campos,
+                        JsonNode config,
+                        String bannerUrl,
+                        String nombre) {
+                this(eventoId, slug, campos, config, bannerUrl, nombre, "ACTIVO");
+        }
 
         public FormularioPublicoResponseDTO(
                         UUID eventoId,
                         String slug,
                         List<FormularioCampoResponseDTO> campos,
                         JsonNode config) {
-                this(eventoId, slug, campos, config, null, null);
+                this(eventoId, slug, campos, config, null, null, "ACTIVO");
         }
 }

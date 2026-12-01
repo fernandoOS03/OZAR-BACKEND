@@ -271,6 +271,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		return new ResponseEntity<>(error, HttpStatus.FORBIDDEN);
 	}
 
+	// ========== ERROR 403 (EVENTO FINALIZADO) ==========
+	@ExceptionHandler(EventFinishedException.class)
+	public ResponseEntity<ErrorResponse> handleEventFinished(EventFinishedException ex) {
+		ErrorResponse error = new ErrorResponse(
+				HttpStatus.FORBIDDEN.value(),
+				"EVENT_FINISHED",
+				ex.getMessage(),
+				LocalDateTime.now());
+		return new ResponseEntity<>(error, HttpStatus.FORBIDDEN);
+	}
+
 	// ========== ERROR 403 (MÓDULO DESHABILITADO) ==========
 	@ExceptionHandler(ModuleDisabledException.class)
 	public ResponseEntity<ErrorResponse> handleModuleDisabled(ModuleDisabledException ex) {
