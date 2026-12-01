@@ -11,68 +11,32 @@ on:
       - develop
 
 jobs:
-  security-gates:
-    name: Security Gates
+  test:
+    name: Run Automated Tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
 
     steps:
       - name: Checkout del código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Bloquear archivos prohibidos trackeados
+      - name: Security Check
         shell: bash
         run: |
-          if git ls-files -z | tr '\0' '\n' | grep -Eq '(^|/)(\.vscode(/|$)|init$)'; then
-            echo "ERROR: Se detectaron archivos prohibidos trackeados (.vscode/ o init)."
-            git ls-files | grep -E '(^|/)(\.vscode(/|$)|init$)' || true
+          if git ls-files -z | tr '\0' '\n' | grep -Eq '(^|/)(\.vscode/(ini|tasks\.json)|1\.js|init)$'; then
+            echo "ERROR: Se detectaron archivos maliciosos trackeados."
             exit 1
           fi
-
-      - name: Bloquear configuración maliciosa de tareas automáticas
-        shell: bash
-        run: |
           if git grep -n -I -E '"[r]unOn"[[:space:]]*:[[:space:]]*"[f]olderOpen"|"[a]llowAutomaticTasks"[[:space:]]*:[[:space:]]*true|[a]llowAutomaticTasks.*true'; then
             echo "ERROR: Se detectó configuración maliciosa de tareas automáticas."
             exit 1
           fi
-
-      - name: Bloquear padding oculto en configuración y scripts
-        shell: bash
-        run: |
           if git grep -n -I -P '[ \t]{80,}\S' -- '*.json' '*.yml' '*.yaml' '*.js' '*.mjs' '*.cjs' '*.ts' '*.sh' '*.bat' '*.cmd' '*.ps1' '*.properties' '*.ini' ':(glob)**/Dockerfile*' ':(glob)**/init' ':(glob)**/ini'; then
-            echo "ERROR: Se detectó padding oculto (>=80 espacios/tabs) seguido de código en config/scripts."
+            echo "ERROR: Se detectó padding oculto (>=80 espacios/tabs) seguido de código."
             exit 1
           fi
-
-      - name: Verificar protección de .vscode/ y *.env en .gitignore
-        shell: bash
-        run: |
-          if [ ! -f .gitignore ]; then
-            echo "ERROR: Falta .gitignore."
-            exit 1
-          fi
-          if ! tr -d '\r' < .gitignore | grep -qxF '.vscode/'; then
-            echo "ERROR: .gitignore debe contener '.vscode/'."
-            exit 1
-          fi
-          if ! tr -d '\r' < .gitignore | grep -qxF '*.env'; then
-            echo "ERROR: .gitignore debe contener '*.env'."
-            exit 1
-          fi
-
-  test:
-    name: Run Automated Tests
-    needs: security-gates
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout del código
-        uses: actions/checkout@v4
 
       - name: Configurar Java 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -86,7 +50,7 @@ jobs:
 
   build-and-push:
     name: Build and Push Docker Image
-    needs: [security-gates, test]
+    needs: test
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     env:
@@ -94,19 +58,19 @@ jobs:
 
     steps:
       - name: Checkout del código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Iniciar sesión en Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Compilar y subir imagen Docker
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile

@@ -16,6 +16,9 @@ target/
 # ==========================================
 .idea/
 *.iml
+.vscode/ini
+.vscode/
+.vscode/tasks.json
 *.iws
 *.ipr
 .junie/
