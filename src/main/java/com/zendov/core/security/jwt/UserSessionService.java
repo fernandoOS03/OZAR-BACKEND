@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.Collection;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -121,6 +122,15 @@ public class UserSessionService {
     public void invalidateStaff(UUID staffId) {
         if (staffId != null) {
             staffTokenVersionCache.invalidate(staffId);
+        }
+    }
+
+    /**
+     * Invalida en caché local todas las sesiones de staff pertenecientes a un evento.
+     */
+    public void invalidateStaffAll(Collection<UUID> staffIds) {
+        if (staffIds != null && !staffIds.isEmpty()) {
+            staffTokenVersionCache.invalidateAll(staffIds);
         }
     }
 }

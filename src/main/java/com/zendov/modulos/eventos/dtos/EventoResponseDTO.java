@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -36,6 +37,8 @@ public class EventoResponseDTO {
 
     // Virtual fields for dashboard representation (mocking some metrics for now)
     private String status;
+    private String estadoEvento;
+    private OffsetDateTime finalizadoAt;
     private Integer participantsCount;
     private String revenue;
 

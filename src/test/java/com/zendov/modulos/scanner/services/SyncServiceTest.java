@@ -514,7 +514,7 @@ class SyncServiceTest {
                 UUID part2 = UUID.randomUUID();
                 UUID part3 = UUID.randomUUID();
                 when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
-                when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(List.of(beneficio));
+                when(beneficioRepository.findAllByOrderByOrdenAsc()).thenReturn(List.of(beneficio));
                 // size=2 => limitPlusOne=3 => devolvemos 3 filas para verificar hasMore=true
                 when(escaneoRepository.findSyncParticipantesPaginado(3, 0)).thenReturn(List.of(
                                 mockProjection(participanteId, "Carlos Mendoza", "12345678", false),
@@ -556,7 +556,7 @@ class SyncServiceTest {
         void testDownloadDeltaConSinceYTombstones() {
                 long sinceMs = System.currentTimeMillis() - 60_000L;
                 when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
-                when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(List.of(beneficio));
+                when(beneficioRepository.findAllByOrderByOrdenAsc()).thenReturn(List.of(beneficio));
                 when(escaneoRepository.findSyncParticipantesDeltaPaginado(any(LocalDateTime.class), eq(501), eq(0)))
                                 .thenReturn(List.of(mockProjection(participanteId, "Carlos Eliminado", "12345678", true)));
                 when(escaneoRepository.findAllByParticipanteIdIn(List.of(participanteId)))

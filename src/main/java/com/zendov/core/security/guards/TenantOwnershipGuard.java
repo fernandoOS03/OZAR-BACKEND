@@ -1,5 +1,6 @@
 package com.zendov.core.security.guards;
 
+import com.zendov.core.exceptions.EventFinishedException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantMetadataCacheService;
 import com.zendov.core.security.CustomUserDetails;
@@ -31,7 +32,12 @@ public class TenantOwnershipGuard {
             UUID id,
             String tenantId,
             UUID organizadorId,
-            boolean activo) {
+            boolean activo,
+            boolean finalizado) {
+
+        public EventMetadata(UUID id, String tenantId, UUID organizadorId, boolean activo) {
+            this(id, tenantId, organizadorId, activo, false);
+        }
     }
 
     @Autowired
@@ -158,7 +164,7 @@ public class TenantOwnershipGuard {
             return null;
         }
         return tenantMetadataCacheService.getTenantMetadata(tenantId)
-                .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo()))
+                .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo(), m.finalizado()))
                 .orElse(null);
     }
 
@@ -167,8 +173,18 @@ public class TenantOwnershipGuard {
             return null;
         }
         return tenantMetadataCacheService.getTenantMetadata(eventoId.toString())
-                .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo()))
+                .map(m -> new EventMetadata(m.eventoId(), m.schemaName(), m.ownerId(), m.activo(), m.finalizado()))
                 .orElse(null);
+    }
+
+    /**
+     * Valida que el evento no esté en estado FINALIZADO para operaciones de escritura.
+     */
+    public void assertEventoEditable(UUID eventoId) {
+        EventMetadata metadata = getMetadataByEventoId(eventoId);
+        if (metadata != null && metadata.finalizado()) {
+            throw new EventFinishedException("El evento está finalizado en modo solo lectura. Reábrelo para realizar cambios.");
+        }
     }
 
     public void evict(UUID eventoId) {

@@ -54,11 +54,11 @@ class TenantMigrationServiceTest {
     }
 
     @Test
-    @DisplayName("M-14: Versión máxima se calcula dinámicamente desde V1__init_tenant.sql")
+    @DisplayName("M-14: Versión máxima se calcula dinámicamente desde los scripts de migración")
     void testCachedMaxVersionCalculatedDynamically() {
         String maxVersion = migrationService.getCachedMaxVersion();
         assertNotNull(maxVersion);
-        assertEquals("1", maxVersion, "La versión máxima debe calcularse dinámicamente desde V1__init_tenant.sql");
+        assertEquals("2", maxVersion, "La versión máxima debe calcularse dinámicamente desde los scripts de migración");
     }
 
     @Test

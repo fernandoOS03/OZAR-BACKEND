@@ -59,6 +59,7 @@ public class ScannerController {
             @PathVariable UUID eventoId,
             @RequestBody @Valid CrearStaffRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        tenantOwnershipGuard.assertEventoEditable(eventoId);
         CrearStaffResponseDTO response = staffService.crearStaff(eventoId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
@@ -78,6 +79,7 @@ public class ScannerController {
             @PathVariable UUID eventoId,
             @PathVariable UUID staffId) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        tenantOwnershipGuard.assertEventoEditable(eventoId);
         return ResponseEntity.ok(staffService.regenerarPin(eventoId, staffId));
     }
 
@@ -88,6 +90,7 @@ public class ScannerController {
             @PathVariable UUID staffId,
             @RequestBody @Valid CambiarEstadoStaffRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        tenantOwnershipGuard.assertEventoEditable(eventoId);
         return ResponseEntity.ok(
                 staffService.cambiarEstado(eventoId, staffId, request.activo()));
     }

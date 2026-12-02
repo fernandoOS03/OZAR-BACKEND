@@ -93,6 +93,18 @@ public class EventoController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/{id}/finalizar")
+    public ResponseEntity<EventoResponseDTO> finalizarEvento(@PathVariable UUID id) {
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
+        return ResponseEntity.ok(eventoService.finalizarEvento(id));
+    }
+
+    @PostMapping("/{id}/reabrir")
+    public ResponseEntity<EventoResponseDTO> reabrirEvento(@PathVariable UUID id) {
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
+        return ResponseEntity.ok(eventoService.reabrirEvento(id));
+    }
+
     // ==========================================================
     // 7. ENDPOINT PÚBLICO : Obtener evento por su Slug amigable
     // ==========================================================

@@ -18,6 +18,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.EventFinishedException;
 import com.zendov.core.exceptions.ModuleDisabledException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantRunner;
@@ -231,10 +232,10 @@ public class StaffService {
         String docHash = hashDocumento(doc);
 
         // M-10: Tres cubos de rate limit independientes:
-        // 1. Por IP (20 req/min): previene abuso de IP fija
+        // 1. Por IP (80 req/min): tolera Wi-Fi NAT compartido en recintos de eventos
         // 2. Por documento hasheado (5 req/min): protege contra rotación de IPs / proxies
         // 3. Global (300 req/min): protege contra ataques volumétricos distribuidos
-        rateLimitingService.checkAllowed("scanner:ip:" + ip, 20);
+        rateLimitingService.checkAllowed("scanner:ip:" + ip, 80);
         rateLimitingService.checkAllowed("scanner:doc:" + docHash, 5);
         rateLimitingService.checkAllowed("scanner:global", 300);
 
@@ -271,6 +272,9 @@ public class StaffService {
         final EventoEntity finalEvento = staff.getEvento();
         if (finalEvento == null || !finalEvento.isActivo()) {
             throw new BadRequestException("El evento asignado se encuentra inactivo o no existe");
+        }
+        if (finalEvento.isFinalizado()) {
+            throw new EventFinishedException("El evento ya ha finalizado. Tus credenciales han sido deshabilitadas.");
         }
         if (eventModuleCapabilityService != null
                 && !eventModuleCapabilityService.isModuleEnabledForEntity(finalEvento, ModuloEnum.CHECKIN)) {
