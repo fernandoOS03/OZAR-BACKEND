@@ -1,5 +1,6 @@
 package com.zendov.modulos.eventos.services;
 
+import com.zendov.core.config.CacheConfig;
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.EventFinishedException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
@@ -31,6 +32,8 @@ import com.zendov.shared.enums.ModuloEstadoRegistry;
 import com.zendov.shared.services.AlmacenamientoService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -268,6 +271,7 @@ public class EventoService {
      * usa un {@link TransactionTemplate} explicito (evita la auto-invocacion de
      * proxies de Spring).
      */
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
     public EventoResponseDTO editarEvento(UUID id, EventoRequestDTO requestDTO) {
         CambiosEvento cambios = new TransactionTemplate(transactionManager)
                 .execute(status -> aplicarCambiosEvento(id, requestDTO));
@@ -358,6 +362,7 @@ public class EventoService {
     }
 
     @Transactional
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
     public void eliminarEvento(UUID id) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
@@ -372,6 +377,7 @@ public class EventoService {
     }
 
     @Transactional
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
     public EventoResponseDTO finalizarEvento(UUID id) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
@@ -391,6 +397,7 @@ public class EventoService {
     }
 
     @Transactional
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
     public EventoResponseDTO reabrirEvento(UUID id) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
@@ -544,6 +551,7 @@ public class EventoService {
     // Formulario de registro — lectura pública
     // ==========================================================
 
+    @Cacheable(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, key = "#slug == null ? '' : #slug.toLowerCase().trim()")
     public FormularioPublicoResponseDTO obtenerFormularioPublico(String slug) {
         if (slug == null || slug.isBlank()) {
             throw new ResourceNotFoundException("Slug no especificado");
@@ -602,6 +610,7 @@ public class EventoService {
     // ==========================================================
 
     @Transactional
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
     public void actualizarFormConfig(UUID eventoId, JsonNode config) {
         if (config == null || config.isNull()) {
             throw new BadRequestException("La configuración no puede ser null");
@@ -644,6 +653,7 @@ public class EventoService {
         }
     }
 
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
     public EventoResponseDTO actualizarBanner(UUID id, String bannerUrl) {
         if (bannerUrl != null && !bannerUrl.isBlank()) {
             if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(bannerUrl)) {

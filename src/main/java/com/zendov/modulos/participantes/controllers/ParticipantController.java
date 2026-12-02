@@ -98,8 +98,8 @@ public class ParticipantController {
 		String clientIp = rateLimitingService.resolveClientIp(httpRequest);
 		String tenantId = TenantContext.getCurrentTenant();
 		String tenantKey = (tenantId != null && !tenantId.isBlank()) ? tenantId : "unknown";
-		rateLimitingService.checkAllowed("participantes:register:ip:" + clientIp, 10);
-		rateLimitingService.checkAllowed("participantes:register:tenant:" + tenantKey, 60);
+		rateLimitingService.checkAllowedInMemory("participantes:register:ip:" + clientIp, 10);
+		rateLimitingService.checkAllowedInMemory("participantes:register:tenant:" + tenantKey, 60);
 
 		ParticipanteResponseDTO respuesta = service.registrarParticipante(dto);
 		return ResponseEntity.status(HttpStatus.CREATED).body(respuesta);

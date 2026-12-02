@@ -60,17 +60,24 @@ public class PagosEventListener {
     @EventListener
     @Transactional
     public void onParticipanteRegistrado(ParticipanteRegistradoEvent event) {
-        EventoEntity evento = event.getEventoId() != null
-                ? eventoRepository.findById(event.getEventoId()).orElse(null)
-                : null;
+        EventoEntity evento = event.getEvento() != null
+                ? event.getEvento()
+                : (event.getEventoId() != null
+                        ? eventoRepository.findById(event.getEventoId()).orElse(null)
+                        : null);
+
+        ParticipantsEntity participante = event.getParticipante() != null
+                ? event.getParticipante()
+                : participantRepository.findById(event.getParticipanteId()).orElse(null);
 
         if (evento != null && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.PAGOS)) {
             // El evento NO requiere pagos → marcar estado como NO_APLICA
-            ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {
                 participante.setEstadoPago(EstadoPagoEnum.NO_APLICA);
-                participantStateContextService.recalcularEstado(participante, evento);
-                participantRepository.save(participante);
+                if (!event.isConsolidarEstadoEnOrigen()) {
+                    participantStateContextService.recalcularEstado(participante, evento);
+                    participantRepository.save(participante);
+                }
                 log.info("Evento no requiere pagos. Participante {} marcado como NO_APLICA en pago.",
                         event.getParticipanteId());
             }
@@ -78,25 +85,21 @@ public class PagosEventListener {
         }
 
         // El evento SÍ requiere pagos → evaluar tarifa y crear la cuenta de pago
-        ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
         if (participante == null) {
             log.warn("No se encontró el participante {} para inicializar cuenta de pago", event.getParticipanteId());
             return;
         }
 
-        AccountPayEntity accountPay = accountPayRepository.findByParticipanteId(participante.getId())
-                .orElseGet(() -> {
-                    AccountPayEntity nueva = new AccountPayEntity();
-                    nueva.setParticipante(participante);
-                    return nueva;
-                });
+        AccountPayEntity accountPay = event.isConsolidarEstadoEnOrigen()
+                ? crearNuevaCuentaPago(participante)
+                : accountPayRepository.findByParticipanteId(participante.getId())
+                        .orElseGet(() -> crearNuevaCuentaPago(participante));
 
         boolean cuentaNueva = accountPay.getId() == null;
         if (cuentaNueva) {
             accountPay.setTotalAbonado(BigDecimal.ZERO);
 
             List<TarifaConfigEntity> tarifasVigentes = tarifaConfigRepository.buscarTarifasVigentes(LocalDate.now());
-            TarifaConfigEntity tarifaBase = tarifaConfigRepository.findFirstByEsTarifaBaseTrue().orElse(null);
             TarifaConfigEntity tarifa = null;
 
             boolean tieneTarifasPersonalizadas = tarifasVigentes != null && tarifasVigentes.stream().anyMatch(t -> !t.isEsTarifaBase());
@@ -109,9 +112,17 @@ public class PagosEventListener {
                     log.warn("Error al evaluar tarifas vigentes para el participante {}: {}.",
                             participante.getId(), ex.getMessage());
                 }
-            } else if (tarifaBase != null) {
+            } else {
+                TarifaConfigEntity tarifaBase = tarifasVigentes != null
+                        ? tarifasVigentes.stream().filter(TarifaConfigEntity::isEsTarifaBase).findFirst().orElse(null)
+                        : null;
+                if (tarifaBase == null) {
+                    tarifaBase = tarifaConfigRepository.findFirstByEsTarifaBaseTrue().orElse(null);
+                }
                 // Modo Tarifa Única General: aplica el precio fijo para todos los participantes
-                tarifa = tarifaBase;
+                if (tarifaBase != null) {
+                    tarifa = tarifaBase;
+                }
             }
 
             MonedasEnum monedaSeleccionada = MonedasEnum.PEN;
@@ -166,12 +177,20 @@ public class PagosEventListener {
         }
 
         participante.setAccountPay(accountPay);
-        if (evento != null) {
-            participantStateContextService.recalcularEstado(participante, evento);
+        if (!event.isConsolidarEstadoEnOrigen()) {
+            if (evento != null) {
+                participantStateContextService.recalcularEstado(participante, evento);
+            }
+            participantRepository.save(participante);
         }
-        participantRepository.save(participante);
 
         log.info("Cuenta de pago creada para participante {} con tarifa estimada: {} {}",
                 participante.getId(), accountPay.getTarifaEstimada(), accountPay.getCodigoMoneda());
+    }
+
+    private AccountPayEntity crearNuevaCuentaPago(ParticipantsEntity participante) {
+        AccountPayEntity nueva = new AccountPayEntity();
+        nueva.setParticipante(participante);
+        return nueva;
     }
 }

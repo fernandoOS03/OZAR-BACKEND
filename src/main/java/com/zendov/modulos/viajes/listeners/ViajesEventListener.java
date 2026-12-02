@@ -39,17 +39,24 @@ public class ViajesEventListener {
     @EventListener
     @Transactional
     public void onParticipanteRegistrado(ParticipanteRegistradoEvent event) {
-        EventoEntity evento = event.getEventoId() != null
-                ? eventoRepository.findById(event.getEventoId()).orElse(null)
-                : null;
+        EventoEntity evento = event.getEvento() != null
+                ? event.getEvento()
+                : (event.getEventoId() != null
+                        ? eventoRepository.findById(event.getEventoId()).orElse(null)
+                        : null);
+
+        ParticipantsEntity participante = event.getParticipante() != null
+                ? event.getParticipante()
+                : participantRepository.findById(event.getParticipanteId()).orElse(null);
 
         if (evento != null && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES)) {
             // El evento NO requiere viajes → marcar estado como NO_APLICA
-            ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {
                 participante.setEstadoTransporte(EstadoTransporteEnum.NO_APLICA);
-                participantStateContextService.recalcularEstado(participante, evento);
-                participantRepository.save(participante);
+                if (!event.isConsolidarEstadoEnOrigen()) {
+                    participantStateContextService.recalcularEstado(participante, evento);
+                    participantRepository.save(participante);
+                }
                 log.info("Evento no requiere viajes. Participante {} marcado como NO_APLICA en transporte.",
                         event.getParticipanteId());
             }
@@ -58,7 +65,6 @@ public class ViajesEventListener {
 
         // El evento SÍ requiere viajes → garantizar código de viaje e inicializar
         // entidad de transporte
-        ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
         if (participante == null) {
             log.warn("No se encontró el participante {} para procesar viaje", event.getParticipanteId());
             return;
@@ -84,12 +90,10 @@ public class ViajesEventListener {
             log.info("Código de viaje generado para participante {}: {}", participante.getId(), participante.getCodigoViaje());
         }
 
-        TravelInformationEntity infoViaje = travelInformationRepository.findByParticipanteId(participante.getId())
-                .orElseGet(() -> {
-                    TravelInformationEntity nuevo = new TravelInformationEntity();
-                    nuevo.setParticipante(participante);
-                    return nuevo;
-                });
+        TravelInformationEntity infoViaje = event.isConsolidarEstadoEnOrigen()
+                ? crearNuevaInfoViaje(participante)
+                : travelInformationRepository.findByParticipanteId(participante.getId())
+                        .orElseGet(() -> crearNuevaInfoViaje(participante));
 
         ParticipanteRegistroDTO dto = event.getDto();
 
@@ -119,10 +123,18 @@ public class ViajesEventListener {
             log.info("Entidad de viaje inicializada como PENDIENTE para participante {}", participante.getId());
         }
 
-        if (evento != null) {
-            participantStateContextService.recalcularEstado(participante, evento);
+        if (!event.isConsolidarEstadoEnOrigen()) {
+            if (evento != null) {
+                participantStateContextService.recalcularEstado(participante, evento);
+            }
+            participantRepository.save(participante);
         }
-        participantRepository.save(participante);
+    }
+
+    private TravelInformationEntity crearNuevaInfoViaje(ParticipantsEntity participante) {
+        TravelInformationEntity nuevo = new TravelInformationEntity();
+        nuevo.setParticipante(participante);
+        return nuevo;
     }
 
     private boolean tieneDatosViaje(com.zendov.modulos.viajes.dtos.ViajeData dto) {

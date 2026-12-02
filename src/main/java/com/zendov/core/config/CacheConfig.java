@@ -16,6 +16,7 @@ public class CacheConfig {
     public static final String TENANT_METADATA_CACHE = "tenantMetadata";
     public static final String TENANT_TARIFAS_CACHE = "tenantTarifas";
     public static final String FORMULARIO_CAMPOS_CACHE = "formularioCampos";
+    public static final String FORMULARIO_PUBLICO_CACHE = "formularioPublico";
     public static final String DASHBOARD_CACHE = "dashboard";
     public static final String RESUMEN_CACHE = "resumen";
 
@@ -24,7 +25,8 @@ public class CacheConfig {
         CaffeineCacheManager cacheManager = new CaffeineCacheManager(
                 TENANT_METADATA_CACHE,
                 TENANT_TARIFAS_CACHE,
-                FORMULARIO_CAMPOS_CACHE);
+                FORMULARIO_CAMPOS_CACHE,
+                FORMULARIO_PUBLICO_CACHE);
         cacheManager.setCaffeine(Caffeine.newBuilder()
                 .maximumSize(2_000)
                 .expireAfterWrite(5, TimeUnit.MINUTES)

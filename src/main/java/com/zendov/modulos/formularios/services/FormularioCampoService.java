@@ -14,6 +14,7 @@ import java.util.regex.PatternSyntaxException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -84,6 +85,7 @@ public class FormularioCampoService {
         return repository.findAllByOrderByOrdenAsc();
     }
 
+    @Cacheable(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
     public List<FormularioCampoResponseDTO> listarCampos() {
         return listarCamposEntidad().stream()
                 .map(FormularioCampoResponseDTO::new)
@@ -105,7 +107,11 @@ public class FormularioCampoService {
         return new FormularioCampoResponseDTO(entity);
     }
 
-    @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public List<FormularioCampoResponseDTO> crearDesdePlantilla(String modulo) {
         requireTenantContext();
         String moduloNormalizado = (modulo == null ? "" : modulo).trim().toUpperCase();
@@ -148,7 +154,11 @@ public class FormularioCampoService {
         return creados;
     }
 
-    @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public FormularioCampoResponseDTO crearCampo(FormularioCampoRequestDTO dto) {
         requireTenantContext();
         validarLlave(dto.llave());
@@ -173,7 +183,11 @@ public class FormularioCampoService {
         return new FormularioCampoResponseDTO(guardado);
     }
 
-    @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public List<FormularioCampoResponseDTO> crearCamposEnLote(List<FormularioCampoRequestDTO> dtos) {
         requireTenantContext();
         if (dtos == null || dtos.isEmpty()) {
@@ -237,7 +251,11 @@ public class FormularioCampoService {
         return actualizarCampo(id != null ? id.toString() : null, dto);
     }
 
-    @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public FormularioCampoResponseDTO actualizarCampo(String idStr, FormularioCampoRequestDTO dto) {
         requireTenantContext();
         validarLlave(dto.llave());
@@ -361,7 +379,11 @@ public class FormularioCampoService {
         return node != null && !node.isNull() ? node.toString() : null;
     }
 
-    @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public List<FormularioCampoResponseDTO> actualizarCamposEnLote(List<FormularioCampoBulkItemDTO> dtos) {
         requireTenantContext();
         if (dtos == null || dtos.isEmpty()) {
@@ -441,7 +463,11 @@ public class FormularioCampoService {
         reordenarCamposPorString(ids.stream().map(UUID::toString).toList());
     }
 
-    @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public void reordenarCamposPorString(List<String> ids) {
         if (ids == null || ids.isEmpty()) {
             return;
@@ -474,7 +500,11 @@ public class FormularioCampoService {
         eliminarCampo(id != null ? id.toString() : null);
     }
 
-    @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public void eliminarCampo(String idStr) {
         requireTenantContext();
         if (idStr == null || idStr.isBlank()) {

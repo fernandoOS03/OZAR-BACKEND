@@ -325,19 +325,26 @@ public class ParticipantService {
 		participante = participantRepository.saveAndFlush(participante);
 
 		String tenantId = TenantContext.getCurrentTenant();
+		EventoEntity evento = null;
 		UUID eventoId = null;
 		if (tenantId != null && !tenantId.equals(TenantContext.DEFAULT_TENANT)) {
-			EventoEntity evento = eventoRepository.findByTenantId(tenantId).orElse(null);
+			evento = eventoRepository.findByTenantId(tenantId).orElse(null);
 			if (evento != null) {
 				eventoId = evento.getId();
-				participantStateContextService.recalcularEstado(participante, evento);
-				participante = participantRepository.saveAndFlush(participante);
 			}
 		}
 
 		applicationEventPublisher.publishEvent(
-				new com.zendov.shared.events.ParticipanteRegistradoEvent(this, participante.getId(), dto,
-						eventoId));
+				new com.zendov.shared.events.ParticipanteRegistradoEvent(
+						this, participante.getId(), dto, eventoId, participante, evento));
+
+		if (evento != null) {
+			participantStateContextService.recalcularEstado(participante, evento);
+			ParticipantsEntity actualizado = participantRepository.save(participante);
+			if (actualizado != null) {
+				participante = actualizado;
+			}
+		}
 
 		invalidarCacheReportes(eventoId);
 

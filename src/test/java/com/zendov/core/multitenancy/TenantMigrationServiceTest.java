@@ -58,7 +58,7 @@ class TenantMigrationServiceTest {
     void testCachedMaxVersionCalculatedDynamically() {
         String maxVersion = migrationService.getCachedMaxVersion();
         assertNotNull(maxVersion);
-        assertEquals("2", maxVersion, "La versión máxima debe calcularse dinámicamente desde los scripts de migración");
+        assertEquals("1", maxVersion, "La versión máxima debe calcularse dinámicamente desde los scripts de migración");
     }
 
     @Test

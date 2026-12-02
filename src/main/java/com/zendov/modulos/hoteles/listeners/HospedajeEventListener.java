@@ -39,14 +39,22 @@ public class HospedajeEventListener {
     @EventListener
     @Transactional
     public void onParticipanteRegistrado(ParticipanteRegistradoEvent event) {
-        EventoEntity evento = eventoRepository.findById(event.getEventoId()).orElse(null);
+        EventoEntity evento = event.getEvento() != null
+                ? event.getEvento()
+                : (event.getEventoId() != null
+                        ? eventoRepository.findById(event.getEventoId()).orElse(null)
+                        : null);
 
         if (evento != null && !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.HOSPEDAJE)) {
-            ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
+            ParticipantsEntity participante = event.getParticipante() != null
+                    ? event.getParticipante()
+                    : participantRepository.findById(event.getParticipanteId()).orElse(null);
             if (participante != null) {
                 participante.setEstadoHospedaje(EstadoHospedajeEnum.NO_APLICA);
-                participantStateContextService.recalcularEstado(participante, evento);
-                participantRepository.save(participante);
+                if (!event.isConsolidarEstadoEnOrigen()) {
+                    participantStateContextService.recalcularEstado(participante, evento);
+                    participantRepository.save(participante);
+                }
                 log.info("Evento no requiere hoteles. Participante {} marcado como NO_APLICA en hospedaje.",
                         event.getParticipanteId());
             }

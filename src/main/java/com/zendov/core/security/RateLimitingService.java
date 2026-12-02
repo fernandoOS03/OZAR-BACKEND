@@ -1,5 +1,7 @@
 package com.zendov.core.security;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.zendov.core.exceptions.RateLimitExceededException;
 import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /** Shared, persistent fixed-window limiter for sensitive operations. */
 @Slf4j
@@ -30,6 +33,11 @@ public class RateLimitingService {
     private final JdbcTemplate jdbcTemplate;
     // Keeps plain unit-test construction independent from Spring and a database.
     private final Map<String, LocalWindow> localFallback = new ConcurrentHashMap<>();
+    // Caché en memoria para endpoints públicos de alto tráfico (0 round-trips a BD).
+    private final Cache<String, LocalWindow> inMemoryWindows = Caffeine.newBuilder()
+            .maximumSize(50_000)
+            .expireAfterWrite(2, TimeUnit.MINUTES)
+            .build();
 
     private record LocalWindow(long startedAt, int attempts) {}
 
@@ -133,6 +141,26 @@ public class RateLimitingService {
                     rs.getTimestamp("window_started_at").getTime(), rs.getInt("attempts")), key, maxAttempts);
         }
 
+        validarVentana(key, window, maxAttempts, now);
+    }
+
+    /**
+     * Evalúa el límite de peticiones exclusivamente en memoria (Caffeine) sin
+     * consultar PostgreSQL. Ideal para endpoints públicos en instancia única.
+     */
+    public void checkAllowedInMemory(String key, int maxAttempts) {
+        if (key == null || key.isBlank()) return;
+        long now = System.currentTimeMillis();
+        LocalWindow window = inMemoryWindows.asMap().compute(key, (ignored, previous) -> {
+            if (previous == null || now - previous.startedAt() >= WINDOW_MS) {
+                return new LocalWindow(now, 1);
+            }
+            return new LocalWindow(previous.startedAt(), Math.min(maxAttempts + 1, previous.attempts() + 1));
+        });
+        validarVentana(key, window, maxAttempts, now);
+    }
+
+    private void validarVentana(String key, LocalWindow window, int maxAttempts, long now) {
         if (window != null && window.attempts() > maxAttempts) {
             long retryAfterSec = Math.max(1, (window.startedAt() + WINDOW_MS - now + 999) / 1000);
             log.warn("[RateLimiter] Límite excedido para clave '{}'. Intentos={}/{}, retryAfter={}s",

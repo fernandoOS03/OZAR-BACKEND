@@ -36,15 +36,19 @@ public class FotocheckEventListener {
     @EventListener
     @Transactional
     public void onParticipanteRegistrado(ParticipanteRegistradoEvent event) {
-        EventoEntity evento = event.getEventoId() != null
-                ? eventoRepository.findById(event.getEventoId()).orElse(null)
-                : null;
+        EventoEntity evento = event.getEvento() != null
+                ? event.getEvento()
+                : (event.getEventoId() != null
+                        ? eventoRepository.findById(event.getEventoId()).orElse(null)
+                        : null);
 
         if (evento == null || !moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.FOTOCHECKS)) {
             return;
         }
 
-        ParticipantsEntity participante = participantRepository.findById(event.getParticipanteId()).orElse(null);
+        ParticipantsEntity participante = event.getParticipante() != null
+                ? event.getParticipante()
+                : participantRepository.findById(event.getParticipanteId()).orElse(null);
         if (participante == null) {
             return;
         }
@@ -69,8 +73,10 @@ public class FotocheckEventListener {
                     participante.setCodigoViaje(nuevoCodigo);
                 }
             }
-            participantStateContextService.recalcularEstado(participante, evento);
-            participantRepository.save(participante);
+            if (!event.isConsolidarEstadoEnOrigen()) {
+                participantStateContextService.recalcularEstado(participante, evento);
+                participantRepository.save(participante);
+            }
             log.info("Módulo Fotochecks activo: Código de acreditación asignado para participante {}",
                     participante.getId());
         }

@@ -140,8 +140,8 @@ class ParticipantControllerTest {
                         .content(objectMapper.writeValueAsString(validDto)))
                 .andExpect(status().isCreated());
 
-        verify(rateLimitingService).checkAllowed("participantes:register:ip:192.168.1.50", 10);
-        verify(rateLimitingService).checkAllowed("participantes:register:tenant:evt_rate_test", 60);
+        verify(rateLimitingService).checkAllowedInMemory("participantes:register:ip:192.168.1.50", 10);
+        verify(rateLimitingService).checkAllowedInMemory("participantes:register:tenant:evt_rate_test", 60);
     }
 
     @Test
@@ -150,7 +150,7 @@ class ParticipantControllerTest {
         TenantContext.setCurrentTenant("evt_rate_test");
         when(rateLimitingService.resolveClientIp(any())).thenReturn("203.0.113.10");
         doThrow(new RateLimitExceededException("Demasiados intentos", 35))
-                .when(rateLimitingService).checkAllowed(eq("participantes:register:ip:203.0.113.10"), anyInt());
+                .when(rateLimitingService).checkAllowedInMemory(eq("participantes:register:ip:203.0.113.10"), anyInt());
 
         ParticipanteRegistroDTO validDto = new ParticipanteRegistroDTO(Map.of("nombres", "Ana"), null, false);
 
