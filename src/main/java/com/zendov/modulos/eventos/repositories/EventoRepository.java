@@ -12,8 +12,6 @@ import java.util.List;
 
 @Repository
 public interface EventoRepository extends JpaRepository<EventoEntity, UUID> {
-    boolean existsBySlug(String slug);
-
     boolean existsBySlugOrTenantId(String slug, String tenantId);
 
     Optional<EventoEntity> findBySlug(String slug);

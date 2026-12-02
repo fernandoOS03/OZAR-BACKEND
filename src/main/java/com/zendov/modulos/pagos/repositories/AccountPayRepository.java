@@ -9,6 +9,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -26,9 +27,16 @@ public interface AccountPayRepository extends JpaRepository<AccountPayEntity, UU
 
     @Query("""
             SELECT cp FROM AccountPayEntity cp
-            WHERE cp.totalAbonado IS NULL OR cp.totalAbonado = 0
+            WHERE cp.participante.id IN :participanteIds
             """)
-    List<AccountPayEntity> findAllByTotalAbonadoZero();
+    List<AccountPayEntity> findByParticipanteIdIn(@Param("participanteIds") Collection<UUID> participanteIds);
+
+    @Query("""
+            SELECT cp FROM AccountPayEntity cp
+            WHERE cp.participante.id IN :participanteIds
+              AND (cp.totalAbonado IS NULL OR cp.totalAbonado = 0)
+            """)
+    List<AccountPayEntity> findByParticipanteIdInAndTotalAbonadoZero(@Param("participanteIds") Collection<UUID> participanteIds);
 
     @Query(value = """
             SELECT cp.id AS "cuentaPagoId",

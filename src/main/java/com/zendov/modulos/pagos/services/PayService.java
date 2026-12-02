@@ -7,19 +7,20 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ConflictException;
@@ -30,6 +31,7 @@ import com.zendov.modulos.pagos.dtos.KpiCuentaCobroDTO;
 import com.zendov.modulos.pagos.dtos.MovimientoArqueoDTO;
 import com.zendov.modulos.pagos.dtos.PaginaMovimientosArqueoDTO;
 import com.zendov.modulos.pagos.dtos.ResumenArqueoDTO;
+import com.zendov.modulos.pagos.dtos.TarifaResponseDTO;
 import com.zendov.modulos.pagos.dtos.TransaccionDTO;
 import com.zendov.modulos.pagos.dtos.AbonoRequestDTO;
 import com.zendov.modulos.pagos.dtos.AbonoResponseDTO;
@@ -40,6 +42,7 @@ import com.zendov.modulos.pagos.entities.TarifaConfigEntity;
 import com.zendov.modulos.pagos.entities.TransaccionEntity;
 import com.zendov.modulos.pagos.repositories.AccountPayRepository;
 import com.zendov.modulos.pagos.repositories.CuentaCobroProjection;
+import com.zendov.modulos.pagos.repositories.MovimientoArqueoProjection;
 import com.zendov.modulos.pagos.repositories.TarifaConfigRepository;
 import com.zendov.modulos.pagos.repositories.TransaccionRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
@@ -57,9 +60,7 @@ import com.zendov.shared.enums.TipoDisparadorEnum;
 import com.zendov.shared.events.CorreoDisparadorEvent;
 import org.springframework.context.ApplicationEventPublisher;
 
-import com.zendov.modulos.pagos.dtos.PricingRuleDTO;
-import java.util.List;
-
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PayService {
@@ -73,7 +74,6 @@ public class PayService {
     private final EventoRepository eventoRepository;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final TarifaEvaluatorService tarifaEvaluatorService;
-    private final FormPricingValidationService formPricingValidationService;
     private final com.zendov.modulos.reportes.services.ReportesService reportesService;
     private final CanalPagoService canalPagoService;
 
@@ -90,23 +90,23 @@ public class PayService {
                 ? org.springframework.data.domain.PageRequest.of(pageable.getPageNumber(), pageable.getPageSize())
                 : org.springframework.data.domain.PageRequest.of(0, 20);
 
-        List<TarifaConfigEntity> todasTarifas = tarifaConfigService.obtenerTarifasTenant();
+        List<TarifaResponseDTO> todasTarifas = tarifaConfigService.obtenerTarifasTenant();
         Map<String, Map<String, BigDecimal>> preciosPorTarifa = new HashMap<>();
         Map<String, BigDecimal> preciosBase = new HashMap<>();
 
-        for (TarifaConfigEntity t : todasTarifas) {
+        for (TarifaResponseDTO t : todasTarifas) {
             Map<String, BigDecimal> preciosStr = new HashMap<>();
-            if (t.getPrecios() != null) {
-                t.getPrecios().forEach((k, v) -> {
+            if (t.precios() != null) {
+                t.precios().forEach((k, v) -> {
                     if (k != null && v != null) {
                         preciosStr.put(k.name(), v);
                     }
                 });
             }
-            if (t.getNombre() != null) {
-                preciosPorTarifa.put(t.getNombre().trim().toLowerCase(), preciosStr);
+            if (t.nombre() != null) {
+                preciosPorTarifa.put(t.nombre().trim().toLowerCase(), preciosStr);
             }
-            if (t.isEsTarifaBase()) {
+            if (t.esTarifaBase()) {
                 preciosBase = preciosStr;
             }
         }
@@ -167,88 +167,23 @@ public class PayService {
                 .toList();
     }
 
-    /**
-     * Calcula la tarifa estimada para un participante considerando su tarifa
-     * base/condicional
-     * y los recargos o descuentos de las respuestas a su formulario dinámico.
-     */
-    @Transactional
-    public BigDecimal calcularTarifaEstimada(
-            ParticipantsEntity participante,
-            MonedasEnum moneda,
-            List<PricingRuleDTO> reglasFormulario) {
-        if (participante == null) {
-            throw new BadRequestException("El participante no puede ser nulo para calcular la tarifa");
-        }
-
-        List<TarifaConfigEntity> tarifasActivas = tarifaConfigRepository
-                .buscarTarifasVigentes(LocalDate.now());
-
-        if (tarifasActivas.isEmpty()) {
-            throw new ResourceNotFoundException("No hay tarifas configuradas para la fecha actual");
-        }
-
-        TarifaConfigEntity tarifaBase = tarifaConfigRepository.findFirstByEsTarifaBaseTrue().orElse(null);
-        boolean tieneTarifasPersonalizadas = tarifasActivas != null && tarifasActivas.stream().anyMatch(t -> !t.isEsTarifaBase());
-        TarifaConfigEntity tarifaAplicable = null;
-
-        if (tieneTarifasPersonalizadas) {
-            tarifaAplicable = tarifaEvaluatorService.evaluarTarifa(participante, tarifasActivas);
-        } else if (tarifaBase != null) {
-            tarifaAplicable = tarifaBase;
-        }
-        if (tarifaAplicable == null) {
-            throw new BadRequestException(
-                    "El participante no cumple con las reglas de ninguna tarifa configurada.");
-        }
-
-        List<String> reglasAplicadas = new ArrayList<>();
-        return formPricingValidationService.calcularTarifaTotalConFormulario(
-                tarifaAplicable,
-                moneda,
-                reglasFormulario,
-                participante.getRespuestasDinamicas(),
-                reglasAplicadas);
-    }
-
-    /**
-     * Inicializa o actualiza la cuenta de pago del participante con la tarifa
-     * estimada calculada
-     * a partir de la tarifa del evento y los recargos/descuentos del formulario
-     * dinámico.
-     */
-    @Transactional
-    public AccountPayEntity inicializarCuentaConTarifaFormulario(
-            ParticipantsEntity participante,
-            MonedasEnum moneda,
-            List<PricingRuleDTO> reglasFormulario) {
-        BigDecimal tarifaFinal = calcularTarifaEstimada(participante, moneda, reglasFormulario);
-
-        AccountPayEntity cuenta = accountPayRepository.findByParticipanteId(participante.getId())
-                .orElseGet(() -> {
-                    AccountPayEntity nueva = new AccountPayEntity();
-                    nueva.setParticipante(participante);
-                    return nueva;
-                });
-
-        cuenta.setTarifaEstimada(tarifaFinal);
-        cuenta.setTarifaCongelada(tarifaFinal);
-        cuenta.setCodigoMoneda(moneda);
-        if (cuenta.getTotalAbonado() == null) {
-            cuenta.setTotalAbonado(BigDecimal.ZERO);
-        }
-        cuenta.setEstado(EstadoPagoEnum.PENDIENTE);
-
-        return accountPayRepository.save(cuenta);
-    }
-
     @Transactional
     public AbonoResponseDTO registrarNuevoAbono(AbonoRequestDTO dto) {
         AccountPayEntity cuenta = resolverCuenta(dto);
 
+        if (cuenta.getEstado() == EstadoPagoEnum.EXONERADO) {
+            throw new BadRequestException("No se pueden registrar abonos en una cuenta EXONERADA.");
+        }
+        if (cuenta.getEstado() == EstadoPagoEnum.COMPLETADO) {
+            throw new BadRequestException("La cuenta de pago ya se encuentra COMPLETADA.");
+        }
+
         BigDecimal totalAbonado = cuenta.getTotalAbonado() != null ? cuenta.getTotalAbonado() : BigDecimal.ZERO;
         boolean esPrimerAbono = totalAbonado.compareTo(BigDecimal.ZERO) == 0;
-        MonedasEnum monedaEnviada = parsearMoneda(dto.tipoMoneda());
+        MonedasEnum monedaEnviada = dto.tipoMoneda();
+        if (monedaEnviada == null) {
+            throw new BadRequestException("La moneda es obligatoria");
+        }
 
         if (esPrimerAbono) {
             TarifaConfigEntity tarifaAplicable = null;
@@ -303,8 +238,11 @@ public class PayService {
 
         BigDecimal nuevoTotal = totalAbonado.add(dto.montoIngresado());
 
-        // Regla estricta: No se permite ingresar un monto mayor al que debe pagar
-        if (tarifaObjetivo.compareTo(BigDecimal.ZERO) > 0 && nuevoTotal.compareTo(tarifaObjetivo) > 0) {
+        // Regla estricta: tarifa válida (> 0) y no se permite ingresar un monto mayor al saldo permitido
+        if (tarifaObjetivo.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new UnprocessableEntityException("La cuenta no tiene una tarifa válida mayor a cero para registrar abonos.");
+        }
+        if (nuevoTotal.compareTo(tarifaObjetivo) > 0) {
             throw new UnprocessableEntityException("El abono excede el saldo permitido para la tarifa congelada");
         }
 
@@ -366,13 +304,7 @@ public class PayService {
             }
         }
 
-        try {
-            accountPayRepository.save(cuenta);
-        } catch (OptimisticLockingFailureException e) {
-            throw new BadRequestException(
-                    "El pago no pudo procesarse porque otro pago fue registrado al mismo tiempo. " +
-                            "Por favor, recarga y vuelve a intentarlo.");
-        }
+        accountPayRepository.save(cuenta);
 
         if (participante != null && evento != null) {
             applicationEventPublisher.publishEvent(
@@ -383,16 +315,16 @@ public class PayService {
                             evento.getId(),
                             evento.getTenantId()));
         }
-        if (evento != null && reportesService != null) {
-            reportesService.invalidarCacheEvento(evento.getId());
+        if (evento != null) {
+            invalidarCacheEventoDespuesDeCommit(evento.getId());
         }
 
         double porcentaje = tarifaCongelada.compareTo(BigDecimal.ZERO) > 0
                 ? nuevoTotal.divide(tarifaCongelada, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100))
                         .doubleValue()
                 : 0.0;
-        String estadoName = cuenta.getEstado() != null ? cuenta.getEstado().name() : EstadoPagoEnum.PENDIENTE.name();
-        return new AbonoResponseDTO(estadoName, cuenta.getTotalAbonado(), cuenta.getTarifaCongelada(), porcentaje);
+        EstadoPagoEnum estadoFinal = cuenta.getEstado() != null ? cuenta.getEstado() : EstadoPagoEnum.PENDIENTE;
+        return new AbonoResponseDTO(estadoFinal, cuenta.getTotalAbonado(), cuenta.getTarifaCongelada(), porcentaje);
     }
 
     @Transactional
@@ -400,27 +332,38 @@ public class PayService {
         TransaccionEntity transaccion = transaccionRepository.findById(transaccionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Transacción no encontrada para el ID: " + transaccionId));
 
+        // Bloquear siempre AccountPayEntity primero (mismo orden que registrarNuevoAbono para evitar deadlocks)
+        AccountPayEntity cuenta = transaccion.getAccountPay();
+        if (cuenta != null && cuenta.getId() != null) {
+            cuenta = accountPayRepository.findByIdForUpdate(cuenta.getId()).orElse(cuenta);
+        }
+
+        // Bloquear y revalidar la transacción bajo PESSIMISTIC_WRITE para evitar doble anulación concurrente
+        transaccion = transaccionRepository.findByIdForUpdate(transaccionId).orElse(transaccion);
         if (transaccion.getEstado() == EstadoTransaccionEnum.ANULADA) {
             throw new BadRequestException("La transacción ya se encuentra anulada.");
         }
 
         transaccion.setEstado(EstadoTransaccionEnum.ANULADA);
         String notaPrevia = transaccion.getNotas();
-        String nuevaNota = "ANULADA: " + dto.motivo() + (notaPrevia != null && !notaPrevia.isBlank() ? " | " + notaPrevia : "");
+        String nuevaNota = "ANULADA: " + dto.motivo()
+                + (notaPrevia != null && !notaPrevia.isBlank() ? " | " + notaPrevia : "");
         transaccion.setNotas(nuevaNota);
         transaccion = transaccionRepository.save(transaccion);
 
-        AccountPayEntity cuenta = transaccion.getAccountPay();
         if (cuenta != null) {
-            if (cuenta.getId() != null) {
-                cuenta = accountPayRepository.findByIdForUpdate(cuenta.getId()).orElse(cuenta);
-            }
             List<TransaccionEntity> transaccionesActivas = transaccionRepository
                     .findByAccountPayIdAndEstado(cuenta.getId(), EstadoTransaccionEnum.ACTIVA);
 
             BigDecimal nuevoTotal = transaccionesActivas.stream()
-                    .map(TransaccionEntity::getMonto)
+                    .map(t -> {
+                        BigDecimal monto = t.getMonto() != null ? t.getMonto() : BigDecimal.ZERO;
+                        return t.getTipo() == TipoTransaccionEnum.DEVOLUCION ? monto.negate() : monto;
+                    })
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (nuevoTotal.compareTo(BigDecimal.ZERO) < 0) {
+                nuevoTotal = BigDecimal.ZERO;
+            }
 
             cuenta.setTotalAbonado(nuevoTotal);
 
@@ -460,8 +403,8 @@ public class PayService {
                 participantRepository.save(participante);
             }
 
-            if (evento != null && reportesService != null) {
-                reportesService.invalidarCacheEvento(evento.getId());
+            if (evento != null) {
+                invalidarCacheEventoDespuesDeCommit(evento.getId());
             }
         }
 
@@ -475,16 +418,27 @@ public class PayService {
                         "Cuenta de pago no encontrada para el ID: " + dto.cuentaId()));
     }
 
-    private MonedasEnum parsearMoneda(String tipoMoneda) {
+    private void invalidarCacheEventoDespuesDeCommit(UUID eventoId) {
+        if (eventoId == null || reportesService == null) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    ejecutarInvalidacionCache(eventoId);
+                }
+            });
+        } else {
+            ejecutarInvalidacionCache(eventoId);
+        }
+    }
+
+    private void ejecutarInvalidacionCache(UUID eventoId) {
         try {
-            return MonedasEnum.valueOf(tipoMoneda);
-        } catch (IllegalArgumentException | NullPointerException e) {
-            String monedasValidas = Arrays.stream(MonedasEnum.values())
-                    .map(MonedasEnum::name)
-                    .collect(Collectors.joining(", "));
-            throw new BadRequestException(
-                    "Tipo de moneda inválido: '" + tipoMoneda + "'. " +
-                            "Monedas aceptadas: " + monedasValidas);
+            reportesService.invalidarCacheEvento(eventoId);
+        } catch (Exception ex) {
+            log.warn("Error invalidando caché de reportes tras commit para evento {}: {}", eventoId, ex.getMessage(), ex);
         }
     }
 
@@ -668,44 +622,47 @@ public class PayService {
         LocalDateTime inicio = fechaDesde != null ? fechaDesde.atStartOfDay() : null;
         LocalDateTime fin = fechaHasta != null ? fechaHasta.atTime(LocalTime.MAX) : null;
 
-        List<TransaccionEntity> transacciones = transaccionRepository.buscarTodosMovimientos(
-                canalPagoId, tipoCanalStr, estadoStr, inicio, fin, normalizedSearch);
-
         StringBuilder sb = new StringBuilder();
         sb.append('\uFEFF');
         sb.append("\"Fecha Registro\",\"Participante\",\"Documento\",\"Método de Pago\",\"Canal / Banco\",\"Nro. Operación\",\"Moneda\",\"Monto\",\"Tipo\",\"Estado\",\"Notas\"\n");
 
         DateTimeFormatter dtf = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+        final int pageSize = 500;
+        int page = 0;
+        Page<MovimientoArqueoProjection> pagina;
 
-        for (TransaccionEntity t : transacciones) {
-            String fecha = t.getFechaRegistro() != null ? t.getFechaRegistro().format(dtf) : "";
-            String participante = (t.getAccountPay() != null && t.getAccountPay().getParticipante() != null && t.getAccountPay().getParticipante().getNombreCompleto() != null)
-                    ? t.getAccountPay().getParticipante().getNombreCompleto()
-                    : "";
-            String documento = (t.getAccountPay() != null && t.getAccountPay().getParticipante() != null && t.getAccountPay().getParticipante().getNroDocumento() != null)
-                    ? t.getAccountPay().getParticipante().getNroDocumento()
-                    : "";
-            String metodo = t.getMetodoPago() != null ? t.getMetodoPago().name() : "";
-            String canalBanco = t.getCanalPago() != null ? t.getCanalPago().getNombre() : (t.getEntidadFinanciera() != null ? t.getEntidadFinanciera() : "");
-            String nroOperacion = t.getNumeroOperacion() != null ? t.getNumeroOperacion() : "";
-            String moneda = t.getCodigoMoneda() != null ? t.getCodigoMoneda() : "";
-            String monto = t.getMonto() != null ? t.getMonto().setScale(2, RoundingMode.HALF_UP).toString() : "0.00";
-            String tipo = t.getTipo() != null ? t.getTipo().name() : "";
-            String estadoTrans = t.getEstado() != null ? t.getEstado().name() : "";
-            String notas = t.getNotas() != null ? t.getNotas() : "";
+        do {
+            pagina = transaccionRepository.buscarMovimientosProyeccion(
+                    canalPagoId, tipoCanalStr, estadoStr, inicio, fin, normalizedSearch,
+                    PageRequest.of(page, pageSize));
 
-            sb.append(escapeCsv(fecha)).append(',')
-              .append(escapeCsv(participante)).append(',')
-              .append(escapeCsv(documento)).append(',')
-              .append(escapeCsv(metodo)).append(',')
-              .append(escapeCsv(canalBanco)).append(',')
-              .append(escapeCsv(nroOperacion)).append(',')
-              .append(escapeCsv(moneda)).append(',')
-              .append(escapeCsv(monto)).append(',')
-              .append(escapeCsv(tipo)).append(',')
-              .append(escapeCsv(estadoTrans)).append(',')
-              .append(escapeCsv(notas)).append('\n');
-        }
+            for (MovimientoArqueoProjection m : pagina.getContent()) {
+                String fecha = m.getFechaRegistro() != null ? m.getFechaRegistro().format(dtf) : "";
+                String participante = m.getParticipanteNombreCompleto() != null ? m.getParticipanteNombreCompleto() : "";
+                String documento = m.getParticipanteDocumento() != null ? m.getParticipanteDocumento() : "";
+                String metodo = m.getMetodoPago() != null ? m.getMetodoPago().name() : "";
+                String canalBanco = m.getNombreCanalPago() != null ? m.getNombreCanalPago() : "";
+                String nroOperacion = m.getNumeroOperacion() != null ? m.getNumeroOperacion() : "";
+                String moneda = m.getCodigoMoneda() != null ? m.getCodigoMoneda() : "";
+                String monto = m.getMonto() != null ? m.getMonto().setScale(2, RoundingMode.HALF_UP).toString() : "0.00";
+                String tipo = m.getTipo() != null ? m.getTipo().name() : "";
+                String estadoTrans = m.getEstado() != null ? m.getEstado().name() : "";
+                String notas = m.getNotas() != null ? m.getNotas() : "";
+
+                sb.append(escapeCsv(fecha)).append(',')
+                  .append(escapeCsv(participante)).append(',')
+                  .append(escapeCsv(documento)).append(',')
+                  .append(escapeCsv(metodo)).append(',')
+                  .append(escapeCsv(canalBanco)).append(',')
+                  .append(escapeCsv(nroOperacion)).append(',')
+                  .append(escapeCsv(moneda)).append(',')
+                  .append(escapeCsv(monto)).append(',')
+                  .append(escapeCsv(tipo)).append(',')
+                  .append(escapeCsv(estadoTrans)).append(',')
+                  .append(escapeCsv(notas)).append('\n');
+            }
+            page++;
+        } while (pagina.hasNext());
 
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }

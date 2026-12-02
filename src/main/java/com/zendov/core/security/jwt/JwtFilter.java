@@ -31,6 +31,10 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 public class JwtFilter extends OncePerRequestFilter {
 
+    public static final String ATTR_AUTH_SOURCE = "zendov.auth.source";
+    public static final String AUTH_SOURCE_BEARER = "BEARER";
+    public static final String AUTH_SOURCE_COOKIE = "COOKIE";
+
     @Autowired
     private JwtUtil jwtUtil;
 
@@ -47,15 +51,22 @@ public class JwtFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
         String token = null;
+        String authSource = null;
         String encabezadoAutorizacion = request.getHeader("Authorization");
 
         if (encabezadoAutorizacion != null && encabezadoAutorizacion.startsWith("Bearer ")) {
             token = encabezadoAutorizacion.substring(7).trim();
+            if (!token.isBlank()) {
+                authSource = AUTH_SOURCE_BEARER;
+            }
         } else if (request.getCookies() != null) {
             String resolvedCookieName = (cookieName != null && !cookieName.isBlank()) ? cookieName : "zendov_token";
             for (jakarta.servlet.http.Cookie cookie : request.getCookies()) {
                 if (resolvedCookieName.equals(cookie.getName())) {
                     token = cookie.getValue();
+                    if (token != null && !token.isBlank()) {
+                        authSource = AUTH_SOURCE_COOKIE;
+                    }
                     break;
                 }
             }
@@ -64,6 +75,10 @@ public class JwtFilter extends OncePerRequestFilter {
         if (token == null || token.isBlank()) {
             filterChain.doFilter(request, response);
             return;
+        }
+
+        if (authSource != null) {
+            request.setAttribute(ATTR_AUTH_SOURCE, authSource);
         }
 
         try {

@@ -95,30 +95,6 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND codigo_viaje IN (:codigos)", nativeQuery = true)
     List<ParticipantsEntity> findByCodigoViajeIn(@Param("codigos") Collection<String> codigos);
 
-    // ── Para sin-grupo: trae solo las relaciones necesarias (pago + grupo es null)
-    // ──
-    @Query("""
-            SELECT p FROM ParticipantsEntity p
-            LEFT JOIN FETCH p.travelInformation
-            LEFT JOIN FETCH p.accountPay
-            LEFT JOIN FETCH p.habitacion h
-            LEFT JOIN FETCH h.hotel
-            WHERE p.grupo IS NULL
-            """)
-    List<ParticipantsEntity> findByGrupoIsNullWithRelations();
-
-    // ── Para sin-habitación: trae relaciones necesarias (pago + habitacion es
-    // null) ──
-    @Query("""
-            SELECT p FROM ParticipantsEntity p
-            LEFT JOIN FETCH p.travelInformation
-            LEFT JOIN FETCH p.accountPay
-            LEFT JOIN FETCH p.grupo g
-            LEFT JOIN FETCH g.maestro
-            WHERE p.habitacion IS NULL
-            """)
-    List<ParticipantsEntity> findByHabitacionIsNullWithRelations();
-
     @Query("""
             SELECT p FROM ParticipantsEntity p
             LEFT JOIN FETCH p.travelInformation
@@ -146,12 +122,6 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
             countQuery = "SELECT count(p) FROM ParticipantsEntity p")
     Page<ParticipantsEntity> findAllWithTravelInformation(Pageable pageable);
 
-    @Query("""
-            SELECT p FROM ParticipantsEntity p
-            LEFT JOIN FETCH p.travelInformation
-            """)
-    List<ParticipantsEntity> findAllWithTravelInformation();
-
     @Query(value = "SELECT EXISTS(SELECT 1 FROM participantes WHERE deleted_at IS NULL AND respuestas_dinamicas ->> 'nroDocumento' = :nroDocumento)", nativeQuery = true)
     boolean existsByNroDocumento(@Param("nroDocumento") String nroDocumento);
 
@@ -169,17 +139,6 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
 
     @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
     Optional<ParticipantsEntity> findByCodigoViaje(@Param("codigoViaje") String codigoViaje);
-
-    List<ParticipantsEntity> findByEstadoGeneral(EstadoGeneralEnum estadoGeneral);
-
-    @EntityGraph(attributePaths = "grupo")
-    List<ParticipantsEntity> findByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum estadoGeneral);
-
-    @EntityGraph(attributePaths = "grupo")
-    List<ParticipantsEntity> findByEstadoGeneralOrderByCreatedAtAsc(EstadoGeneralEnum estadoGeneral, Pageable pageable);
-
-    @EntityGraph(attributePaths = "grupo")
-    List<ParticipantsEntity> findByEstadoGeneralAndGrupoIdInOrderByCreatedAtAsc(EstadoGeneralEnum estadoGeneral, Collection<UUID> grupoIds, Pageable pageable);
 
     @EntityGraph(attributePaths = {"travelInformation", "accountPay"})
     List<ParticipantsEntity> findByGrupoIsNull();
@@ -208,35 +167,29 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     @Query("SELECT p.habitacion.id, COUNT(p) FROM ParticipantsEntity p WHERE p.habitacion IS NOT NULL GROUP BY p.habitacion.id")
     List<Object[]> countParticipantesPorHabitacion();
 
-    @Query(value = "SELECT p FROM ParticipantsEntity p WHERE p.deletedAt IS NULL ORDER BY p.createdAt ASC")
-    List<ParticipantsEntity> findAllActiveOrderByCreatedAtAsc();
-
     @Query("""
             SELECT p FROM ParticipantsEntity p
             LEFT JOIN AccountPayEntity a ON a.participante.id = p.id
             WHERE p.deletedAt IS NULL
-               AND (a.id IS NULL OR a.totalAbonado IS NULL OR a.totalAbonado = 0)
-            ORDER BY p.createdAt ASC
+              AND (a.id IS NULL OR a.totalAbonado IS NULL OR a.totalAbonado = 0)
+              AND (:lastId IS NULL OR p.id > :lastId)
+            ORDER BY p.id ASC
             """)
-    List<ParticipantsEntity> findActivePendingSync();
+    List<ParticipantsEntity> findActivePendingSyncKeyset(
+            @Param("lastId") UUID lastId,
+            Pageable pageable);
 
-    @Query(value = "SELECT p FROM ParticipantsEntity p WHERE p.deletedAt IS NULL ORDER BY p.createdAt ASC",
-           countQuery = "SELECT COUNT(p) FROM ParticipantsEntity p WHERE p.deletedAt IS NULL")
-    Page<ParticipantsEntity> findAllActiveOrderByCreatedAtAsc(Pageable pageable);
-
-    List<ParticipantsEntity> findByCategoriaTarifaIgnoreCaseAndDeletedAtIsNull(String categoriaTarifa);
-
-    @org.springframework.data.jpa.repository.Modifying
-    @Query(value = """
-            UPDATE participantes
-            SET codigo_viaje = :codigoViaje
-            WHERE id = :participanteId
-              AND (codigo_viaje IS NULL OR TRIM(codigo_viaje) = '')
-            """, nativeQuery = true)
-    int asignarCodigoViajeSiNoExiste(
-            @Param("participanteId") UUID participanteId,
-            @Param("codigoViaje") String codigoViaje
-    );
+    @Query("""
+            SELECT p FROM ParticipantsEntity p
+            WHERE LOWER(p.categoriaTarifa) = LOWER(:categoriaTarifa)
+              AND p.deletedAt IS NULL
+              AND (:lastId IS NULL OR p.id > :lastId)
+            ORDER BY p.id ASC
+            """)
+    List<ParticipantsEntity> findByCategoriaTarifaKeyset(
+            @Param("categoriaTarifa") String categoriaTarifa,
+            @Param("lastId") UUID lastId,
+            Pageable pageable);
 
     @org.springframework.data.jpa.repository.Modifying
     @Query(value = """

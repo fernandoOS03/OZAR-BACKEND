@@ -48,6 +48,16 @@ class UserSessionServiceTest {
     }
 
     @Test
+    @DisplayName("isTokenVersionValid retorna false cuando el claim tv es 0 o menor que la versión activa")
+    void testZeroTokenVersionFailsClosed() {
+        UUID userId = UUID.randomUUID();
+        when(userRepository.findTokenVersionByUserId(userId)).thenReturn(Optional.of(1));
+
+        assertFalse(userSessionService.isTokenVersionValid(userId, 0));
+        assertFalse(userSessionService.isTokenVersionValid(userId, -1));
+    }
+
+    @Test
     @DisplayName("Token legado sin claim 'tv' (null) es válido con versión 1 pero inválido si la versión subió a 2")
     void testLegacyTokenWithoutTvClaim() {
         UUID userId = UUID.randomUUID();
@@ -84,6 +94,24 @@ class UserSessionServiceTest {
     @DisplayName("isTokenVersionValid retorna false con userId nulo")
     void testNullUserIdReturnsFalse() {
         assertFalse(userSessionService.isTokenVersionValid(null, 1));
+    }
+
+    @Test
+    @DisplayName("S-03: isTokenVersionValid retorna false cuando el usuario no existe o está inactivo (Optional.empty -> -1)")
+    void testInactiveOrMissingUserReturnsFalse() {
+        UUID userId = UUID.randomUUID();
+        when(userRepository.findTokenVersionByUserId(userId)).thenReturn(Optional.empty());
+
+        assertFalse(userSessionService.isTokenVersionValid(userId, 1));
+        assertFalse(userSessionService.isTokenVersionValid(userId, null));
+        verify(userRepository, times(1)).findTokenVersionByUserId(userId);
+
+        // Si luego se reactiva con tokenVersion = 2, el token antiguo (tv=1) sigue siendo inválido tras invalidate
+        userSessionService.invalidate(userId);
+        when(userRepository.findTokenVersionByUserId(userId)).thenReturn(Optional.of(2));
+
+        assertFalse(userSessionService.isTokenVersionValid(userId, 1));
+        assertTrue(userSessionService.isTokenVersionValid(userId, 2));
     }
 
     @Test

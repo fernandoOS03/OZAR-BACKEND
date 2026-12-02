@@ -17,6 +17,9 @@ import com.zendov.modulos.scanner.entities.EscaneoEntity;
 @Repository
 public interface EscaneoRepository extends JpaRepository<EscaneoEntity, UUID> {
 
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext(COALESCE(current_schema(), 'public') || ':escaneo:' || :clave))) AS lock_acquired", nativeQuery = true)
+    Integer adquirirLockEscaneo(@Param("clave") String clave);
+
     @Query("SELECT e FROM EscaneoEntity e " +
             "WHERE e.participante.id = :participanteId AND e.beneficio.id = :beneficioId")
     Optional<EscaneoEntity> findByParticipanteIdAndBeneficioId(
@@ -34,39 +37,6 @@ public interface EscaneoRepository extends JpaRepository<EscaneoEntity, UUID> {
             "LEFT JOIN FETCH e.staff s " +
             "WHERE e.participante.id IN (:participanteIds)")
     List<EscaneoEntity> findAllByParticipanteIdIn(@Param("participanteIds") Collection<UUID> participanteIds);
-
-    @Query(value = """
-                SELECT
-                    p.id AS participanteId,
-                    TRIM(CONCAT(
-                        COALESCE(p.respuestas_dinamicas->>'nombres', p.respuestas_dinamicas->>'nombre_s', p.respuestas_dinamicas->>'nombre', ''),
-                        ' ',
-                        COALESCE(p.respuestas_dinamicas->>'apellidos', p.respuestas_dinamicas->>'apellido', '')
-                    )) AS nombreCompleto,
-                    COALESCE(p.respuestas_dinamicas->>'nroDocumento', p.respuestas_dinamicas->>'nro_documento', p.respuestas_dinamicas->>'dni', p.respuestas_dinamicas->>'documento') AS documento,
-                    COALESCE(p.respuestas_dinamicas->>'email', p.respuestas_dinamicas->>'correo', p.respuestas_dinamicas->>'correo_electronico') AS correo,
-                    COUNT(e.id) > 0 AS tieneEscaneo,
-                    MAX(e.fecha_escaneo) AS fechaEscaneo,
-                    FALSE AS eliminado
-                FROM participantes p
-                LEFT JOIN escaneos e
-                    ON e.participante_id = p.id
-                    AND e.estado = true
-                    AND EXISTS (
-                        SELECT 1
-                        FROM beneficios b
-                        WHERE b.id = e.beneficio_id
-                          AND b.estado = true
-                    )
-                WHERE p.deleted_at IS NULL
-                    AND p.estado_general IN ('CONFIRMADO', 'COMPLETADO')
-                GROUP BY
-                    p.id,
-                    p.respuestas_dinamicas,
-                    p.created_at
-                ORDER BY p.created_at ASC, p.id ASC
-            """, nativeQuery = true)
-    List<SyncParticipanteProjection> findSyncParticipantes();
 
     @Query(value = """
                 SELECT

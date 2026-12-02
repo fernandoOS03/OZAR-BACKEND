@@ -110,6 +110,9 @@ public class EscaneoService {
             throw new ResourceNotFoundException("Participante no encontrado con los criterios proporcionados");
         }
 
+        // Serializar escaneos concurrentes para el mismo (participante, beneficio) evitando violaciones de uq_escaneo_participante_beneficio
+        escaneoRepository.adquirirLockEscaneo(participante.getId() + ":" + beneficio.getId());
+
         Optional<EscaneoEntity> escaneoPrevio = escaneoRepository.findByParticipanteIdAndBeneficioId(
                 participante.getId(), beneficio.getId());
 

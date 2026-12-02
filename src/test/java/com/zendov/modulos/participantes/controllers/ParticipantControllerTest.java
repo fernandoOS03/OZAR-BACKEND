@@ -2,16 +2,19 @@ package com.zendov.modulos.participantes.controllers;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zendov.core.exceptions.GlobalExceptionHandler;
+import com.zendov.core.exceptions.RateLimitExceededException;
+import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.core.security.RateLimitingService;
 import com.zendov.modulos.participantes.dtos.EvaluacionEstadoResponseDTO;
 import com.zendov.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.zendov.modulos.participantes.dtos.ParticipanteResponseDTO;
 import com.zendov.modulos.participantes.services.ParticipantService;
 import com.zendov.shared.enums.EstadoGeneralEnum;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
@@ -26,6 +29,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -38,17 +43,26 @@ class ParticipantControllerTest {
     @Mock
     private ParticipantService service;
 
-    @InjectMocks
+    @Mock
+    private RateLimitingService rateLimitingService;
+
     private ParticipantController controller;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
     void setUp() {
+        TenantContext.clear();
+        controller = new ParticipantController(service, rateLimitingService);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
                 .build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
     }
 
     @Test
@@ -108,5 +122,45 @@ class ParticipantControllerTest {
         mockMvc.perform(post("/api/v1/participantes/{id}/evaluar-estado", id))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.estadoGeneral").value("CONFIRMADO"));
+    }
+
+    @Test
+    @DisplayName("S-02: POST /api/v1/participantes aplica rate limiting por IP (10/min) y tenant (60/min)")
+    void registrarParticipante_aplicaRateLimitingDualIpYTenant() throws Exception {
+        TenantContext.setCurrentTenant("evt_rate_test");
+        when(rateLimitingService.resolveClientIp(any())).thenReturn("192.168.1.50");
+        UUID id = UUID.randomUUID();
+        ParticipanteRegistroDTO validDto = new ParticipanteRegistroDTO(Map.of("nombres", "Ana"), null, false);
+        when(service.registrarParticipante(any())).thenReturn(
+                new ParticipanteResponseDTO(id, "Ana", "Gomez", "71234567", null, null, "XYZ12345",
+                        "PENDIENTE", "PENDIENTE", "PENDIENTE", "PENDIENTE", EstadoGeneralEnum.INSCRITO.name(), null, Map.of()));
+
+        mockMvc.perform(post("/api/v1/participantes")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(validDto)))
+                .andExpect(status().isCreated());
+
+        verify(rateLimitingService).checkAllowed("participantes:register:ip:192.168.1.50", 10);
+        verify(rateLimitingService).checkAllowed("participantes:register:tenant:evt_rate_test", 60);
+    }
+
+    @Test
+    @DisplayName("S-02: POST /api/v1/participantes retorna 429 Too Many Requests con Retry-After cuando excede el límite")
+    void registrarParticipante_excedeRateLimit_retorna429() throws Exception {
+        TenantContext.setCurrentTenant("evt_rate_test");
+        when(rateLimitingService.resolveClientIp(any())).thenReturn("203.0.113.10");
+        doThrow(new RateLimitExceededException("Demasiados intentos", 35))
+                .when(rateLimitingService).checkAllowed(eq("participantes:register:ip:203.0.113.10"), anyInt());
+
+        ParticipanteRegistroDTO validDto = new ParticipanteRegistroDTO(Map.of("nombres", "Ana"), null, false);
+
+        mockMvc.perform(post("/api/v1/participantes")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(validDto)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "35"))
+                .andExpect(jsonPath("$.status").value(429));
+
+        verify(service, never()).registrarParticipante(any());
     }
 }

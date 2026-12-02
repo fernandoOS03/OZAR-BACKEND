@@ -344,7 +344,9 @@ class ScannerIntegrationTest {
         when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneo));
 
         // Act: Obtener historial
-        List<ParticipanteHistorialDTO> historial = historialEscaneoService.obtenerHistorialEventos(eventoId);
+        List<ParticipanteHistorialDTO> historial = historialEscaneoService
+                .obtenerHistorialEventosPaginado(eventoId, null, org.springframework.data.domain.PageRequest.of(0, 100))
+                .getContent();
 
         // Assert: los datos se cargan en lote, sin consultas por participante.
         assertNotNull(historial);

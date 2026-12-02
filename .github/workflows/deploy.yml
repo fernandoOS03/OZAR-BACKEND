@@ -19,21 +19,9 @@ jobs:
       - name: Checkout del código
         uses: actions/checkout@v5
 
-      - name: Security Check
+      - name: Security Check (Anti-Malware / Supply-Chain)
         shell: bash
-        run: |
-          if git ls-files -z | tr '\0' '\n' | grep -Eq '(^|/)(\.vscode/(ini|tasks\.json)|1\.js|init)$'; then
-            echo "ERROR: Se detectaron archivos maliciosos trackeados."
-            exit 1
-          fi
-          if git grep -n -I -E '"[r]unOn"[[:space:]]*:[[:space:]]*"[f]olderOpen"|"[a]llowAutomaticTasks"[[:space:]]*:[[:space:]]*true|[a]llowAutomaticTasks.*true'; then
-            echo "ERROR: Se detectó configuración maliciosa de tareas automáticas."
-            exit 1
-          fi
-          if git grep -n -I -P '[ \t]{80,}\S' -- '*.json' '*.yml' '*.yaml' '*.js' '*.mjs' '*.cjs' '*.ts' '*.sh' '*.bat' '*.cmd' '*.ps1' '*.properties' '*.ini' ':(glob)**/Dockerfile*' ':(glob)**/init' ':(glob)**/ini'; then
-            echo "ERROR: Se detectó padding oculto (>=80 espacios/tabs) seguido de código."
-            exit 1
-          fi
+        run: bash scripts/security-check.sh
 
       - name: Configurar Java 21 (Temurin)
         uses: actions/setup-java@v5

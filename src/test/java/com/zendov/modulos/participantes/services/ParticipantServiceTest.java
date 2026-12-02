@@ -13,6 +13,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -20,24 +21,33 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantMigrationService;
+import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
+import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.formularios.entities.FormularioCampoEntity;
 import com.zendov.modulos.formularios.enums.TipoCampoEnum;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
 import com.zendov.modulos.pagos.entities.AccountPayEntity;
+import com.zendov.modulos.pagos.repositories.AccountPayRepository;
 import com.zendov.modulos.participantes.dtos.ParticipanteAdminDTO;
+import com.zendov.modulos.participantes.dtos.ParticipanteRegistroDTO;
+import com.zendov.modulos.participantes.dtos.ParticipanteResponseDTO;
 import com.zendov.modulos.participantes.dtos.ParticipanteSinGrupoDTO;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
+import com.zendov.modulos.reportes.services.ReportesService;
 import com.zendov.modulos.viajes.services.ViajeService;
 import com.zendov.shared.enums.EstadoGeneralEnum;
 import com.zendov.shared.services.CatalogoService;
@@ -65,6 +75,12 @@ class ParticipantServiceTest {
     private CatalogoService catalogoService;
     @Mock
     private TenantMigrationService tenantMigrationService;
+    @Mock
+    private AccountPayRepository accountPayRepository;
+    @Mock
+    private TenantOwnershipGuard tenantOwnershipGuard;
+    @Mock
+    private ReportesService reportesService;
 
     private ParticipantService service;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -80,11 +96,15 @@ class ParticipantServiceTest {
                 formularioCampoRepository,
                 participantStateContextService,
                 catalogoService,
-                tenantMigrationService);
+                tenantMigrationService,
+                accountPayRepository);
     }
 
     @AfterEach
     void clearTenant() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
         TenantContext.clear();
     }
 
@@ -323,5 +343,131 @@ class ParticipantServiceTest {
         when(participantRepository.findAllWithRelations()).thenReturn(lista150);
         List<ParticipanteAdminDTO> acotados = service.listarTodos();
         assertEquals(100, acotados.size());
+    }
+
+    // ==========================================================
+    // S-02: Registro con origenAdmin=true (anti-staff & ownership)
+    // ==========================================================
+
+    @Test
+    @DisplayName("S-02: origenAdmin=true rechaza usuario nulo, staff y accesos cross-tenant")
+    void registrarParticipante_origenAdmin_validaStaffYOwnership() throws Exception {
+        FormularioCampoEntity nombresCampo = campo("nombres", TipoCampoEnum.TEXT, true, null, null);
+        when(formularioCampoRepository.findAllByOrderByOrdenAsc()).thenReturn(List.of(nombresCampo));
+        ReflectionTestUtils.setField(service, "tenantOwnershipGuard", tenantOwnershipGuard);
+
+        ParticipanteRegistroDTO dto = new ParticipanteRegistroDTO(Map.of("nombres", "Ana"), null, true);
+
+        // 1. Usuario nulo
+        when(securityHelper.getCurrentUser()).thenReturn(null);
+        assertThrows(BadRequestException.class, () -> service.registrarParticipante(dto));
+
+        // 2. Token STAFF rechazado con AccessDeniedException
+        CustomUserDetails staffUser = new CustomUserDetails(
+                UUID.randomUUID(), "47891234", CustomUserDetails.TOKEN_TYPE_STAFF, UUID.randomUUID(), "evt_a");
+        when(securityHelper.getCurrentUser()).thenReturn(staffUser);
+        assertThrows(AccessDeniedException.class, () -> service.registrarParticipante(dto));
+
+        // 3. Usuario regular sin tenant activo rechazado
+        CustomUserDetails regularUser = new CustomUserDetails(
+                UUID.randomUUID(), "owner@zendov.com", CustomUserDetails.TOKEN_TYPE_USER);
+        when(securityHelper.getCurrentUser()).thenReturn(regularUser);
+        TenantContext.setCurrentTenant(TenantContext.DEFAULT_TENANT);
+        assertThrows(BadRequestException.class, () -> service.registrarParticipante(dto));
+
+        // 4. Usuario regular en tenant ajeno rechazado por assertOwnership
+        TenantContext.setCurrentTenant("evt_ajeno");
+        doThrow(new AccessDeniedException("Tenant inválido o no autorizado"))
+                .when(tenantOwnershipGuard).assertCurrentUserOwnsTenant("evt_ajeno");
+        assertThrows(AccessDeniedException.class, () -> service.registrarParticipante(dto));
+        verify(participantRepository, never()).saveAndFlush(any());
+
+        // 5. Usuario regular propietario del tenant registra exitosamente
+        TenantContext.setCurrentTenant("evt_propio");
+        EventoEntity eventoPropio = new EventoEntity();
+        eventoPropio.setId(UUID.randomUUID());
+        eventoPropio.setTenantId("evt_propio");
+        when(eventoRepository.findByTenantId("evt_propio")).thenReturn(Optional.of(eventoPropio));
+        when(participantRepository.saveAndFlush(any(ParticipantsEntity.class))).thenAnswer(inv -> {
+            ParticipantsEntity p = inv.getArgument(0);
+            if (p.getId() == null) {
+                p.setId(UUID.randomUUID());
+            }
+            return p;
+        });
+
+        ParticipanteResponseDTO res = service.registrarParticipante(dto);
+        assertNotNull(res.id());
+        verify(tenantOwnershipGuard).assertCurrentUserOwnsTenant("evt_propio");
+    }
+
+    // ==========================================================
+    // A-06: Lock pesimista en eliminarParticipante e invalidación AFTER_COMMIT
+    // ==========================================================
+
+    @Test
+    @DisplayName("A-06: eliminarParticipante adquiere lock de cuenta primero e invalida caché en AFTER_COMMIT")
+    void eliminarParticipante_lockCuentaPrimeroYCacheAfterCommit() {
+        ReflectionTestUtils.setField(service, "reportesService", reportesService);
+        TenantContext.setCurrentTenant("evt_a06");
+        UUID eventoId = UUID.randomUUID();
+        EventoEntity evento = new EventoEntity();
+        evento.setId(eventoId);
+        evento.setTenantId("evt_a06");
+        when(eventoRepository.findByTenantId("evt_a06")).thenReturn(Optional.of(evento));
+
+        UUID partIdConAbono = UUID.randomUUID();
+        AccountPayEntity lockedWithBalance = new AccountPayEntity();
+        lockedWithBalance.setTotalAbonado(new BigDecimal("100.00"));
+        when(accountPayRepository.findByParticipanteIdForUpdate(partIdConAbono)).thenReturn(Optional.of(lockedWithBalance));
+        ParticipantsEntity partConAbono = new ParticipantsEntity();
+        partConAbono.setId(partIdConAbono);
+        when(participantRepository.findById(partIdConAbono)).thenReturn(Optional.of(partConAbono));
+
+        assertThrows(BadRequestException.class, () -> service.eliminarParticipante(partIdConAbono));
+        InOrder inOrder = inOrder(accountPayRepository, participantRepository);
+        inOrder.verify(accountPayRepository).findByParticipanteIdForUpdate(partIdConAbono);
+        inOrder.verify(participantRepository).findById(partIdConAbono);
+
+        UUID partIdLimpio = UUID.randomUUID();
+        AccountPayEntity lockedZero = new AccountPayEntity();
+        lockedZero.setTotalAbonado(BigDecimal.ZERO);
+        when(accountPayRepository.findByParticipanteIdForUpdate(partIdLimpio)).thenReturn(Optional.of(lockedZero));
+        ParticipantsEntity partLimpio = new ParticipantsEntity();
+        partLimpio.setId(partIdLimpio);
+        when(participantRepository.findById(partIdLimpio)).thenReturn(Optional.of(partLimpio));
+        when(participantRepository.existsAsGroupMaster(partIdLimpio)).thenReturn(false);
+        when(participantRepository.existsWithPaidTransactions(partIdLimpio)).thenReturn(false);
+
+        doThrow(new RuntimeException("Cache eviction error")).when(reportesService).invalidarCacheEvento(eventoId);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.eliminarParticipante(partIdLimpio);
+            verify(reportesService, never()).invalidarCacheEvento(any());
+
+            List<TransactionSynchronization> syncs = TransactionSynchronizationManager.getSynchronizations();
+            assertEquals(1, syncs.size());
+            assertDoesNotThrow(() -> syncs.get(0).afterCommit());
+            verify(reportesService, times(1)).invalidarCacheEvento(eventoId);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("A-06: Constructor legado de 9 argumentos mantiene compatibilidad")
+    void constructorLegado9Args_compatible() {
+        ParticipantService legacy = new ParticipantService(
+                participantRepository,
+                viajeService,
+                securityHelper,
+                applicationEventPublisher,
+                eventoRepository,
+                formularioCampoRepository,
+                participantStateContextService,
+                catalogoService,
+                tenantMigrationService);
+        assertNotNull(legacy);
     }
 }

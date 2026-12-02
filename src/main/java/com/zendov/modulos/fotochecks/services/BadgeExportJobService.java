@@ -1,5 +1,6 @@
 package com.zendov.modulos.fotochecks.services;
 
+import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.modulos.eventos.entities.EventConfiguration;
@@ -7,11 +8,13 @@ import com.zendov.modulos.eventos.repositories.EventConfigurationRepository;
 import com.zendov.modulos.fotochecks.dtos.BadgeConfigDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportJobStatusDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportRequestDTO;
+import com.zendov.modulos.fotochecks.dtos.BadgeExportResult;
 import com.zendov.modulos.fotochecks.entities.BadgeExportJobEntity;
 import com.zendov.modulos.fotochecks.enums.BadgeExportJobStatus;
 import com.zendov.modulos.fotochecks.repositories.BadgeExportJobRepository;
 import com.zendov.shared.services.AlmacenamientoService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
@@ -25,10 +28,13 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Slf4j
 @Service
 public class BadgeExportJobService {
+
+    public static final int ASYNC_THRESHOLD = 50;
 
     private final BadgeExportJobRepository jobRepository;
     private final BadgeConfigService configService;
@@ -39,6 +45,8 @@ public class BadgeExportJobService {
     private final BadgeExportHashCalculator hashCalculator;
     private final EventConfigurationRepository eventConfigurationRepository;
     private final TransactionTemplate transactionTemplate;
+    private final TransactionTemplate readOnlyTransactionTemplate;
+    private final ObjectProvider<BadgeExportJobService> selfProvider;
 
     @Autowired
     public BadgeExportJobService(
@@ -50,7 +58,8 @@ public class BadgeExportJobService {
             BadgeExportSseService sseService,
             BadgeExportHashCalculator hashCalculator,
             EventConfigurationRepository eventConfigurationRepository,
-            @Autowired(required = false) PlatformTransactionManager transactionManager
+            @Autowired(required = false) PlatformTransactionManager transactionManager,
+            @Autowired(required = false) ObjectProvider<BadgeExportJobService> selfProvider
     ) {
         this.jobRepository = jobRepository;
         this.configService = configService;
@@ -60,12 +69,81 @@ public class BadgeExportJobService {
         this.sseService = sseService;
         this.hashCalculator = hashCalculator;
         this.eventConfigurationRepository = eventConfigurationRepository;
-        this.transactionTemplate = transactionManager != null ? new TransactionTemplate(transactionManager) : null;
+        if (transactionManager != null) {
+            this.transactionTemplate = new TransactionTemplate(transactionManager);
+            this.readOnlyTransactionTemplate = new TransactionTemplate(transactionManager);
+            this.readOnlyTransactionTemplate.setReadOnly(true);
+        } else {
+            this.transactionTemplate = null;
+            this.readOnlyTransactionTemplate = null;
+        }
+        this.selfProvider = selfProvider;
+    }
+
+    public BadgeExportJobService(
+            BadgeExportJobRepository jobRepository,
+            BadgeConfigService configService,
+            BadgeParticipantQueryService participantQueryService,
+            BadgePdfRendererService pdfRendererService,
+            AlmacenamientoService almacenamientoService,
+            BadgeExportSseService sseService,
+            BadgeExportHashCalculator hashCalculator,
+            EventConfigurationRepository eventConfigurationRepository,
+            PlatformTransactionManager transactionManager
+    ) {
+        this(jobRepository, configService, participantQueryService, pdfRendererService,
+                almacenamientoService, sseService, hashCalculator, eventConfigurationRepository,
+                transactionManager, null);
     }
 
     public record CachedBadgeExport(String hash, String destinationKey, String presignedUrl) {}
 
-    @Transactional(readOnly = true)
+    public BadgeExportResult exportBadges(UUID eventId, BadgeExportRequestDTO request, Boolean forceAsync) {
+        BadgeConfigDTO config = configService.getValidated(eventId);
+        List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants =
+                participantQueryService.findEligible(request, config);
+
+        if (participants.isEmpty()) {
+            throw new BadRequestException(
+                    "No se encontraron participantes registrados para exportar fotochecks.");
+        }
+
+        boolean isAsync = Boolean.TRUE.equals(forceAsync)
+                || participants.size() > ASYNC_THRESHOLD;
+
+        Optional<CachedBadgeExport> cached = findCachedExport(eventId, request, config, participants);
+        if (cached.isPresent()) {
+            log.info("Exportación de fotochecks idéntica encontrada en caché R2 para eventoId={}. Ahorrando 100% renderizado.", eventId);
+            if (isAsync) {
+                BadgeExportJobStatusDTO cachedJob = createCompletedJob(
+                        eventId, participants.size(), cached.get().presignedUrl());
+                return new BadgeExportResult.AsyncJob(cachedJob);
+            }
+            if (almacenamientoService != null) {
+                byte[] cachedPdf = almacenamientoService.descargarObjeto(cached.get().destinationKey());
+                if (cachedPdf != null && cachedPdf.length > 0) {
+                    return new BadgeExportResult.SyncPdf(cachedPdf);
+                }
+            }
+        }
+
+        if (isAsync) {
+            String tenantId = TenantContext.getCurrentTenant();
+            BadgeExportJobStatusDTO job = createJob(eventId, request, participants.size());
+            BadgeExportJobService asyncTarget = selfProvider != null ? selfProvider.getIfAvailable(() -> this) : this;
+            asyncTarget.processExportAsync(job.jobId(), eventId, tenantId, request);
+            return new BadgeExportResult.AsyncJob(job);
+        }
+
+        byte[] pdf = pdfRendererService.render(
+                eventId,
+                config,
+                request.effectivePageConfig(),
+                participants
+        );
+        return new BadgeExportResult.SyncPdf(pdf);
+    }
+
     public Optional<CachedBadgeExport> findCachedExport(
             UUID eventId,
             BadgeExportRequestDTO request,
@@ -88,16 +166,14 @@ public class BadgeExportJobService {
         return Optional.empty();
     }
 
-    @Transactional
     public BadgeExportJobStatusDTO createJob(UUID eventId, BadgeExportRequestDTO request, int totalParticipants) {
         String tenantId = TenantContext.getCurrentTenant();
         UUID jobId = UUID.randomUUID();
         BadgeExportJobEntity job = new BadgeExportJobEntity(jobId, eventId, tenantId, totalParticipants);
-        jobRepository.save(job);
+        executeInTransaction(() -> jobRepository.save(job));
         return toDto(job);
     }
 
-    @Transactional
     public BadgeExportJobStatusDTO createCompletedJob(UUID eventId, int totalParticipants, String downloadUrl) {
         String tenantId = TenantContext.getCurrentTenant();
         UUID jobId = UUID.randomUUID();
@@ -106,7 +182,7 @@ public class BadgeExportJobService {
         job.setProcessedParticipants(totalParticipants);
         job.setDownloadUrl(downloadUrl);
         job.setCompletedAt(Instant.now());
-        jobRepository.save(job);
+        executeInTransaction(() -> jobRepository.save(job));
         return toDto(job);
     }
 
@@ -212,14 +288,19 @@ public class BadgeExportJobService {
             BadgeConfigDTO config,
             List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants
     ) {
-        Instant configUpdatedAt = eventConfigurationRepository.findByEventoId(eventId)
-                .map(EventConfiguration::getUpdatedAt)
-                .map(java.time.OffsetDateTime::toInstant)
-                .orElse(Instant.EPOCH);
-        String effectiveLogoUrl = configService.resolveEffectiveLogoUrl(eventId, config);
-        String eventName = configService.resolveEventName(eventId);
+        record HashMetadata(Instant configUpdatedAt, String effectiveLogoUrl, String eventName) {}
+        HashMetadata metadata = executeInReadOnlyTransaction(() -> {
+            Instant configUpdatedAt = eventConfigurationRepository.findByEventoId(eventId)
+                    .map(EventConfiguration::getUpdatedAt)
+                    .map(java.time.OffsetDateTime::toInstant)
+                    .orElse(Instant.EPOCH);
+            String effectiveLogoUrl = configService.resolveEffectiveLogoUrl(eventId, config);
+            String eventName = configService.resolveEventName(eventId);
+            return new HashMetadata(configUpdatedAt, effectiveLogoUrl, eventName);
+        });
         return hashCalculator.calculateContentHash(
-                eventId, configUpdatedAt, config, effectiveLogoUrl, eventName, request, participants);
+                eventId, metadata.configUpdatedAt(), config,
+                metadata.effectiveLogoUrl(), metadata.eventName(), request, participants);
     }
 
     private void executeInTransaction(Runnable action) {
@@ -228,6 +309,13 @@ public class BadgeExportJobService {
         } else {
             action.run();
         }
+    }
+
+    private <T> T executeInReadOnlyTransaction(Supplier<T> action) {
+        if (readOnlyTransactionTemplate != null) {
+            return readOnlyTransactionTemplate.execute(status -> action.get());
+        }
+        return action.get();
     }
 
     private BadgeExportJobStatusDTO toDto(BadgeExportJobEntity entity) {

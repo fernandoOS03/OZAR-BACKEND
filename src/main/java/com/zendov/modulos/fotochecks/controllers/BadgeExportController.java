@@ -1,12 +1,10 @@
 package com.zendov.modulos.fotochecks.controllers;
 
-import com.zendov.core.exceptions.BadRequestException;
-import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
-import com.zendov.modulos.fotochecks.dtos.BadgeConfigDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportJobStatusDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportRequestDTO;
+import com.zendov.modulos.fotochecks.dtos.BadgeExportResult;
 import com.zendov.modulos.fotochecks.enums.BadgeExportJobStatus;
 import com.zendov.modulos.fotochecks.services.BadgeConfigService;
 import com.zendov.modulos.fotochecks.services.BadgeExportJobService;
@@ -26,9 +24,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
-import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -37,30 +33,27 @@ import java.util.UUID;
 @RequiresModule(ModuloEnum.FOTOCHECKS)
 public class BadgeExportController {
 
-    private static final int ASYNC_THRESHOLD = 50;
-
-    private final BadgeConfigService configService;
-    private final BadgeParticipantQueryService participantQueryService;
-    private final BadgePdfRendererService pdfRendererService;
     private final BadgeExportJobService exportJobService;
     private final TenantOwnershipGuard tenantOwnershipGuard;
-    private final AlmacenamientoService almacenamientoService;
 
     @Autowired
+    public BadgeExportController(
+            BadgeExportJobService exportJobService,
+            TenantOwnershipGuard tenantOwnershipGuard
+    ) {
+        this.exportJobService = exportJobService;
+        this.tenantOwnershipGuard = tenantOwnershipGuard;
+    }
+
     public BadgeExportController(
             BadgeConfigService configService,
             BadgeParticipantQueryService participantQueryService,
             BadgePdfRendererService pdfRendererService,
             BadgeExportJobService exportJobService,
             TenantOwnershipGuard tenantOwnershipGuard,
-            @Autowired(required = false) AlmacenamientoService almacenamientoService
+            AlmacenamientoService almacenamientoService
     ) {
-        this.configService = configService;
-        this.participantQueryService = participantQueryService;
-        this.pdfRendererService = pdfRendererService;
-        this.exportJobService = exportJobService;
-        this.tenantOwnershipGuard = tenantOwnershipGuard;
-        this.almacenamientoService = almacenamientoService;
+        this(exportJobService, tenantOwnershipGuard);
     }
 
     public BadgeExportController(
@@ -70,69 +63,29 @@ public class BadgeExportController {
             BadgeExportJobService exportJobService,
             TenantOwnershipGuard tenantOwnershipGuard
     ) {
-        this(configService, participantQueryService, pdfRendererService, exportJobService, tenantOwnershipGuard, null);
+        this(exportJobService, tenantOwnershipGuard);
     }
 
     @PostMapping(value = "/export", produces = { MediaType.APPLICATION_PDF_VALUE, MediaType.APPLICATION_JSON_VALUE })
-    public ResponseEntity<?> export(
+    public ResponseEntity<Object> export(
             @PathVariable UUID eventId,
             @Valid @RequestBody BadgeExportRequestDTO request,
             @RequestParam(name = "async", required = false) Boolean forceAsync
     ) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventId);
-
-        BadgeConfigDTO config = configService.getValidated(eventId);
-        List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants =
-                participantQueryService.findEligible(request, config);
-
-        if (participants.isEmpty()) {
-            throw new BadRequestException(
-                    "No se encontraron participantes registrados para exportar fotochecks.");
-        }
-
-        boolean isAsync = Boolean.TRUE.equals(forceAsync)
-                || participants.size() > ASYNC_THRESHOLD;
-
-        // Idempotencia / Caché por Hash determinista en Cloudflare R2
-        Optional<BadgeExportJobService.CachedBadgeExport> cached =
-                exportJobService.findCachedExport(eventId, request, config, participants);
-        if (cached.isPresent()) {
-            log.info("Exportación de fotochecks idéntica encontrada en caché R2 para eventoId={}. Ahorrando 100% renderizado.", eventId);
-            if (isAsync) {
-                BadgeExportJobStatusDTO cachedJob = exportJobService.createCompletedJob(
-                        eventId, participants.size(), cached.get().presignedUrl());
-                return ResponseEntity.status(HttpStatus.ACCEPTED).body(cachedJob);
-            }
-            if (almacenamientoService != null) {
-                byte[] cachedPdf = almacenamientoService.descargarObjeto(cached.get().destinationKey());
-                if (cachedPdf != null && cachedPdf.length > 0) {
-                    return ResponseEntity.ok()
+        BadgeExportResult result = exportJobService.exportBadges(eventId, request, forceAsync);
+        return switch (result) {
+            case BadgeExportResult.AsyncJob asyncJob ->
+                    ResponseEntity.status(HttpStatus.ACCEPTED)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .body(asyncJob.job());
+            case BadgeExportResult.SyncPdf syncPdf ->
+                    ResponseEntity.ok()
                             .contentType(MediaType.APPLICATION_PDF)
                             .header(HttpHeaders.CONTENT_DISPOSITION,
                                     ContentDisposition.attachment().filename("fotochecks.pdf").build().toString())
-                            .body(cachedPdf);
-                }
-            }
-        }
-
-        if (isAsync) {
-            String tenantId = TenantContext.getCurrentTenant();
-            BadgeExportJobStatusDTO job = exportJobService.createJob(eventId, request, participants.size());
-            exportJobService.processExportAsync(job.jobId(), eventId, tenantId, request);
-            return ResponseEntity.status(HttpStatus.ACCEPTED).body(job);
-        }
-
-        byte[] pdf = pdfRendererService.render(
-                eventId,
-                config,
-                request.effectivePageConfig(),
-                participants
-        );
-        return ResponseEntity.ok()
-                .contentType(MediaType.APPLICATION_PDF)
-                .header(HttpHeaders.CONTENT_DISPOSITION,
-                        ContentDisposition.attachment().filename("fotochecks.pdf").build().toString())
-                .body(pdf);
+                            .body(syncPdf.pdf());
+        };
     }
 
     @GetMapping("/export/jobs/{jobId}")

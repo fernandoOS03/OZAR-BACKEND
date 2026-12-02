@@ -5,6 +5,7 @@ import com.lowagie.text.Image;
 import com.lowagie.text.Rectangle;
 import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
+import com.sun.net.httpserver.HttpServer;
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.security.SafeAssetUrlValidator;
 import com.zendov.modulos.fotochecks.dtos.BadgeBaseStyleDTO;
@@ -29,7 +30,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.math.BigDecimal;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -365,5 +372,94 @@ class BadgePdfRendererServiceTest {
 
         assertThat(pdf).isNotEmpty();
         verify(urlValidator).isValid(blockedUrl);
+    }
+
+    @Test
+    @DisplayName("S-07: Deshabilita redirecciones HTTP (302) al descargar el logo y rechaza respuestas no-200")
+    void testLoadLogoDoesNotFollowHttpRedirects() throws Exception {
+        AtomicInteger redirectEndpointHits = new AtomicInteger(0);
+        AtomicInteger targetEndpointHits = new AtomicInteger(0);
+
+        ByteArrayOutputStream pngOut = new ByteArrayOutputStream();
+        BufferedImage img = new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB);
+        ImageIO.write(img, "PNG", pngOut);
+        byte[] validPng = pngOut.toByteArray();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        try {
+            int port = server.getAddress().getPort();
+            String targetUrl = "http://127.0.0.1:" + port + "/internal-target.png";
+            String redirectUrl = "http://127.0.0.1:" + port + "/logo-redirect.png";
+            String okUrl = "http://127.0.0.1:" + port + "/logo-ok.png";
+
+            server.createContext("/logo-redirect.png", exchange -> {
+                redirectEndpointHits.incrementAndGet();
+                exchange.getResponseHeaders().add("Location", targetUrl);
+                exchange.sendResponseHeaders(302, -1);
+                exchange.close();
+            });
+            server.createContext("/internal-target.png", exchange -> {
+                targetEndpointHits.incrementAndGet();
+                exchange.sendResponseHeaders(200, validPng.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(validPng);
+                }
+                exchange.close();
+            });
+            server.createContext("/logo-ok.png", exchange -> {
+                exchange.sendResponseHeaders(200, validPng.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(validPng);
+                }
+                exchange.close();
+            });
+            server.start();
+
+            UUID eventId = UUID.randomUUID();
+            SafeAssetUrlValidator urlValidator = mock(SafeAssetUrlValidator.class);
+            when(urlValidator.isValid(redirectUrl)).thenReturn(true);
+            when(urlValidator.isValid(okUrl)).thenReturn(true);
+
+            BadgePdfRendererService renderer = new BadgePdfRendererService(badgeConfigService, urlValidator);
+            BadgeParticipantQueryService.BadgeParticipantSnapshot p = new BadgeParticipantQueryService.BadgeParticipantSnapshot(
+                    UUID.randomUUID(), "VIP", "Hotel Sol", "101",
+                    objectMapper.createObjectNode().put("fullName", "Usuario Redireccion")
+            );
+            PageConfigDTO pageConfig = new PageConfigDTO(
+                    PageFormat.A4, PageOrientation.PORTRAIT, BigDecimal.ONE, BigDecimal.ZERO, true);
+
+            when(badgeConfigService.resolveEffectiveLogoUrl(any(), any())).thenReturn(redirectUrl);
+            when(badgeConfigService.resolveEventName(eventId)).thenReturn("Evento S-07");
+
+            byte[] pdfAfterRedirect = renderer.render(
+                    eventId, BadgeConfigDTO.defaultUniverseConference(), pageConfig, List.of(p));
+            assertThat(pdfAfterRedirect).isNotEmpty();
+            assertThat(redirectEndpointHits.get()).isEqualTo(1);
+            assertThat(targetEndpointHits.get()).isEqualTo(0);
+
+            when(badgeConfigService.resolveEffectiveLogoUrl(any(), any())).thenReturn(okUrl);
+            byte[] pdfWithDirectLogo = renderer.render(
+                    eventId, BadgeConfigDTO.defaultUniverseConference(), pageConfig, List.of(p));
+            assertThat(pdfWithDirectLogo).isNotEmpty();
+            assertThat(targetEndpointHits.get()).isEqualTo(0);
+
+            for (int code : List.of(301, 307, 308)) {
+                String path = "/redirect-" + code + ".png";
+                String url = "http://127.0.0.1:" + port + path;
+                when(urlValidator.isValid(url)).thenReturn(true);
+                server.createContext(path, exchange -> {
+                    exchange.getResponseHeaders().add("Location", targetUrl);
+                    exchange.sendResponseHeaders(code, -1);
+                    exchange.close();
+                });
+                when(badgeConfigService.resolveEffectiveLogoUrl(any(), any())).thenReturn(url);
+                byte[] pdf = renderer.render(
+                        eventId, BadgeConfigDTO.defaultUniverseConference(), pageConfig, List.of(p));
+                assertThat(pdf).isNotEmpty();
+                assertThat(targetEndpointHits.get()).isEqualTo(0);
+            }
+        } finally {
+            server.stop(0);
+        }
     }
 }

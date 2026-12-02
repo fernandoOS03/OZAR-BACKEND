@@ -14,6 +14,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -47,7 +48,7 @@ class ReportesControllerTest {
     void obtenerDashboardYAnaliticas() throws Exception {
         UUID eventoId = UUID.randomUUID();
         DashboardResponse dashboard = new DashboardResponse(
-                new DashboardResumen(12, 8, 4, 1200.0, 0.0),
+                new DashboardResumen(12, 8, 4, new BigDecimal("1200.00"), 0.0),
                 new DashboardEstados(Map.of(), Map.of(), Map.of(), Map.of(), Map.of()),
                 List.of(),
                 new DashboardDemografia(List.of(), List.of(), List.of()),

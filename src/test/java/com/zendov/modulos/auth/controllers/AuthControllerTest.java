@@ -24,6 +24,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.security.web.csrf.DefaultCsrfToken;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -164,5 +166,43 @@ class AuthControllerTest {
         verify(authService).cambiarPassword(eq(userId), any(ChangePasswordRequest.class));
         verify(rateLimitingService).reset("change-password:10.0.0.1:" + userId);
         verify(jwtDenylistService).revoke("jti-pw", exp.getTime());
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/auth/csrf retorna metadata y token CSRF cuando el filtro lo expone en request attributes")
+    void csrfRetornaTokenYMetadata() throws Exception {
+        CsrfToken csrfToken = new DefaultCsrfToken("X-XSRF-TOKEN", "_csrf", "csrf-token-123");
+        mockMvc.perform(get("/api/v1/auth/csrf")
+                        .requestAttr(CsrfToken.class.getName(), csrfToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").value("csrf-token-123"))
+                .andExpect(jsonPath("$.headerName").value("X-XSRF-TOKEN"))
+                .andExpect(jsonPath("$.parameterName").value("_csrf"));
+
+        mockMvc.perform(get("/api/v1/auth/csrf"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.headerName").value("X-XSRF-TOKEN"))
+                .andExpect(jsonPath("$.parameterName").value("_csrf"));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/auth/login materializa CsrfToken cuando está presente en request attributes")
+    void loginMaterializaCsrfToken() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UserResponse user = new UserResponse(userId, "Admin", "admin@zendov.com", 1);
+        when(rateLimitingService.resolveClientIp(any())).thenReturn("127.0.0.1");
+        when(authService.login(any(LoginAdminRequestDTO.class), eq("127.0.0.1")))
+                .thenReturn(new AuthResultDTO("jwt.token.valido", user));
+
+        CsrfToken csrfToken = mock(CsrfToken.class);
+        when(csrfToken.getToken()).thenReturn("csrf-refreshed");
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .requestAttr(CsrfToken.class.getName(), csrfToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginAdminRequestDTO("admin@zendov.com", "Secret123456!"))))
+                .andExpect(status().isOk());
+
+        verify(csrfToken).getToken();
     }
 }

@@ -41,6 +41,7 @@ import org.springframework.web.multipart.MultipartFile;
 import com.zendov.modulos.eventos.utils.FormConfigFechaHelper;
 
 import javax.sql.DataSource;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
@@ -133,6 +134,7 @@ public class EventoService {
 
         if (requestDTO.getConfiguracion() != null && requestDTO.getConfiguracion().config() != null) {
             FormConfigFechaHelper.validarFechasEnFormConfig(requestDTO.getConfiguracion().config());
+            validarUrlsFormConfig(requestDTO.getConfiguracion().config());
         }
         if (requestDTO.getCamposIniciales() != null && !requestDTO.getCamposIniciales().isEmpty()
                 && formularioCampoService != null) {
@@ -298,6 +300,12 @@ public class EventoService {
 
         if (requestDTO.getConfiguracion() != null && requestDTO.getConfiguracion().config() != null) {
             FormConfigFechaHelper.validarFechasEnFormConfig(requestDTO.getConfiguracion().config());
+            validarUrlsFormConfig(requestDTO.getConfiguracion().config());
+        }
+        if (requestDTO.getBannerUrl() != null && !requestDTO.getBannerUrl().isBlank()) {
+            if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(requestDTO.getBannerUrl())) {
+                throw new BadRequestException("La URL del banner no es válida o no pertenece al dominio autorizado");
+            }
         }
 
         EventConfiguration config = entidad.getConfiguration();
@@ -508,7 +516,8 @@ public class EventoService {
             DashboardResumen resumen = reportesService.obtenerResumen(evento.getId());
             if (resumen != null) {
                 dto.setParticipantsCount(resumen.totalInscripciones());
-                dto.setRevenue(String.format(Locale.US, "$%,.2f", resumen.ingresos()));
+                BigDecimal ingresos = resumen.ingresos() != null ? resumen.ingresos() : BigDecimal.ZERO;
+                dto.setRevenue(String.format(Locale.US, "$%,.2f", ingresos));
             } else {
                 dto.setParticipantsCount(0);
                 dto.setRevenue("$0.00");
@@ -604,7 +613,23 @@ public class EventoService {
         // Si el frontend envía { "config": { ... } }, desenvolvemos el objeto interno
         JsonNode configFinal = FormConfigFechaHelper.unwrapConfig(config);
         FormConfigFechaHelper.validarFechasEnFormConfig(configFinal);
+        validarUrlsFormConfig(configFinal);
 
+        EventoEntity evento = eventoRepository.findById(eventoId)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
+        if (evento.isFinalizado()) {
+            throw new EventFinishedException("El evento está finalizado en modo solo lectura. Reábrelo para realizar cambios.");
+        }
+
+        evento.setFormConfig(configFinal);
+        eventoRepository.save(evento);
+    }
+
+    private void validarUrlsFormConfig(JsonNode config) {
+        JsonNode configFinal = FormConfigFechaHelper.unwrapConfig(config);
+        if (configFinal == null || !configFinal.isObject()) {
+            return;
+        }
         if (configFinal.hasNonNull("logoUrl")) {
             String logoUrl = configFinal.get("logoUrl").asText();
             if (logoUrl != null && !logoUrl.isBlank() && safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(logoUrl)) {
@@ -617,24 +642,27 @@ public class EventoService {
                 throw new BadRequestException("La URL del fondo no es válida o no pertenece al dominio autorizado");
             }
         }
-
-        EventoEntity evento = eventoRepository.findById(eventoId)
-                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
-        if (evento.isFinalizado()) {
-            throw new EventFinishedException("El evento está finalizado en modo solo lectura. Reábrelo para realizar cambios.");
-        }
-
-        evento.setFormConfig(configFinal);
-        eventoRepository.save(evento);
     }
 
-    @Transactional
     public EventoResponseDTO actualizarBanner(UUID id, String bannerUrl) {
         if (bannerUrl != null && !bannerUrl.isBlank()) {
             if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(bannerUrl)) {
                 throw new BadRequestException("La URL del banner no es válida o no pertenece al dominio autorizado");
             }
         }
+
+        EventoEntity actualizado;
+        if (transactionManager != null) {
+            actualizado = new TransactionTemplate(transactionManager)
+                    .execute(status -> persistirBannerYPublicarEvento(id, bannerUrl));
+        } else {
+            actualizado = persistirBannerYPublicarEvento(id, bannerUrl);
+        }
+        Objects.requireNonNull(actualizado, "La transacción de actualización de banner no devolvió resultado");
+        return mapToDTO(actualizado);
+    }
+
+    private EventoEntity persistirBannerYPublicarEvento(UUID id, String bannerUrl) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
         if (entidad.isFinalizado()) {
@@ -643,7 +671,10 @@ public class EventoService {
 
         entidad.setBannerUrl(bannerUrl);
         EventoEntity actualizado = eventoRepository.save(entidad);
+        if (applicationEventPublisher != null) {
+            applicationEventPublisher.publishEvent(new EventoActualizadoEvent(id, actualizado.getTenantId()));
+        }
         log.info("Banner del evento '{}' actualizado", actualizado.getNombre());
-        return mapToDTO(actualizado);
+        return actualizado;
     }
 }

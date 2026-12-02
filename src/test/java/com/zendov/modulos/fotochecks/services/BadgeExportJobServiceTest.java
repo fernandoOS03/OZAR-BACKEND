@@ -1,6 +1,7 @@
 package com.zendov.modulos.fotochecks.services;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.modulos.eventos.entities.EventConfiguration;
@@ -8,6 +9,7 @@ import com.zendov.modulos.eventos.repositories.EventConfigurationRepository;
 import com.zendov.modulos.fotochecks.dtos.BadgeConfigDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportJobStatusDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportRequestDTO;
+import com.zendov.modulos.fotochecks.dtos.BadgeExportResult;
 import com.zendov.modulos.fotochecks.entities.BadgeExportJobEntity;
 import com.zendov.modulos.fotochecks.enums.BadgeExportJobStatus;
 import com.zendov.modulos.fotochecks.repositories.BadgeExportJobRepository;
@@ -18,9 +20,16 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -30,16 +39,21 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -267,5 +281,123 @@ class BadgeExportJobServiceTest {
         assertThat(entity.getErrorMessage()).doesNotContain("Error simulado de render");
         verify(sseService).emitError(eq(jobId), org.mockito.ArgumentMatchers.startsWith("Error interno al generar la exportación de fotochecks (ref "));
         assertThat(TenantContext.getCurrentTenant()).isNull();
+    }
+
+    @Test
+    @DisplayName("A-02: findCachedExport no tiene @Transactional y cierra la transacción read-only de metadatos antes de llamar a R2")
+    void testFindCachedExportReleasesReadOnlyTxBeforeR2() throws NoSuchMethodException {
+        Method findCachedMethod = BadgeExportJobService.class.getMethod(
+                "findCachedExport", UUID.class, BadgeExportRequestDTO.class, BadgeConfigDTO.class, List.class);
+        assertThat(findCachedMethod.isAnnotationPresent(Transactional.class)).isFalse();
+
+        PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
+        TransactionStatus txStatus = mock(TransactionStatus.class);
+        when(txManager.getTransaction(any())).thenReturn(txStatus);
+
+        BadgeExportJobService txService = new BadgeExportJobService(
+                jobRepository,
+                configService,
+                participantQueryService,
+                pdfRendererService,
+                almacenamientoService,
+                sseService,
+                hashCalculator,
+                eventConfigurationRepository,
+                txManager
+        );
+
+        UUID eventId = UUID.randomUUID();
+        BadgeConfigDTO config = BadgeConfigDTO.defaultUniverseConference();
+        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, true, null, null, null);
+        List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants = List.of(
+                new BadgeParticipantQueryService.BadgeParticipantSnapshot(
+                        UUID.randomUUID(), "VIP", "Sonesta", "101", objectMapper.createObjectNode().put("nombres", "Ana"))
+        );
+
+        when(eventConfigurationRepository.findByEventoId(eventId)).thenReturn(Optional.empty());
+        when(configService.resolveEffectiveLogoUrl(eventId, config)).thenReturn(null);
+        when(configService.resolveEventName(eventId)).thenReturn("Evento A-02");
+        when(almacenamientoService.existeObjeto(anyString())).thenReturn(true);
+        when(almacenamientoService.generarPresignedDownloadUrl(anyString(), eq("fotochecks.pdf"), any(Duration.class)))
+                .thenReturn("https://r2.ozar.com/signed.pdf");
+
+        Optional<BadgeExportJobService.CachedBadgeExport> res =
+                txService.findCachedExport(eventId, req, config, participants);
+        assertThat(res).isPresent();
+
+        InOrder order = inOrder(txManager, eventConfigurationRepository, almacenamientoService);
+        order.verify(txManager).getTransaction(argThat(TransactionDefinition::isReadOnly));
+        order.verify(eventConfigurationRepository).findByEventoId(eventId);
+        order.verify(txManager).commit(txStatus);
+        order.verify(almacenamientoService).existeObjeto(anyString());
+        order.verify(almacenamientoService).generarPresignedDownloadUrl(anyString(), eq("fotochecks.pdf"), any(Duration.class));
+    }
+
+    @Test
+    @DisplayName("A-07: exportBadges orquesta lista vacía, cache hit sync/async y cache miss sync/async")
+    @SuppressWarnings("unchecked")
+    void testExportBadgesOrchestration() {
+        UUID eventId = UUID.randomUUID();
+        BadgeConfigDTO config = BadgeConfigDTO.defaultUniverseConference();
+        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, true, null, null, null);
+
+        when(configService.getValidated(eventId)).thenReturn(config);
+        when(participantQueryService.findEligible(req, config)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.exportBadges(eventId, req, false))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("No se encontraron participantes");
+
+        List<BadgeParticipantQueryService.BadgeParticipantSnapshot> oneParticipant = List.of(
+                new BadgeParticipantQueryService.BadgeParticipantSnapshot(
+                        UUID.randomUUID(), "VIP", "Sonesta", "101", objectMapper.createObjectNode().put("nombres", "Ana"))
+        );
+        when(participantQueryService.findEligible(req, config)).thenReturn(oneParticipant);
+        when(eventConfigurationRepository.findByEventoId(eventId)).thenReturn(Optional.empty());
+        when(configService.resolveEffectiveLogoUrl(eventId, config)).thenReturn(null);
+        when(configService.resolveEventName(eventId)).thenReturn("Evento A-07");
+
+        // Cache hit async
+        when(almacenamientoService.existeObjeto(anyString())).thenReturn(true);
+        when(almacenamientoService.generarPresignedDownloadUrl(anyString(), eq("fotochecks.pdf"), any(Duration.class)))
+                .thenReturn("https://r2/cached.pdf");
+        BadgeExportResult asyncHit = service.exportBadges(eventId, req, true);
+        assertThat(asyncHit).isInstanceOf(BadgeExportResult.AsyncJob.class);
+        BadgeExportJobStatusDTO asyncHitJob = ((BadgeExportResult.AsyncJob) asyncHit).job();
+        assertThat(asyncHitJob.status()).isEqualTo(BadgeExportJobStatus.DONE);
+        assertThat(asyncHitJob.downloadUrl()).isEqualTo("https://r2/cached.pdf");
+        verifyNoInteractions(pdfRendererService);
+
+        // Cache hit sync
+        byte[] cachedBytes = "%PDF-CACHED".getBytes();
+        when(almacenamientoService.descargarObjeto(anyString())).thenReturn(cachedBytes);
+        BadgeExportResult syncHit = service.exportBadges(eventId, req, false);
+        assertThat(syncHit).isInstanceOf(BadgeExportResult.SyncPdf.class);
+        assertThat(((BadgeExportResult.SyncPdf) syncHit).pdf()).isEqualTo(cachedBytes);
+        verifyNoInteractions(pdfRendererService);
+
+        // Cache miss sync
+        when(almacenamientoService.existeObjeto(anyString())).thenReturn(false);
+        byte[] freshBytes = "%PDF-FRESH".getBytes();
+        when(pdfRendererService.render(eventId, config, req.effectivePageConfig(), oneParticipant)).thenReturn(freshBytes);
+        BadgeExportResult syncMiss = service.exportBadges(eventId, req, false);
+        assertThat(syncMiss).isInstanceOf(BadgeExportResult.SyncPdf.class);
+        assertThat(((BadgeExportResult.SyncPdf) syncMiss).pdf()).isEqualTo(freshBytes);
+
+        // Cache miss async via ObjectProvider proxy
+        ObjectProvider<BadgeExportJobService> selfProvider = mock(ObjectProvider.class);
+        BadgeExportJobService asyncProxy = mock(BadgeExportJobService.class);
+        when(selfProvider.getIfAvailable(any(Supplier.class))).thenReturn(asyncProxy);
+
+        BadgeExportJobService orchestratedService = new BadgeExportJobService(
+                jobRepository, configService, participantQueryService, pdfRendererService,
+                almacenamientoService, sseService, hashCalculator, eventConfigurationRepository,
+                null, selfProvider);
+
+        BadgeExportResult asyncMiss = orchestratedService.exportBadges(eventId, req, true);
+        assertThat(asyncMiss).isInstanceOf(BadgeExportResult.AsyncJob.class);
+        BadgeExportJobStatusDTO pendingJob = ((BadgeExportResult.AsyncJob) asyncMiss).job();
+        assertThat(pendingJob.status()).isEqualTo(BadgeExportJobStatus.PENDING);
+        verify(asyncProxy).processExportAsync(pendingJob.jobId(), eventId, "tenant_ozar", req);
     }
 }

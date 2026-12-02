@@ -70,19 +70,6 @@ public class HistorialEscaneoService {
         });
     }
 
-    public List<ParticipanteHistorialDTO> obtenerHistorialEventos(UUID eventoId) {
-        EventoEntity evento = eventoRepository.findById(eventoId)
-                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
-
-        return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-            Page<ParticipantsEntity> page = participantRepository
-                    .findConfirmadosParaScannerPaginado(null, PageRequest.of(0, 100));
-            List<ParticipantsEntity> participantes = page != null ? page.getContent() : List.of();
-            List<BeneficioEntity> beneficios = beneficioRepository.findByEstadoTrueOrderByOrdenAsc();
-            return armarHistorial(participantes, beneficios);
-        });
-    }
-
     private List<ParticipanteHistorialDTO> armarHistorial(List<ParticipantsEntity> participantes, List<BeneficioEntity> beneficios) {
         if (participantes.isEmpty()) {
             return List.of();

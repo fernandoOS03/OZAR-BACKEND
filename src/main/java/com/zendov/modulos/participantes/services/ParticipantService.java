@@ -10,19 +10,24 @@ import java.sql.SQLException;
 import java.util.regex.Pattern;
 
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantMigrationService;
+import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
 import com.zendov.modulos.formularios.services.FormularioCampoService;
+import com.zendov.modulos.pagos.entities.AccountPayEntity;
+import com.zendov.modulos.pagos.repositories.AccountPayRepository;
 import com.zendov.modulos.participantes.dtos.ParticipanteAdminDTO;
 import com.zendov.modulos.participantes.dtos.ParticipanteRegistroDTO;
 import com.zendov.modulos.participantes.dtos.ParticipanteResponseDTO;
@@ -38,11 +43,13 @@ import com.zendov.shared.services.CatalogoService;
 import com.zendov.modulos.participantes.services.ParticipantStateContextService;
 
 import org.springframework.transaction.annotation.Transactional;
-import lombok.RequiredArgsConstructor;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @Service
 @Transactional
-@RequiredArgsConstructor
 public class ParticipantService {
 
 	private static final int MAX_CAMPOS_RESPUESTA = 100;
@@ -65,6 +72,54 @@ public class ParticipantService {
 	private final ParticipantStateContextService participantStateContextService;
 	private final CatalogoService catalogoService;
 	private final TenantMigrationService tenantMigrationService;
+	private final AccountPayRepository accountPayRepository;
+
+	@Autowired
+	public ParticipantService(
+			ParticipantRepository participantRepository,
+			ViajeService viajeService,
+			SecurityHelper securityHelper,
+			ApplicationEventPublisher applicationEventPublisher,
+			EventoRepository eventoRepository,
+			FormularioCampoRepository formularioCampoRepository,
+			ParticipantStateContextService participantStateContextService,
+			CatalogoService catalogoService,
+			TenantMigrationService tenantMigrationService,
+			AccountPayRepository accountPayRepository) {
+		this.participantRepository = participantRepository;
+		this.viajeService = viajeService;
+		this.securityHelper = securityHelper;
+		this.applicationEventPublisher = applicationEventPublisher;
+		this.eventoRepository = eventoRepository;
+		this.formularioCampoRepository = formularioCampoRepository;
+		this.participantStateContextService = participantStateContextService;
+		this.catalogoService = catalogoService;
+		this.tenantMigrationService = tenantMigrationService;
+		this.accountPayRepository = accountPayRepository;
+	}
+
+	public ParticipantService(
+			ParticipantRepository participantRepository,
+			ViajeService viajeService,
+			SecurityHelper securityHelper,
+			ApplicationEventPublisher applicationEventPublisher,
+			EventoRepository eventoRepository,
+			FormularioCampoRepository formularioCampoRepository,
+			ParticipantStateContextService participantStateContextService,
+			CatalogoService catalogoService,
+			TenantMigrationService tenantMigrationService) {
+		this(
+				participantRepository,
+				viajeService,
+				securityHelper,
+				applicationEventPublisher,
+				eventoRepository,
+				formularioCampoRepository,
+				participantStateContextService,
+				catalogoService,
+				tenantMigrationService,
+				null);
+	}
 
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private FormularioCampoService formularioCampoService;
@@ -90,11 +145,26 @@ public class ParticipantService {
 	}
 
 	private void invalidarCacheReportes(UUID eventoId) {
-		if (reportesService != null && eventoId != null) {
-			try {
-				reportesService.invalidarCacheEvento(eventoId);
-			} catch (Exception ignored) {
-			}
+		if (reportesService == null || eventoId == null) {
+			return;
+		}
+		if (TransactionSynchronizationManager.isSynchronizationActive()) {
+			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+				@Override
+				public void afterCommit() {
+					ejecutarInvalidacionCacheReportes(eventoId);
+				}
+			});
+		} else {
+			ejecutarInvalidacionCacheReportes(eventoId);
+		}
+	}
+
+	private void ejecutarInvalidacionCacheReportes(UUID eventoId) {
+		try {
+			reportesService.invalidarCacheEvento(eventoId);
+		} catch (Exception e) {
+			log.warn("No se pudo invalidar la caché de reportes para el evento {}: {}", eventoId, e.getMessage(), e);
 		}
 	}
 
@@ -192,15 +262,27 @@ public class ParticipantService {
 	}
 
 	public ParticipanteResponseDTO registrarParticipante(ParticipanteRegistroDTO dto) {
+		if (Boolean.TRUE.equals(dto.origenAdmin())) {
+			CustomUserDetails currentUser = securityHelper.getCurrentUser();
+			if (currentUser == null) {
+				throw new BadRequestException("Usuario no autenticado");
+			}
+			if (currentUser.isStaff()) {
+				throw new AccessDeniedException(
+						"Acceso denegado: un token de staff no puede registrar participantes como administrador");
+			}
+			String tenantId = TenantContext.getCurrentTenant();
+			if (tenantId == null || tenantId.isBlank() || TenantContext.DEFAULT_TENANT.equalsIgnoreCase(tenantId)) {
+				throw new BadRequestException("El tenant del evento es obligatorio");
+			}
+			assertOwnership();
+		}
+
 		Map<String, Object> respuestas = dto.respuestasDinamicas() != null
 				? new HashMap<>(dto.respuestasDinamicas())
 				: new HashMap<>();
 
 		validarRespuestasDinamicas(respuestas);
-
-		if (Boolean.TRUE.equals(dto.origenAdmin()) && securityHelper.getCurrentUser() == null) {
-			throw new BadRequestException("Usuario no autenticado");
-		}
 
 		Object nroDocRaw = respuestas.get("nroDocumento");
 		if (nroDocRaw != null && !(nroDocRaw instanceof String)) {
@@ -301,11 +383,16 @@ public class ParticipantService {
 		EventoEntity evento = eventoRepository.findByTenantId(tenantId)
 				.orElseThrow(() -> new BadRequestException("El tenant no corresponde a un evento válido"));
 
+		AccountPayEntity lockedAccount = accountPayRepository != null
+				? accountPayRepository.findByParticipanteIdForUpdate(participanteId).orElse(null)
+				: null;
+
 		ParticipantsEntity participante = participantRepository.findById(participanteId)
 				.orElseThrow(() -> new ResourceNotFoundException("Participante no encontrado: " + participanteId));
-		if (participante.getAccountPay() != null
-				&& participante.getAccountPay().getTotalAbonado() != null
-				&& participante.getAccountPay().getTotalAbonado().compareTo(BigDecimal.ZERO) > 0) {
+		AccountPayEntity accountPay = lockedAccount != null ? lockedAccount : participante.getAccountPay();
+		if (accountPay != null
+				&& accountPay.getTotalAbonado() != null
+				&& accountPay.getTotalAbonado().compareTo(BigDecimal.ZERO) > 0) {
 			throw new BadRequestException("No se puede eliminar un participante con abonos activos registrados. Anule primero sus transacciones.");
 		}
 		if (participantRepository.existsAsGroupMaster(participanteId)) {

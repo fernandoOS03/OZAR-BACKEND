@@ -17,6 +17,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 
@@ -257,7 +259,7 @@ public class ReportesService {
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
         if (evento.getTenantId() == null || evento.getTenantId().isBlank()) {
-            return new DashboardResumen(0, 0, 0, 0.0, 0.0);
+            return new DashboardResumen(0, 0, 0, BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), 0.0);
         }
 
         DashboardResumen resumen = tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
@@ -271,7 +273,7 @@ public class ReportesService {
             resumenCache.put(eventoId, resumen);
             resumenCaffeine.cleanUp();
         }
-        return resumen != null ? resumen : new DashboardResumen(0, 0, 0, 0.0, 0.0);
+        return resumen != null ? resumen : new DashboardResumen(0, 0, 0, BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), 0.0);
     }
 
     public void inicializarCacheEventoVacio(UUID eventoId, String tenantId) {
@@ -279,7 +281,7 @@ public class ReportesService {
             return;
         }
 
-        DashboardResumen resumen = new DashboardResumen(0, 0, 0, 0.0, 0.0);
+        DashboardResumen resumen = new DashboardResumen(0, 0, 0, BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), 0.0);
         DashboardEstados estados = new DashboardEstados(Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
         DashboardDemografia demografia = new DashboardDemografia(List.of(), List.of(), List.of());
         ReporteModulosDTO modulos = new ReporteModulosDTO(List.of(), List.of(), List.of(), List.of());
@@ -315,18 +317,6 @@ public class ReportesService {
             if (rCache != null) {
                 rCache.evict(eventoId);
             }
-        }
-    }
-
-    public void invalidarCacheTenant(String tenantId) {
-        if (tenantId == null || tenantId.isBlank()) {
-            return;
-        }
-        try {
-            eventoRepository.findByTenantId(tenantId)
-                    .ifPresent(e -> invalidarCacheEvento(e.getId()));
-        } catch (Exception e) {
-            log.error("[ReportesService] Error invalidando caché para tenantId '{}': {}", tenantId, e.getMessage(), e);
         }
     }
 }

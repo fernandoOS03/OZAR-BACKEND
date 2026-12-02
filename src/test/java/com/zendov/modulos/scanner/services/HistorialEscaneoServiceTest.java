@@ -14,7 +14,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 
 import java.util.ArrayList;
@@ -47,8 +49,8 @@ class HistorialEscaneoServiceTest {
     private HistorialEscaneoService historialEscaneoService;
 
     @Test
-    @DisplayName("obtenerHistorialEventos acota a máximo 100 participantes y opera dentro del contexto del tenant")
-    void obtenerHistorialEventos_acotaAMaximo100() {
+    @DisplayName("obtenerHistorialEventosPaginado acota a máximo 100 participantes y opera dentro del contexto del tenant")
+    void obtenerHistorialEventosPaginado_acotaAMaximo100() {
         UUID eventoId = UUID.randomUUID();
         String tenantId = "evt_scanner_hist";
         EventoEntity evento = new EventoEntity();
@@ -74,9 +76,10 @@ class HistorialEscaneoServiceTest {
                 });
         when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(Collections.emptyList());
 
-        List<ParticipanteHistorialDTO> historial = historialEscaneoService.obtenerHistorialEventos(eventoId);
+        Page<ParticipanteHistorialDTO> historial = historialEscaneoService
+                .obtenerHistorialEventosPaginado(eventoId, null, PageRequest.of(0, 200));
 
         assertNotNull(historial);
-        assertEquals(100, historial.size());
+        assertEquals(100, historial.getContent().size());
     }
 }

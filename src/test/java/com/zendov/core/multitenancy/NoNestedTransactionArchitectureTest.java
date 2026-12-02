@@ -70,9 +70,6 @@ class NoNestedTransactionArchitectureTest {
                         String.class,
                         org.springframework.data.domain.Pageable.class)
                 .isAnnotationPresent(Transactional.class));
-        assertFalse(HistorialEscaneoService.class
-                .getMethod("obtenerHistorialEventos", UUID.class)
-                .isAnnotationPresent(Transactional.class));
         assertFalse(StaffService.class
                 .getMethod("listarStaffPorEvento", UUID.class)
                 .isAnnotationPresent(Transactional.class));

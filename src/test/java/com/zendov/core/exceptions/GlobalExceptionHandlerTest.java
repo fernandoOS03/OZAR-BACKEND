@@ -66,6 +66,7 @@ class GlobalExceptionHandlerTest {
         ErrorResponse body = response.getBody();
         assertNotNull(body);
         assertEquals(500, body.status());
+        assertEquals(ErrorCode.INTERNAL_SERVER_ERROR, body.code());
         assertEquals("Internal Server Error", body.error());
         assertTrue(body.mensaje().startsWith("Ocurrió un error interno en el servidor. Código de referencia: "));
 
@@ -113,6 +114,7 @@ class GlobalExceptionHandlerTest {
         ErrorResponse body = response.getBody();
         assertNotNull(body);
         assertEquals(409, body.status());
+        assertEquals(ErrorCode.DATA_INTEGRITY_VIOLATION, body.code());
         assertEquals("Conflict", body.error());
         assertEquals("El registro viola una restricción de unicidad o integridad", body.mensaje());
 
@@ -189,6 +191,7 @@ class GlobalExceptionHandlerTest {
         ErrorResponse body = response.getBody();
         assertNotNull(body);
         assertEquals(409, body.status());
+        assertEquals(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, body.code());
         assertEquals("Conflict", body.error());
         assertEquals("Otro usuario modificó el recurso; recarga e inténtalo de nuevo", body.mensaje());
     }
@@ -344,7 +347,116 @@ class GlobalExceptionHandlerTest {
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         assertNotNull(response.getBody());
         assertEquals(401, response.getBody().status());
+        assertEquals(ErrorCode.INVALID_CREDENTIALS, response.getBody().code());
         assertEquals("Unauthorized", response.getBody().error());
         assertEquals("Usuario o contraseña incorrectos", response.getBody().mensaje());
+    }
+
+    @Test
+    @DisplayName("AuthenticationCredentialsNotFoundException debe devolver HTTP 401 con código AUTHENTICATION_REQUIRED")
+    void testHandleAuthenticationCredentialsNotFound_Returns401WithCode() {
+        org.springframework.security.authentication.AuthenticationCredentialsNotFoundException ex =
+                new org.springframework.security.authentication.AuthenticationCredentialsNotFoundException("Token requerido");
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleAuthenticationException(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals(401, response.getBody().status());
+        assertEquals(ErrorCode.AUTHENTICATION_REQUIRED, response.getBody().code());
+        assertEquals("Unauthorized", response.getBody().error());
+        assertEquals("Token requerido", response.getBody().mensaje());
+    }
+
+    @Test
+    @DisplayName("EventFinishedException debe devolver HTTP 403 Forbidden con código EVENT_FINISHED")
+    void testHandleEventFinished_Returns403WithEventFinishedCode() throws Exception {
+        EventFinishedException ex = new EventFinishedException("El evento ha finalizado");
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleEventFinished(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        ErrorResponse body = response.getBody();
+        assertNotNull(body);
+        assertEquals(403, body.status());
+        assertEquals(ErrorCode.EVENT_FINISHED, body.code());
+        assertEquals("Forbidden", body.error());
+        assertEquals("El evento ha finalizado", body.mensaje());
+
+        String json = objectMapper.writeValueAsString(body);
+        assertTrue(json.contains("\"code\":\"EVENT_FINISHED\""));
+        assertTrue(json.contains("\"message\":\"El evento ha finalizado\""));
+    }
+
+    @Test
+    @DisplayName("ModuleDisabledException debe devolver HTTP 403 Forbidden con código MODULE_DISABLED")
+    void testHandleModuleDisabled_Returns403WithModuleDisabledCode() {
+        ModuleDisabledException ex = new ModuleDisabledException("Módulo deshabilitado");
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleModuleDisabled(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        ErrorResponse body = response.getBody();
+        assertNotNull(body);
+        assertEquals(403, body.status());
+        assertEquals(ErrorCode.MODULE_DISABLED, body.code());
+        assertEquals("Forbidden", body.error());
+        assertEquals("Módulo deshabilitado", body.mensaje());
+    }
+
+    @Test
+    @DisplayName("ResourceNotFoundException debe devolver HTTP 404 Not Found con código RESOURCE_NOT_FOUND")
+    void testHandleResourceNotFound_Returns404WithCode() {
+        ResourceNotFoundException ex = new ResourceNotFoundException("Evento no encontrado");
+
+        ResponseEntity<ErrorResponse> response = exceptionHandler.handleResourceNotFound(ex);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        ErrorResponse body = response.getBody();
+        assertNotNull(body);
+        assertEquals(404, body.status());
+        assertEquals(ErrorCode.RESOURCE_NOT_FOUND, body.code());
+        assertEquals("Not Found", body.error());
+        assertEquals("Evento no encontrado", body.mensaje());
+    }
+
+    @Test
+    @DisplayName("A-08: handleExceptionInternal nunca filtra ex.getMessage() crudo al cliente y devuelve errorTitle seguro")
+    void testHandleExceptionInternal_NeverLeaksRawExceptionMessage() throws Exception {
+        Exception ex = new RuntimeException("Internal DB error: SELECT * FROM com.zendov.SecretTable WHERE token='abc'");
+
+        ResponseEntity<Object> response = exceptionHandler.handleExceptionInternal(
+                ex, null, new HttpHeaders(), HttpStatus.BAD_REQUEST, mockWebRequest);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertInstanceOf(ErrorResponse.class, response.getBody());
+
+        ErrorResponse body = (ErrorResponse) response.getBody();
+        assertEquals(400, body.status());
+        assertEquals("Bad Request", body.error());
+        assertEquals("Bad Request", body.mensaje());
+
+        String json = objectMapper.writeValueAsString(body);
+        assertFalse(json.contains("SecretTable"));
+        assertFalse(json.contains("com.zendov"));
+        assertFalse(json.contains("SELECT *"));
+    }
+
+    @Test
+    @DisplayName("A-08: handleExceptionInternal preserva un body que ya sea ErrorResponse")
+    void testHandleExceptionInternal_PreservesExistingErrorResponse() {
+        ErrorResponse existing = new ErrorResponse(422, "Unprocessable Entity", "Validación segura", java.time.LocalDateTime.now());
+
+        ResponseEntity<Object> response = exceptionHandler.handleExceptionInternal(
+                new RuntimeException("raw internal detail"), existing, new HttpHeaders(), HttpStatus.UNPROCESSABLE_ENTITY, mockWebRequest);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, response.getStatusCode());
+        assertSame(existing, response.getBody());
     }
 }

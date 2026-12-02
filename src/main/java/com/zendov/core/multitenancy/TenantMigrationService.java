@@ -258,30 +258,6 @@ public class TenantMigrationService {
         ejecutarMigracion(tenantId);
     }
 
-    /**
-     * Elimina un esquema de tenant recién provisionado durante la compensación
-     * de un fallo en la creación atómica de un evento.
-     */
-    public void eliminarEsquemaTenant(String tenantId) {
-        if (tenantId == null || !tenantId.startsWith("evt_") || !VALID_TENANT_ID.matcher(tenantId).matches()) {
-            throw new IllegalArgumentException("Identificador de tenant inválido para eliminación de esquema: " + tenantId);
-        }
-
-        String dropSql = "DROP SCHEMA IF EXISTS \"" + tenantId + "\" CASCADE";
-        if (jdbcTemplate != null) {
-            jdbcTemplate.execute(dropSql);
-        } else if (dataSource != null) {
-            try (Connection connection = dataSource.getConnection();
-                 Statement statement = connection.createStatement()) {
-                statement.execute(dropSql);
-            } catch (Exception e) {
-                throw new IllegalStateException("No se pudo eliminar el esquema del tenant '" + tenantId + "': " + e.getMessage(), e);
-            }
-        }
-        evictTenant(tenantId);
-        log.info("[TenantMigration] Esquema '{}' eliminado tras rollback de creación", tenantId);
-    }
-
     private void ejecutarMigracion(String tenantId) {
         long inicio = System.currentTimeMillis();
         if (!esTenantInicializado(tenantId)) {

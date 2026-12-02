@@ -97,18 +97,8 @@
 			<scope>test</scope>
 		</dependency>
 		<dependency>
-			<groupId>org.springframework.security</groupId>
-			<artifactId>spring-security-test</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>postgresql</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-testcontainers</artifactId>
 			<scope>test</scope>
 		</dependency>
 
@@ -152,11 +142,6 @@
 
 
 		<!-- ===== Generación de PDF con HTML/CSS (OpenHTMLToPDF) ===== -->
-		<dependency>
-		    <groupId>com.openhtmltopdf</groupId>
-		    <artifactId>openhtmltopdf-core</artifactId>
-		    <version>1.0.10</version>
-		</dependency>
 		<dependency>
 		    <groupId>com.openhtmltopdf</groupId>
 		    <artifactId>openhtmltopdf-pdfbox</artifactId>

@@ -125,7 +125,8 @@ public class GrupoService {
 
     public GrupoResponseDTO editarGrupo(UUID id, GrupoRequestDTO dto) {
         assertOwnership();
-        GrupoEntity grupo = encontrarGrupo(id);
+        GrupoEntity grupo = grupoRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Grupo no encontrado: " + id));
 
         int edadMinima = dto.edadMinima() != null ? dto.edadMinima() : grupo.getEdadMinima();
         int edadMaxima = dto.edadMaxima() != null ? dto.edadMaxima() : grupo.getEdadMaxima();
@@ -164,6 +165,12 @@ public class GrupoService {
         grupo.setEdadMinima(edadMinima);
         grupo.setEdadMaxima(edadMaxima);
         if (dto.capacidadMax() != null) {
+            int alumnosActuales = obtenerAlumnos(grupo).size();
+            if (dto.capacidadMax() < alumnosActuales) {
+                throw new BadRequestException(
+                        "No puedes reducir la capacidad máxima a " + dto.capacidadMax()
+                                + " porque el grupo tiene actualmente " + alumnosActuales + " alumnos asignados.");
+            }
             grupo.setCapacidadMax(dto.capacidadMax());
         }
         if (dto.criteriosDinamicos() != null) {
@@ -224,13 +231,17 @@ public class GrupoService {
     }
 
     public GrupoResponseDTO reasignarParticipante(UUID participanteId, UUID nuevoGrupoId) {
+        if (jdbcTemplate != null) {
+            jdbcTemplate.execute("SELECT pg_advisory_xact_lock(hashtext(COALESCE(current_schema(), 'public') || ':asignacion_grupos'))");
+        }
         ParticipantsEntity participante = participantRepository.findById(participanteId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Participante no encontrado: " + participanteId));
 
         validarEstadoConfirmado(participante, "alumno");
 
-        GrupoEntity nuevoGrupo = encontrarGrupo(nuevoGrupoId);
+        GrupoEntity nuevoGrupo = grupoRepository.findByIdForUpdate(nuevoGrupoId)
+                .orElseThrow(() -> new ResourceNotFoundException("Grupo no encontrado: " + nuevoGrupoId));
 
         grupoRepository.findByMaestroId(participanteId).ifPresent(g -> {
             if (!g.getId().equals(nuevoGrupoId)) {

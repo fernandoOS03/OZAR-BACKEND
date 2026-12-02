@@ -4,8 +4,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 
@@ -105,10 +103,6 @@ public class CatalogoService {
 
     public EntidadesFinancieras obtenerEntidadesFinancieras() {
         return entidadesFinancieras;
-    }
-
-    public Set<String> obtenerCodigosPaises() {
-        return paises.stream().map(Pais::codigo).collect(Collectors.toSet());
     }
 
     public boolean esPaisValido(String valor) {

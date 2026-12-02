@@ -11,7 +11,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+
+import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.ResourceNotFoundException;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -148,7 +152,7 @@ class HotelServiceTest {
         conteos.add(new Object[]{habB.getId(), 1L});
 
         when(participantRepository.findByHabitacionIsNull()).thenReturn(List.of(participante, sinFecha));
-        when(habitacionRepository.findAll()).thenReturn(List.of(habA, habB));
+        when(habitacionRepository.findAllForUpdate()).thenReturn(List.of(habA, habB));
         when(participantRepository.countParticipantesPorHabitacion()).thenReturn(conteos);
 
         AsignacionResultadoDTO resultado = hotelService.asignarHabitacionesMasivo();
@@ -160,5 +164,45 @@ class HotelServiceTest {
         assertEquals(habA, participante.getHabitacion());
         assertEquals(EstadoHospedajeEnum.ASIGNADO, participante.getEstadoHospedaje());
         verify(participantRepository).saveAll(List.of(participante));
+    }
+
+    @Test
+    @DisplayName("A-09: eliminarHotel bloquea habitaciones y rechaza si hay participantes asignados")
+    void eliminarHotel_conHabitacionesOcupadas_rechazaBadRequest() {
+        UUID hotelId = UUID.randomUUID();
+        HotelEntity hotel = new HotelEntity();
+        hotel.setId(hotelId);
+        hotel.setNombre("Hotel Central");
+
+        when(hotelRepository.findById(hotelId)).thenReturn(Optional.of(hotel));
+        when(habitacionRepository.findByHotelIdForUpdate(hotelId)).thenReturn(List.of());
+        when(habitacionRepository.countParticipantesAsignadosByHotelId(hotelId)).thenReturn(3L);
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> hotelService.eliminarHotel(hotelId));
+        assertTrue(ex.getMessage().contains("3 participante(s) asignado(s)"));
+        verify(habitacionRepository).findByHotelIdForUpdate(hotelId);
+        verify(hotelRepository, never()).delete(any());
+        verify(hotelRepository, never()).deleteById(any());
+    }
+
+    @Test
+    @DisplayName("A-09: eliminarHotel elimina hotel cuando no tiene participantes asignados y lanza 404 si no existe")
+    void eliminarHotel_sinOcupacion_eliminaYRechazaNoExistente() {
+        UUID missingId = UUID.randomUUID();
+        when(hotelRepository.findById(missingId)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> hotelService.eliminarHotel(missingId));
+
+        UUID hotelId = UUID.randomUUID();
+        HotelEntity hotel = new HotelEntity();
+        hotel.setId(hotelId);
+        when(hotelRepository.findById(hotelId)).thenReturn(Optional.of(hotel));
+        when(habitacionRepository.findByHotelIdForUpdate(hotelId)).thenReturn(List.of());
+        when(habitacionRepository.countParticipantesAsignadosByHotelId(hotelId)).thenReturn(0L);
+
+        hotelService.eliminarHotel(hotelId);
+
+        verify(habitacionRepository).findByHotelIdForUpdate(hotelId);
+        verify(habitacionRepository).countParticipantesAsignadosByHotelId(hotelId);
+        verify(hotelRepository).delete(hotel);
     }
 }

@@ -1,6 +1,5 @@
 package com.zendov.modulos.boletos.controllers;
 
-import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.http.ContentDisposition;
@@ -16,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.zendov.core.config.ApiRoutes;
 import com.zendov.core.security.annotations.RequiresModule;
+import com.zendov.modulos.boletos.dtos.BoletoEmisionResponseDTO;
 import com.zendov.modulos.boletos.services.BoletoService;
 import com.zendov.shared.enums.ModuloEnum;
 import lombok.extern.slf4j.Slf4j;
@@ -37,23 +37,12 @@ public class BoletoController {
     // ===========================================================
 
     @PostMapping("/enviar/{id}")
-    public ResponseEntity<Map<String, String>> enviarBoleto(@PathVariable UUID id) {
+    public ResponseEntity<BoletoEmisionResponseDTO> enviarBoleto(@PathVariable UUID id) {
         log.info("Solicitud de validación y emisión de boleto para participante: {}", id);
-
-        try {
-            boletoService.enviarBoletoIndividual(id);
-            return ResponseEntity.ok(Map.of(
-                    "mensaje",
-                    "Boleto generado exitosamente. La entrega por correo se gestiona a través del servicio de notificaciones.",
-                    "participanteId", id.toString()));
-        } catch (IllegalStateException ex) {
-            log.warn("Intento de emisión de boleto para participante no confirmado {}: {}", id, ex.getMessage());
-            return ResponseEntity
-                    .status(HttpStatus.BAD_REQUEST)
-                    .body(Map.of(
-                            "error", ex.getMessage(),
-                            "participanteId", id.toString()));
-        }
+        boletoService.enviarBoletoIndividual(id);
+        return ResponseEntity.ok(new BoletoEmisionResponseDTO(
+                "Boleto generado exitosamente. La entrega por correo se gestiona a través del servicio de notificaciones.",
+                id));
     }
 
     // ===========================================================

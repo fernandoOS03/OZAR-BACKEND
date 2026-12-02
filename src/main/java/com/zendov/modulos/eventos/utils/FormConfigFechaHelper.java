@@ -42,10 +42,6 @@ public final class FormConfigFechaHelper {
         return extraerFechaMetadata(formConfig, "fechaInicio");
     }
 
-    public static Optional<LocalDate> extraerFechaFin(JsonNode formConfig) {
-        return extraerFechaMetadata(formConfig, "fechaFin");
-    }
-
     public static String extraerFechaTextoEvento(JsonNode formConfig) {
         JsonNode root = unwrapConfig(formConfig);
         if (root == null || !root.isObject()) {

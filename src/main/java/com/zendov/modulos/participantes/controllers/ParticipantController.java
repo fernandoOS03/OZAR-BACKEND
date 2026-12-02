@@ -1,8 +1,10 @@
 package com.zendov.modulos.participantes.controllers;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,25 +21,37 @@ import com.zendov.modulos.participantes.dtos.ParticipanteResponseDTO;
 import com.zendov.modulos.participantes.dtos.ParticipanteSinGrupoDTO;
 import com.zendov.modulos.participantes.dtos.EvaluacionEstadoResponseDTO;
 import com.zendov.core.config.ApiRoutes;
+import com.zendov.core.multitenancy.TenantContext;
+import com.zendov.core.security.RateLimitingService;
 import com.zendov.modulos.participantes.services.ParticipantService;
 
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.data.domain.Pageable;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/participantes")
-@RequiredArgsConstructor
 public class ParticipantController {
 
 	private final ParticipantService service;
+	private final RateLimitingService rateLimitingService;
+
+	@Autowired
+	public ParticipantController(ParticipantService service, RateLimitingService rateLimitingService) {
+		this.service = Objects.requireNonNull(service, "service no puede ser null");
+		this.rateLimitingService = rateLimitingService != null ? rateLimitingService : new RateLimitingService();
+	}
+
+	public ParticipantController(ParticipantService service) {
+		this(service, new RateLimitingService());
+	}
 
 	// ==========================================================
 	// 1. ENDPOINT : Listar todos los participantes (Admin)
 	// ==========================================================
 	@GetMapping
-	public ResponseEntity<?> listarTodos(
+	public ResponseEntity<Object> listarTodos(
 			@RequestParam(required = false) Integer page,
 			@RequestParam(required = false) Integer size,
 			Pageable pageable) {
@@ -78,7 +92,15 @@ public class ParticipantController {
 	// Si el body trae origenAdmin=true exige token (alto desde el panel).
 	// ==========================================================
 	@PostMapping
-	public ResponseEntity<ParticipanteResponseDTO> registrar(@RequestBody @Valid ParticipanteRegistroDTO dto) {
+	public ResponseEntity<ParticipanteResponseDTO> registrar(
+			@RequestBody @Valid ParticipanteRegistroDTO dto,
+			HttpServletRequest httpRequest) {
+		String clientIp = rateLimitingService.resolveClientIp(httpRequest);
+		String tenantId = TenantContext.getCurrentTenant();
+		String tenantKey = (tenantId != null && !tenantId.isBlank()) ? tenantId : "unknown";
+		rateLimitingService.checkAllowed("participantes:register:ip:" + clientIp, 10);
+		rateLimitingService.checkAllowed("participantes:register:tenant:" + tenantKey, 60);
+
 		ParticipanteResponseDTO respuesta = service.registrarParticipante(dto);
 		return ResponseEntity.status(HttpStatus.CREATED).body(respuesta);
 	}

@@ -6,6 +6,8 @@ import jakarta.persistence.Query;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Collections;
 import java.util.List;
 
@@ -42,7 +44,7 @@ public class DashboardQueryRepository {
                           CAST(COUNT(*) AS INTEGER) AS total,
                           CAST(COUNT(*) FILTER (WHERE p.estado_general IN ('CONFIRMADO', 'COMPLETADO')) AS INTEGER) AS completados,
                           CAST(COUNT(*) FILTER (WHERE p.estado_general = 'INSCRITO') AS INTEGER) AS pendientes,
-                          COALESCE(CAST(SUM(cp.total_abonado) AS DOUBLE PRECISION), 0.0) AS ingresos,
+                          COALESCE(CAST(SUM(cp.total_abonado) AS NUMERIC(19, 2)), 0.00) AS ingresos,
                           CAST(COUNT(*) FILTER (WHERE p.estado_general = 'CONFIRMADO') AS BIGINT) AS gen_confirmado,
                           CAST(COUNT(*) FILTER (WHERE p.estado_general = 'COMPLETADO') AS BIGINT) AS gen_completado,
                           CAST(COUNT(*) FILTER (WHERE p.estado_general = 'INSCRITO') AS BIGINT) AS gen_inscrito,
@@ -67,7 +69,7 @@ public class DashboardQueryRepository {
                         WHERE p.deleted_at IS NULL
                         """);
         if (query == null) {
-            return new Object[] { 0L, 0L, 0L, 0.0 };
+            return new Object[] { 0L, 0L, 0L, BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP) };
         }
         Object result = query.getSingleResult();
         if (result instanceof Object[] arr) {
@@ -209,7 +211,7 @@ public class DashboardQueryRepository {
                         SELECT
                             COALESCE(t.codigo_moneda, 'PEN') AS moneda,
                             CAST(COUNT(*) AS BIGINT) AS cantidad,
-                            CAST(COALESCE(SUM(t.monto), 0.0) AS DOUBLE PRECISION) AS total
+                            CAST(COALESCE(SUM(t.monto), 0.00) AS NUMERIC(19, 2)) AS total
                         FROM transacciones t
                         WHERE t.tipo = 'ABONO'
                         GROUP BY COALESCE(t.codigo_moneda, 'PEN')

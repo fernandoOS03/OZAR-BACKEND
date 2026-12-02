@@ -189,7 +189,7 @@ public class HotelService {
 
     @Transactional
     public HabitacionResponseDTO actualizarHabitacion(UUID hotelId, UUID habitacionId, HabitacionRequestDTO dto) {
-        HabitacionEntity habitacion = habitacionRepository.findById(habitacionId)
+        HabitacionEntity habitacion = habitacionRepository.findByIdForUpdate(habitacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Habitación no encontrada"));
 
         if (!habitacion.getHotel().getId().equals(hotelId)) {
@@ -215,7 +215,7 @@ public class HotelService {
 
     @Transactional
     public void eliminarHabitacion(UUID hotelId, UUID habitacionId) {
-        HabitacionEntity habitacion = habitacionRepository.findById(habitacionId)
+        HabitacionEntity habitacion = habitacionRepository.findByIdForUpdate(habitacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Habitación no encontrada"));
 
         if (!habitacion.getHotel().getId().equals(hotelId)) {
@@ -235,10 +235,16 @@ public class HotelService {
     @Transactional
     public void eliminarHotel(UUID id) {
         assertOwnership();
-        if (!hotelRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Hotel no encontrado");
+        HotelEntity hotel = hotelRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Hotel no encontrado"));
+        habitacionRepository.findByHotelIdForUpdate(id);
+        long ocupados = habitacionRepository.countParticipantesAsignadosByHotelId(id);
+        if (ocupados > 0) {
+            throw new BadRequestException(
+                    "No se puede eliminar el hotel porque tiene " + ocupados
+                            + " participante(s) asignado(s) en sus habitaciones. Desasígnalos primero.");
         }
-        hotelRepository.deleteById(id);
+        hotelRepository.delete(hotel);
     }
 
     @Transactional
@@ -253,7 +259,7 @@ public class HotelService {
         List<ParticipantsEntity> asignados = new ArrayList<>();
         List<UUID> noAsignados = new ArrayList<>();
 
-        List<HabitacionEntity> todasLasHabitaciones = habitacionRepository.findAll();
+        List<HabitacionEntity> todasLasHabitaciones = habitacionRepository.findAllForUpdate();
 
         Map<UUID, Long> ocupacionPorHabitacion = new HashMap<>();
         for (HabitacionEntity h : todasLasHabitaciones) {
@@ -337,16 +343,6 @@ public class HotelService {
 
     private boolean cumpleCriteriosDinamicos(ParticipantsEntity p, HabitacionEntity h) {
         return CriteriosDinamicosEvaluator.cumpleCriterios(p.getRespuestasDinamicas(), h.getCriteriosDinamicos());
-    }
-
-    private void recalcularEstadoGeneral(ParticipantsEntity participante) {
-        String tenantId = TenantContext.getCurrentTenant();
-        EventoEntity evento = (tenantId != null && !tenantId.equals(TenantContext.DEFAULT_TENANT))
-                ? eventoRepository.findByTenantId(tenantId).orElse(null)
-                : null;
-        if (evento != null) {
-            participantStateContextService.recalcularEstado(participante, evento);
-        }
     }
 
     private HabitacionEntity mapearHabitacion(HabitacionRequestDTO dto, HotelEntity hotel) {

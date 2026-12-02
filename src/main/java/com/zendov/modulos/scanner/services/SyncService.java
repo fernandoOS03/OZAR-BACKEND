@@ -1,6 +1,7 @@
 package com.zendov.modulos.scanner.services;
 
 import com.zendov.core.exceptions.EventFinishedException;
+import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantRunner;
 import com.zendov.core.security.CustomUserDetails;
@@ -189,7 +190,20 @@ public class SyncService {
         Map<String, EscaneoEntity> escaneosExistentesMap = new HashMap<>();
 
         if (!resolvedPartIds.isEmpty()) {
-            List<EscaneoEntity> escaneos = escaneoRepository.findByParticipanteIdIn(resolvedPartIds);
+            // Adquirir locks en orden determinista para evitar deadlocks entre lotes concurrentes y escaneos online
+            request.escaneos().stream()
+                    .filter(item -> item.beneficioId() != null)
+                    .map(item -> {
+                        ParticipantsEntity p = resolverParticipanteEnMemoria(
+                                item, participantesPorId, participantesPorDni, participantesPorCodigo);
+                        return p != null ? p.getId() + ":" + item.beneficioId() : null;
+                    })
+                    .filter(java.util.Objects::nonNull)
+                    .distinct()
+                    .sorted()
+                    .forEach(escaneoRepository::adquirirLockEscaneo);
+
+            List<EscaneoEntity> escaneos = escaneoRepository.findAllByParticipanteIdIn(resolvedPartIds);
             for (EscaneoEntity e : escaneos) {
                 if (e.getParticipante() != null && e.getBeneficio() != null) {
                     escaneosExistentesMap.put(e.getParticipante().getId() + "_" + e.getBeneficio().getId(), e);
@@ -423,7 +437,7 @@ public class SyncService {
             Integer page,
             Integer size) {
         EventoEntity evento = eventoRepository.findById(eventoId)
-                .orElseThrow(() -> new IllegalArgumentException("Evento no encontrado con ID: " + eventoId));
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
         if (evento.isFinalizado() && securityHelper != null) {
             CustomUserDetails cud = securityHelper.getCurrentUserOrNull();
             if (cud != null && cud.isStaff()) {

@@ -13,6 +13,6 @@ import java.util.UUID;
 public interface UserRepository extends JpaRepository<UsersEntity, UUID> {
     Optional<UsersEntity> findByEmail(String email);
 
-    @Query("SELECT u.tokenVersion FROM UsersEntity u WHERE u.userId = :userId")
+    @Query("SELECT u.tokenVersion FROM UsersEntity u WHERE u.userId = :userId AND u.estado = 1")
     Optional<Integer> findTokenVersionByUserId(@Param("userId") UUID userId);
 }

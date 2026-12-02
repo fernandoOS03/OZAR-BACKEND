@@ -22,11 +22,15 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -68,12 +72,12 @@ class BadgeParticipantQueryServiceTest {
     }
 
     @Test
-    @DisplayName("Selector all=true consulta todos los elegibles")
-    void testSelectorAll() {
+    @DisplayName("Selector all=true verifica conteo previo y pagina en chunks de 500")
+    void testSelectorAllPaginated() {
         UUID id1 = UUID.randomUUID();
-        when(repository.findAllEligible()).thenReturn(List.of(
-                new StubProjection(id1, "VIP", "Hotel Sol", "101", "{\"fullName\":\"Ana\"}")
-        ));
+        when(repository.countAllEligible()).thenReturn(1L);
+        when(repository.findAllEligiblePaginated(BadgeParticipantQueryService.PAGE_SIZE, 0))
+                .thenReturn(List.of(new StubProjection(id1, "VIP", "Hotel Sol", "101", "{\"fullName\":\"Ana\"}")));
 
         BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, true, null, null, null);
         List<BadgeParticipantQueryService.BadgeParticipantSnapshot> result = service.findEligible(req);
@@ -81,42 +85,71 @@ class BadgeParticipantQueryServiceTest {
         assertThat(result).hasSize(1);
         assertThat(result.get(0).participantId()).isEqualTo(id1);
         assertThat(result.get(0).groupName()).isEqualTo("VIP");
-        verify(repository).findAllEligible();
+        verify(repository).countAllEligible();
+        verify(repository).findAllEligiblePaginated(BadgeParticipantQueryService.PAGE_SIZE, 0);
     }
 
     @Test
-    @DisplayName("Selector groupId filtra por grupo")
+    @DisplayName("A-04: Selector all=true combina múltiples páginas de 500 filas")
+    void testSelectorAllMultiplePages() {
+        List<BadgeParticipantProjection> page1 = new ArrayList<>(500);
+        for (int i = 0; i < 500; i++) {
+            page1.add(new StubProjection(UUID.randomUUID(), "VIP", "Hotel", "100", "{}"));
+        }
+        List<BadgeParticipantProjection> page2 = List.of(
+                new StubProjection(UUID.randomUUID(), "VIP", "Hotel", "200", "{}"),
+                new StubProjection(UUID.randomUUID(), "VIP", "Hotel", "201", "{}")
+        );
+
+        when(repository.countAllEligible()).thenReturn(502L);
+        when(repository.findAllEligiblePaginated(500, 0)).thenReturn(page1);
+        when(repository.findAllEligiblePaginated(500, 500)).thenReturn(page2);
+
+        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, true, null, null, null);
+        List<BadgeParticipantQueryService.BadgeParticipantSnapshot> result = service.findEligible(req);
+
+        assertThat(result).hasSize(502);
+        verify(repository).findAllEligiblePaginated(500, 0);
+        verify(repository).findAllEligiblePaginated(500, 500);
+    }
+
+    @Test
+    @DisplayName("Selector groupId filtra por grupo con pre-conteo y paginación acotada")
     void testSelectorGroupId() {
         UUID groupId = UUID.randomUUID();
         UUID id1 = UUID.randomUUID();
-        when(repository.findEligibleByGroup(groupId)).thenReturn(List.of(
-                new StubProjection(id1, "Jóvenes", null, null, "{\"nombres\":\"Luis\"}")
-        ));
+        when(repository.countEligibleByGroup(groupId)).thenReturn(1L);
+        when(repository.findEligibleByGroupPaginated(groupId, BadgeParticipantQueryService.PAGE_SIZE, 0))
+                .thenReturn(List.of(new StubProjection(id1, "Jóvenes", null, null, "{\"nombres\":\"Luis\"}")));
 
         BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, groupId, null, null, null, null);
         List<BadgeParticipantQueryService.BadgeParticipantSnapshot> result = service.findEligible(req);
 
         assertThat(result).hasSize(1);
         assertThat(result.get(0).participantId()).isEqualTo(id1);
-        verify(repository).findEligibleByGroup(groupId);
+        verify(repository).countEligibleByGroup(groupId);
+        verify(repository).findEligibleByGroupPaginated(groupId, BadgeParticipantQueryService.PAGE_SIZE, 0);
     }
 
     @Test
-    @DisplayName("Selector participantIds consulta por IDs específicos")
+    @DisplayName("Selector participantIds consulta por IDs específicos con pre-conteo y paginación")
     void testSelectorParticipantIds() {
         UUID id1 = UUID.randomUUID();
         UUID id2 = UUID.randomUUID();
         List<UUID> ids = List.of(id1, id2);
-        when(repository.findEligibleByIds(ids)).thenReturn(List.of(
-                new StubProjection(id1, null, null, null, "{}"),
-                new StubProjection(id2, null, null, null, "{}")
-        ));
+        when(repository.countEligibleByIds(ids)).thenReturn(2L);
+        when(repository.findEligibleByIdsPaginated(ids, BadgeParticipantQueryService.PAGE_SIZE, 0))
+                .thenReturn(List.of(
+                        new StubProjection(id1, null, null, null, "{}"),
+                        new StubProjection(id2, null, null, null, "{}")
+                ));
 
         BadgeExportRequestDTO req = new BadgeExportRequestDTO(ids, null, null, null, null, null);
         List<BadgeParticipantQueryService.BadgeParticipantSnapshot> result = service.findEligible(req);
 
         assertThat(result).hasSize(2);
-        verify(repository).findEligibleByIds(ids);
+        verify(repository).countEligibleByIds(ids);
+        verify(repository).findEligibleByIdsPaginated(ids, BadgeParticipantQueryService.PAGE_SIZE, 0);
     }
 
     @Test
@@ -124,7 +157,7 @@ class BadgeParticipantQueryServiceTest {
     void testSelectorVariantIdFiltersMatchingParticipants() {
         UUID peId = UUID.randomUUID();
         UUID coId = UUID.randomUUID();
-        when(repository.findAllEligible()).thenReturn(List.of(
+        when(repository.findAllEligiblePaginated(BadgeParticipantQueryService.PAGE_SIZE, 0)).thenReturn(List.of(
                 new StubProjection(peId, "VIP", "Sonesta", "301", "{\"pais\":\"PE\"}"),
                 new StubProjection(coId, "VIP", "Sonesta", "302", "{\"pais\":\"CO\"}")
         ));
@@ -168,7 +201,7 @@ class BadgeParticipantQueryServiceTest {
         UUID vipId = UUID.randomUUID();
         UUID generalId = UUID.randomUUID();
         UUID hotelId = UUID.randomUUID();
-        when(repository.findAllEligible()).thenReturn(List.of(
+        when(repository.findAllEligiblePaginated(BadgeParticipantQueryService.PAGE_SIZE, 0)).thenReturn(List.of(
                 new StubProjection(vipId, "VIP", null, null, "{}"),
                 new StubProjection(generalId, "Regular", "Otro Hotel", "10", "{}"),
                 new StubProjection(hotelId, "Regular", "Sonesta", "205", "{}")
@@ -188,18 +221,57 @@ class BadgeParticipantQueryServiceTest {
     }
 
     @Test
-    @DisplayName("P-09: Lanza BadRequestException cuando los elegibles superan el límite de 3000 fotochecks")
-    void testFindEligibleExceedingMaxLimitThrowsBadRequest() {
-        List<BadgeParticipantProjection> rows = new java.util.ArrayList<>(3001);
-        for (int i = 0; i < 3001; i++) {
-            rows.add(new StubProjection(UUID.randomUUID(), "VIP", null, null, "{}"));
-        }
-        when(repository.findAllEligible()).thenReturn(rows);
-
-        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, true, null, null, null);
-        assertThatThrownBy(() -> service.findEligible(req))
+    @DisplayName("A-04 / P-09: Pre-count rechaza inmediatamente > 3000 sin cargar filas ni parsear JSONB")
+    void testPreCountRejectsOverMaxLimitWithoutFetchingRows() {
+        when(repository.countAllEligible()).thenReturn(3001L);
+        BadgeExportRequestDTO reqAll = new BadgeExportRequestDTO(null, null, true, null, null, null);
+        assertThatThrownBy(() -> service.findEligible(reqAll))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("3000");
+        verify(repository, never()).findAllEligiblePaginated(anyInt(), anyInt());
+
+        UUID groupId = UUID.randomUUID();
+        when(repository.countEligibleByGroup(groupId)).thenReturn(3001L);
+        BadgeExportRequestDTO reqGroup = new BadgeExportRequestDTO(null, groupId, null, null, null, null);
+        assertThatThrownBy(() -> service.findEligible(reqGroup))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("3000");
+        verify(repository, never()).findEligibleByGroupPaginated(eq(groupId), anyInt(), anyInt());
+
+        List<UUID> ids = List.of(UUID.randomUUID());
+        when(repository.countEligibleByIds(ids)).thenReturn(3001L);
+        BadgeExportRequestDTO reqIds = new BadgeExportRequestDTO(ids, null, null, null, null, null);
+        assertThatThrownBy(() -> service.findEligible(reqIds))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("3000");
+        verify(repository, never()).findEligibleByIdsPaginated(eq(ids), anyInt(), anyInt());
+    }
+
+    @Test
+    @DisplayName("A-04: variantId aborta inmediatamente al superar 3000 coincidencias sin seguir paginando")
+    void testVariantAbortsEarlyWhenMatchedExceedsMaxLimit() {
+        BadgeConfigDTO config = configWithVariants(List.of(
+                new BadgeVariantDTO("v-vip", "VIP",
+                        new BadgeConditionDTO("management.groupName", ColorRuleOperator.EQUALS, "VIP"), "#2563EB")
+        ));
+
+        for (int pageIdx = 0; pageIdx < 6; pageIdx++) {
+            List<BadgeParticipantProjection> page = new ArrayList<>(500);
+            for (int i = 0; i < 500; i++) {
+                page.add(new StubProjection(UUID.randomUUID(), "VIP", null, null, "{}"));
+            }
+            when(repository.findAllEligiblePaginated(500, pageIdx * 500)).thenReturn(page);
+        }
+        List<BadgeParticipantProjection> seventhPage = List.of(
+                new StubProjection(UUID.randomUUID(), "VIP", null, null, "{}")
+        );
+        when(repository.findAllEligiblePaginated(500, 3000)).thenReturn(seventhPage);
+
+        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, null, "v-vip", null, null);
+        assertThatThrownBy(() -> service.findEligible(req, config))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("3000");
+        verify(repository, never()).findAllEligiblePaginated(500, 3500);
     }
 
     private BadgeConfigDTO configWithVariants(List<BadgeVariantDTO> variants) {

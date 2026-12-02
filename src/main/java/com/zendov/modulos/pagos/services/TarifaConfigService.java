@@ -15,6 +15,9 @@ import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.participantes.services.ParticipantStateContextService;
 import com.zendov.shared.enums.EstadoPagoEnum;
 import com.zendov.shared.enums.MonedasEnum;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
@@ -38,9 +41,10 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
-@Transactional
 @RequiredArgsConstructor
 public class TarifaConfigService {
+
+    private static final int BATCH_SIZE = 200;
 
     private final TarifaConfigRepository repository;
     private final TarifaEvaluatorService tarifaEvaluatorService;
@@ -51,6 +55,10 @@ public class TarifaConfigService {
     private final EventoRepository eventoRepository;
     private final ParticipantStateContextService participantStateContextService;
 
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Transactional
     @CacheEvict(value = CacheConfig.TENANT_TARIFAS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
     public TarifaResponseDTO crearTarifa(TarifaRequestDTO dto) {
         if (dto.fechaInicio() != null && dto.fechaFin() != null && dto.fechaFin().isBefore(dto.fechaInicio())) {
@@ -74,21 +82,22 @@ public class TarifaConfigService {
         return new TarifaResponseDTO(saved);
     }
 
+    @Transactional(readOnly = true)
     @Cacheable(value = CacheConfig.TENANT_TARIFAS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
-    public List<TarifaConfigEntity> obtenerTarifasTenant() {
-        return repository.findAll();
+    public List<TarifaResponseDTO> obtenerTarifasTenant() {
+        return repository.findAll().stream()
+                .map(TarifaResponseDTO::new)
+                .toList();
     }
 
-    public List<TarifaConfigEntity> obtenerTarifasActivasTenant() {
-        return obtenerTarifasTenant();
-    }
-
+    @Transactional(readOnly = true)
     public List<TarifaResponseDTO> listarTodas() {
         return repository.findAll().stream()
                 .map(TarifaResponseDTO::new)
                 .toList();
     }
 
+    @Transactional
     @CacheEvict(value = CacheConfig.TENANT_TARIFAS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
     public TarifaResponseDTO actualizarTarifa(java.util.UUID id, TarifaRequestDTO dto) {
         if (dto.fechaInicio() != null && dto.fechaFin() != null && dto.fechaFin().isBefore(dto.fechaInicio())) {
@@ -114,6 +123,7 @@ public class TarifaConfigService {
         return new TarifaResponseDTO(saved);
     }
 
+    @Transactional
     @CacheEvict(value = CacheConfig.TENANT_TARIFAS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
     public void eliminarTarifa(java.util.UUID id) {
         TarifaConfigEntity tarifa = repository.findById(id)
@@ -130,48 +140,83 @@ public class TarifaConfigService {
     }
 
     private void desbloquearCuentasPorTarifa(String nombreTarifa, List<TarifaConfigEntity> tarifasRestantes, TarifaConfigEntity tarifaBase) {
-        List<ParticipantsEntity> participantesAfectados = participantRepository.findByCategoriaTarifaIgnoreCaseAndDeletedAtIsNull(nombreTarifa);
-        if (participantesAfectados == null || participantesAfectados.isEmpty()) {
-            return;
+        UUID lastId = null;
+        while (true) {
+            List<ParticipantsEntity> batch = participantRepository.findByCategoriaTarifaKeyset(
+                    nombreTarifa, lastId, PageRequest.of(0, BATCH_SIZE));
+            if (batch == null || batch.isEmpty()) {
+                break;
+            }
+
+            Map<UUID, AccountPayEntity> cuentasPorParticipante = cargarCuentasSinAbonosPorParticipante(batch);
+            List<ParticipantsEntity> participantesParaGuardar = new ArrayList<>();
+            List<AccountPayEntity> cuentasParaGuardar = new ArrayList<>();
+
+            for (ParticipantsEntity p : batch) {
+                procesarSincronizacionParticipante(p, tarifasRestantes, tarifaBase, participantesParaGuardar, cuentasParaGuardar, cuentasPorParticipante);
+            }
+
+            guardarYLimpiarCuentas(participantesParaGuardar, cuentasParaGuardar);
+
+            if (entityManager != null) {
+                entityManager.flush();
+                entityManager.clear();
+            }
+
+            lastId = batch.get(batch.size() - 1).getId();
+            if (lastId == null || batch.size() < BATCH_SIZE) {
+                break;
+            }
         }
-
-        List<ParticipantsEntity> participantesParaGuardar = new ArrayList<>();
-        List<AccountPayEntity> cuentasParaGuardar = new ArrayList<>();
-
-        Map<UUID, AccountPayEntity> cuentasPorParticipante = accountPayRepository.findAllByTotalAbonadoZero()
-                .stream()
-                .filter(c -> c.getParticipante() != null && c.getParticipante().getId() != null)
-                .collect(Collectors.toMap(c -> c.getParticipante().getId(), Function.identity(), (a, b) -> a));
-
-        for (ParticipantsEntity p : participantesAfectados) {
-            procesarSincronizacionParticipante(p, tarifasRestantes, tarifaBase, participantesParaGuardar, cuentasParaGuardar, cuentasPorParticipante);
-        }
-
-        guardarYLimpiarCuentas(participantesParaGuardar, cuentasParaGuardar);
     }
 
+    @Transactional
     public void sincronizarCuentasPendientes() {
         List<TarifaConfigEntity> tarifasVigentes = repository.buscarTarifasVigentes(LocalDate.now());
         TarifaConfigEntity tarifaBase = repository.findFirstByEsTarifaBaseTrue().orElse(null);
 
-        List<ParticipantsEntity> participantes = participantRepository.findActivePendingSync();
-        if (participantes == null || participantes.isEmpty()) {
-            return;
-        }
+        UUID lastId = null;
+        while (true) {
+            List<ParticipantsEntity> batch = participantRepository.findActivePendingSyncKeyset(
+                    lastId, PageRequest.of(0, BATCH_SIZE));
+            if (batch == null || batch.isEmpty()) {
+                break;
+            }
 
-        Map<UUID, AccountPayEntity> cuentasPorParticipante = accountPayRepository.findAllByTotalAbonadoZero()
+            Map<UUID, AccountPayEntity> cuentasPorParticipante = cargarCuentasSinAbonosPorParticipante(batch);
+            List<ParticipantsEntity> participantesParaGuardar = new ArrayList<>();
+            List<AccountPayEntity> cuentasParaGuardar = new ArrayList<>();
+
+            for (ParticipantsEntity p : batch) {
+                procesarSincronizacionParticipante(p, tarifasVigentes, tarifaBase, participantesParaGuardar, cuentasParaGuardar, cuentasPorParticipante);
+            }
+
+            guardarYLimpiarCuentas(participantesParaGuardar, cuentasParaGuardar);
+
+            if (entityManager != null) {
+                entityManager.flush();
+                entityManager.clear();
+            }
+
+            lastId = batch.get(batch.size() - 1).getId();
+            if (lastId == null || batch.size() < BATCH_SIZE) {
+                break;
+            }
+        }
+    }
+
+    private Map<UUID, AccountPayEntity> cargarCuentasSinAbonosPorParticipante(List<ParticipantsEntity> batch) {
+        List<UUID> participantIds = batch.stream()
+                .map(ParticipantsEntity::getId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (participantIds.isEmpty()) {
+            return Map.of();
+        }
+        return accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(participantIds)
                 .stream()
                 .filter(c -> c.getParticipante() != null && c.getParticipante().getId() != null)
                 .collect(Collectors.toMap(c -> c.getParticipante().getId(), Function.identity(), (a, b) -> a));
-
-        List<ParticipantsEntity> participantesParaGuardar = new ArrayList<>();
-        List<AccountPayEntity> cuentasParaGuardar = new ArrayList<>();
-
-        for (ParticipantsEntity p : participantes) {
-            procesarSincronizacionParticipante(p, tarifasVigentes, tarifaBase, participantesParaGuardar, cuentasParaGuardar, cuentasPorParticipante);
-        }
-
-        guardarYLimpiarCuentas(participantesParaGuardar, cuentasParaGuardar);
     }
 
     private void guardarYLimpiarCuentas(

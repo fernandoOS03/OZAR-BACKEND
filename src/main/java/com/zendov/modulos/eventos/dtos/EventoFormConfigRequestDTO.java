@@ -19,7 +19,7 @@ public class EventoFormConfigRequestDTO {
 
     private static final ObjectMapper SHARED_MAPPER = new ObjectMapper();
 
-    private Map<String, Object> config;
+    private JsonNode config;
 
     @Size(max = 500, message = "La URL del logo no puede exceder los 500 caracteres")
     private String logoUrl;
@@ -27,13 +27,13 @@ public class EventoFormConfigRequestDTO {
     @Size(max = 500, message = "La URL del fondo no puede exceder los 500 caracteres")
     private String fondoUrl;
 
-    private final Map<String, Object> properties = new LinkedHashMap<>();
+    private final Map<String, JsonNode> properties = new LinkedHashMap<>();
 
-    public Map<String, Object> getConfig() {
+    public JsonNode getConfig() {
         return config;
     }
 
-    public void setConfig(Map<String, Object> config) {
+    public void setConfig(JsonNode config) {
         this.config = config;
     }
 
@@ -54,20 +54,20 @@ public class EventoFormConfigRequestDTO {
     }
 
     @JsonAnySetter
-    public void addProperty(String key, Object value) {
+    public void addProperty(String key, JsonNode value) {
         if (key != null && !key.isBlank()) {
             properties.put(key, value);
         }
     }
 
     @JsonAnyGetter
-    public Map<String, Object> getProperties() {
+    public Map<String, JsonNode> getProperties() {
         return properties;
     }
 
     @JsonIgnore
     public boolean isEmptyPayload() {
-        return (config == null || config.isEmpty())
+        return (config == null || config.isNull() || config.isEmpty())
                 && logoUrl == null
                 && fondoUrl == null
                 && properties.isEmpty();
@@ -75,8 +75,8 @@ public class EventoFormConfigRequestDTO {
 
     public JsonNode toJsonNode() {
         ObjectNode root = SHARED_MAPPER.createObjectNode();
-        if (config != null) {
-            root.set("config", SHARED_MAPPER.valueToTree(config));
+        if (config != null && !config.isNull()) {
+            root.set("config", config);
         }
         if (logoUrl != null) {
             root.put("logoUrl", logoUrl);
@@ -84,7 +84,7 @@ public class EventoFormConfigRequestDTO {
         if (fondoUrl != null) {
             root.put("fondoUrl", fondoUrl);
         }
-        properties.forEach((k, v) -> root.set(k, SHARED_MAPPER.valueToTree(v)));
+        properties.forEach((k, v) -> root.set(k, v != null ? v : SHARED_MAPPER.nullNode()));
         return root;
     }
 }

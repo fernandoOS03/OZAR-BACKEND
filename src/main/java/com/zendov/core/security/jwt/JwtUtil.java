@@ -58,10 +58,6 @@ public class JwtUtil {
         this.clave = Keys.hmacShaKeyFor(raw);
     }
 
-    public String generarToken(String sub) {
-        return generarToken(sub, new HashMap<>());
-    }
-
     public String generarToken(String sub, Map<String, Object> datosExtra) {
         Map<String, Object> claims = new HashMap<>();
         if (datosExtra != null) {
@@ -104,9 +100,5 @@ public class JwtUtil {
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
-    }
-
-    public String obtenerSubject(String token) {
-        return obtenerDatos(token).getSubject();
     }
 }

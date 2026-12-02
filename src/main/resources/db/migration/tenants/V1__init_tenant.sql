@@ -276,6 +276,9 @@ CREATE INDEX IF NOT EXISTS idx_participantes_categoria_tarifa
 CREATE INDEX IF NOT EXISTS idx_participantes_categoria_estado
     ON participantes (categoria_tarifa, estado_pago);
 
+CREATE INDEX IF NOT EXISTS idx_part_updated_at_id
+    ON participantes (updated_at, id);
+
 -- grupos y habitaciones
 CREATE INDEX IF NOT EXISTS idx_grupos_maestro_id ON grupos (maestro_id);
 CREATE INDEX IF NOT EXISTS idx_grupos_criterios ON grupos (genero, edad_minima, edad_maxima);
@@ -325,3 +328,4 @@ CREATE INDEX IF NOT EXISTS idx_escaneos_beneficio ON escaneos (beneficio_id);
 CREATE INDEX IF NOT EXISTS idx_escaneos_staff ON escaneos (staff_id);
 CREATE INDEX IF NOT EXISTS idx_escaneos_fecha ON escaneos (fecha_escaneo DESC);
 CREATE INDEX IF NOT EXISTS idx_escaneos_updated_at ON escaneos (updated_at);
+CREATE INDEX IF NOT EXISTS idx_escaneos_updated_part ON escaneos (updated_at, participante_id);

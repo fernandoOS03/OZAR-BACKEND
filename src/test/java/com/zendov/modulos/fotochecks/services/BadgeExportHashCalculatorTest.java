@@ -1,6 +1,5 @@
 package com.zendov.modulos.fotochecks.services;
 
-import com.zendov.core.security.SafeAssetUrlValidator;
 import com.zendov.modulos.fotochecks.dtos.BadgeConfigDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportRequestDTO;
 import com.zendov.modulos.fotochecks.dtos.PageConfigDTO;
@@ -24,52 +23,26 @@ class BadgeExportHashCalculatorTest {
     private final BadgeExportHashCalculator hashCalculator = new BadgeExportHashCalculator();
 
     @Test
-    @DisplayName("calculateHash es determinista para mismos parámetros y cambia ante variaciones")
-    void testDeterminismoHash() {
-        UUID eventId = UUID.randomUUID();
-        Instant now = Instant.now();
-        Instant maxPart = now.minusSeconds(60);
-        PageConfigDTO pageConfig = new PageConfigDTO(PageFormat.A4, PageOrientation.PORTRAIT, BigDecimal.ONE, BigDecimal.ZERO, true);
-
-        BadgeExportRequestDTO req1 = new BadgeExportRequestDTO(null, null, null, null, true, pageConfig);
-        BadgeExportRequestDTO req2 = new BadgeExportRequestDTO(null, null, null, null, true, pageConfig);
-        BadgeExportRequestDTO req3 = new BadgeExportRequestDTO(null, UUID.randomUUID(), null, null, false, pageConfig);
-
-        String hash1 = hashCalculator.calculateHash(eventId, now, req1, maxPart);
-        String hash2 = hashCalculator.calculateHash(eventId, now, req2, maxPart);
-        String hash3 = hashCalculator.calculateHash(eventId, now, req3, maxPart);
-
-        assertNotNull(hash1);
-        assertEquals(64, hash1.length());
-        assertEquals(hash1, hash2);
-        assertNotEquals(hash1, hash3);
-    }
-
-    @Test
-    @DisplayName("calculateContentHash detecta cambios en configuración o nombre del evento")
+    @DisplayName("calculateContentHash es determinista para mismos parámetros y detecta cambios en configuración, request o nombre del evento")
     void testContentHashSensibleAConfigYNombre() {
         UUID eventId = UUID.randomUUID();
         Instant now = Instant.now();
         BadgeConfigDTO config = BadgeConfigDTO.defaultUniverseConference();
-        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, null, null, true, null);
+        PageConfigDTO pageConfig = new PageConfigDTO(PageFormat.A4, PageOrientation.PORTRAIT, BigDecimal.ONE, BigDecimal.ZERO, true);
+        BadgeExportRequestDTO req1 = new BadgeExportRequestDTO(null, null, null, null, true, pageConfig);
+        BadgeExportRequestDTO req2 = new BadgeExportRequestDTO(null, null, null, null, true, pageConfig);
+        BadgeExportRequestDTO reqDiffGroup = new BadgeExportRequestDTO(null, UUID.randomUUID(), null, null, false, pageConfig);
 
-        String h1 = hashCalculator.calculateContentHash(eventId, now, config, "https://cdn/logo.png", "Evento A", req, List.of());
-        String h2 = hashCalculator.calculateContentHash(eventId, now, config, "https://cdn/logo.png", "Evento B", req, List.of());
+        String h1 = hashCalculator.calculateContentHash(eventId, now, config, "https://cdn/logo.png", "Evento A", req1, List.of());
+        String h1Repeat = hashCalculator.calculateContentHash(eventId, now, config, "https://cdn/logo.png", "Evento A", req2, List.of());
+        String h2 = hashCalculator.calculateContentHash(eventId, now, config, "https://cdn/logo.png", "Evento B", req1, List.of());
+        String h3 = hashCalculator.calculateContentHash(eventId, now, config, "https://cdn/logo.png", "Evento A", reqDiffGroup, List.of());
 
+        assertNotNull(h1);
+        assertEquals(64, h1.length());
+        assertEquals(h1, h1Repeat);
         assertNotEquals(h1, h2);
-    }
-
-    @Test
-    @DisplayName("BadgeImageCacheUserAgent devuelve bytes cacheados sin re-descargar")
-    void testBadgeImageCacheUserAgent() {
-        SafeAssetUrlValidator validator = new SafeAssetUrlValidator("https://pub-r2.zendov.com");
-        BadgeImageCacheUserAgent agent = new BadgeImageCacheUserAgent(validator);
-
-        String sampleUrl = "https://pub-r2.zendov.com/logos/sample.png";
-        byte[] sampleBytes = new byte[]{ 0x1, 0x2, 0x3 };
-        agent.precacheImage(sampleUrl, sampleBytes);
-
-        assertArrayEquals(sampleBytes, agent.getBinaryResource(sampleUrl, null));
+        assertNotEquals(h1, h3);
     }
 
     @Test

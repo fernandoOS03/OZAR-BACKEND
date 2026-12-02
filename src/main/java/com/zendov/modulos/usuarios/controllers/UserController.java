@@ -3,33 +3,33 @@ package com.zendov.modulos.usuarios.controllers;
 import com.zendov.core.config.ApiRoutes;
 import com.zendov.core.security.RateLimitingService;
 import com.zendov.core.security.SecurityHelper;
-import com.zendov.modulos.usuarios.dtos.UserRegisterRequest;
 import com.zendov.modulos.usuarios.dtos.UserListResponse;
+import com.zendov.modulos.usuarios.dtos.UserRegisterRequest;
+import com.zendov.modulos.usuarios.dtos.UserRegistrationResponse;
+import com.zendov.modulos.usuarios.dtos.UserUpdateRequest;
+import com.zendov.modulos.usuarios.enums.EstadoUsuario;
 import com.zendov.modulos.usuarios.services.UserService;
-
-import java.util.UUID;
-
+import com.zendov.shared.dtos.RespuestaSubidaRecurso;
+import com.zendov.shared.services.AlmacenamientoService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import com.zendov.modulos.usuarios.dtos.UserUpdateRequest;
-
-import com.zendov.shared.dtos.RespuestaSubidaRecurso;
-import com.zendov.shared.services.AlmacenamientoService;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.http.MediaType;
-import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
+
+import java.util.UUID;
 
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/usuarios")
@@ -42,10 +42,10 @@ public class UserController {
     private final RateLimitingService rateLimitingService;
 
     // ==========================================================
-    // 1. ENDPOINT PÚBLICO : Registrar nuevo usuario en el sistema (AUTH-05, AUTH-07)
+    // 1. ENDPOINT PÚBLICO : Registrar nuevo usuario en el sistema (AUTH-05, AUTH-07, S-06)
     // ==========================================================
     @PostMapping
-    public ResponseEntity<UserListResponse> registrarUsuario(
+    public ResponseEntity<UserRegistrationResponse> registrarUsuario(
             @RequestBody @Valid UserRegisterRequest request,
             HttpServletRequest httpRequest) {
         String clientIp = rateLimitingService.resolveClientIp(httpRequest);
@@ -54,18 +54,13 @@ public class UserController {
         String ipKey = "register:ip:" + clientIp;
         rateLimitingService.checkAllowed(ipKey, 5);
 
-        // Rate limit por IP + email para intentos fallidos
+        // Rate limit por IP + email sin reinicio en éxito para frenar sondeo indefinido
         String email = request.email() != null ? request.email().trim().toLowerCase() : "";
-        String emailKey = "register:fail:" + clientIp + ":" + email;
+        String emailKey = "register:email:" + clientIp + ":" + email;
         rateLimitingService.checkAllowed(emailKey, 5);
 
-        try {
-            UserListResponse response = userService.registrarUsuarioPublico(request);
-            rateLimitingService.reset(emailKey);
-            return ResponseEntity.status(HttpStatus.CREATED).body(response);
-        } catch (Exception e) {
-            throw e;
-        }
+        UserRegistrationResponse response = userService.registrarUsuarioPublico(request);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
     }
 
     // ==========================================================
@@ -100,7 +95,7 @@ public class UserController {
     // 4. ENDPOINT USUARIO : Cambiar estado de la propia cuenta (Owner-Only)
     // ==========================================================
     @PatchMapping("/{id}/estado")
-    public ResponseEntity<Void> cambiarEstado(@PathVariable UUID id, @RequestParam Integer estado) {
+    public ResponseEntity<Void> cambiarEstado(@PathVariable UUID id, @RequestParam EstadoUsuario estado) {
         assertOwner(id);
         userService.cambiarEstado(id, estado);
         return ResponseEntity.ok().build();

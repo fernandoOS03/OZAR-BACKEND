@@ -28,6 +28,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URLConnection;
 import java.util.*;
@@ -483,12 +484,27 @@ public class BadgePdfRendererService {
             log.warn("URL de logo bloqueada por SafeAssetUrlValidator: {}", logoUrl);
             return null;
         }
+        HttpURLConnection httpConn = null;
         try {
             URI uri = URI.create(logoUrl);
             URLConnection conn = uri.toURL().openConnection();
-            conn.setConnectTimeout(LOGO_CONNECT_TIMEOUT_MS);
-            conn.setReadTimeout(LOGO_READ_TIMEOUT_MS);
-            try (InputStream in = conn.getInputStream();
+            if (!(conn instanceof HttpURLConnection hConn)) {
+                log.warn("Protocolo no HTTP/HTTPS rechazado al descargar logo de '{}'", logoUrl);
+                return null;
+            }
+            httpConn = hConn;
+            httpConn.setInstanceFollowRedirects(false);
+            httpConn.setConnectTimeout(LOGO_CONNECT_TIMEOUT_MS);
+            httpConn.setReadTimeout(LOGO_READ_TIMEOUT_MS);
+
+            int status = httpConn.getResponseCode();
+            if (status != HttpURLConnection.HTTP_OK) {
+                log.warn("Respuesta HTTP no exitosa ({}) al descargar logo de '{}'; redirecciones deshabilitadas",
+                        status, logoUrl);
+                return null;
+            }
+
+            try (InputStream in = httpConn.getInputStream();
                  ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[8192];
                 int total = 0;
@@ -506,6 +522,10 @@ public class BadgePdfRendererService {
         } catch (Exception e) {
             log.warn("No se pudo descargar el logo para el fotocheck desde '{}': {}", logoUrl, e.getMessage());
             return null;
+        } finally {
+            if (httpConn != null) {
+                httpConn.disconnect();
+            }
         }
     }
 

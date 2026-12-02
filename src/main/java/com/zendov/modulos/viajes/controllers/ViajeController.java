@@ -53,9 +53,9 @@ public class ViajeController {
         this(viajeService, new RateLimitingService());
     }
 
-        @GetMapping
+	@GetMapping
     @RequiresModule(ModuloEnum.VIAJES)
-    public ResponseEntity<?> listarViajes(
+    public ResponseEntity<Object> listarViajes(
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
             Pageable pageable) {
@@ -97,15 +97,11 @@ public class ViajeController {
         }
 
         log.info("Actualizando información de viaje para participante {}", id);
-        try {
-            ActualizarViajeDTO response = viajeService.actualizarViajeParticipante(dto, id);
-            if (rateLimitingService != null) {
-                rateLimitingService.reset(rateLimitKey);
-            }
-            return ResponseEntity.ok(response);
-        } catch (Exception e) {
-            throw e;
+        ActualizarViajeDTO response = viajeService.actualizarViajeParticipante(dto, id);
+        if (rateLimitingService != null) {
+            rateLimitingService.reset(rateLimitKey);
         }
+        return ResponseEntity.ok(response);
     }
 
     // C-03: Se hashea el documento antes de usarlo como clave de rate-limit

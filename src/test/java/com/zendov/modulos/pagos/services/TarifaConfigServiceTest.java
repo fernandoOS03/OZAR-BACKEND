@@ -1,8 +1,12 @@
 package com.zendov.modulos.pagos.services;
 
+import com.zendov.core.config.CacheConfig;
 import com.zendov.modulos.pagos.dtos.TarifaRequestDTO;
+import com.zendov.modulos.pagos.dtos.TarifaResponseDTO;
 import com.zendov.modulos.pagos.entities.AccountPayEntity;
 import com.zendov.modulos.pagos.entities.TarifaConfigEntity;
+import com.zendov.modulos.pagos.models.CondicionTarifa;
+import com.zendov.modulos.pagos.models.OperadorCondicionEnum;
 import com.zendov.modulos.pagos.repositories.AccountPayRepository;
 import com.zendov.modulos.pagos.repositories.TarifaConfigRepository;
 import com.zendov.modulos.pagos.repositories.TransaccionRepository;
@@ -10,6 +14,7 @@ import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.shared.enums.EstadoPagoEnum;
 import com.zendov.shared.enums.MonedasEnum;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,13 +22,22 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -103,9 +117,10 @@ class TarifaConfigServiceTest {
         cuenta2.setCodigoMoneda(MonedasEnum.PEN);
         p2.setAccountPay(cuenta2);
 
-        when(participantRepository.findByCategoriaTarifaIgnoreCaseAndDeletedAtIsNull("VIP"))
+        when(participantRepository.findByCategoriaTarifaKeyset(eq("VIP"), isNull(), any(Pageable.class)))
                 .thenReturn(List.of(p1, p2));
-        when(accountPayRepository.findAllByTotalAbonadoZero()).thenReturn(List.of(cuenta1));
+        when(accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(anyCollection()))
+                .thenReturn(List.of(cuenta1));
 
         tarifaConfigService.eliminarTarifa(tarifaVipId);
 
@@ -151,9 +166,10 @@ class TarifaConfigServiceTest {
         cuenta1.setEstado(EstadoPagoEnum.PENDIENTE);
         p1.setAccountPay(cuenta1);
 
-        when(participantRepository.findByCategoriaTarifaIgnoreCaseAndDeletedAtIsNull("VIP"))
+        when(participantRepository.findByCategoriaTarifaKeyset(eq("VIP"), isNull(), any(Pageable.class)))
                 .thenReturn(List.of(p1));
-        when(accountPayRepository.findAllByTotalAbonadoZero()).thenReturn(List.of(cuenta1));
+        when(accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(anyCollection()))
+                .thenReturn(List.of(cuenta1));
 
         tarifaConfigService.eliminarTarifa(tarifaVipId);
 
@@ -194,9 +210,10 @@ class TarifaConfigServiceTest {
         cuenta1.setEstado(EstadoPagoEnum.PENDIENTE);
         p1.setAccountPay(cuenta1);
 
-        when(participantRepository.findByCategoriaTarifaIgnoreCaseAndDeletedAtIsNull("VIP"))
+        when(participantRepository.findByCategoriaTarifaKeyset(eq("VIP"), isNull(), any(Pageable.class)))
                 .thenReturn(List.of(p1));
-        when(accountPayRepository.findAllByTotalAbonadoZero()).thenReturn(List.of(cuenta1));
+        when(accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(anyCollection()))
+                .thenReturn(List.of(cuenta1));
 
         tarifaConfigService.eliminarTarifa(tarifaVipId);
 
@@ -222,8 +239,10 @@ class TarifaConfigServiceTest {
         ParticipantsEntity p1 = new ParticipantsEntity();
         p1.setId(p1Id);
 
-        when(participantRepository.findActivePendingSync()).thenReturn(List.of(p1));
-        when(accountPayRepository.findAllByTotalAbonadoZero()).thenReturn(List.of());
+        when(participantRepository.findActivePendingSyncKeyset(isNull(), any(Pageable.class)))
+                .thenReturn(List.of(p1));
+        when(accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(anyCollection()))
+                .thenReturn(List.of());
 
         tarifaConfigService.sincronizarCuentasPendientes();
 
@@ -265,8 +284,10 @@ class TarifaConfigServiceTest {
         cuenta1.setTotalAbonado(BigDecimal.ZERO);
         cuenta1.setCodigoMoneda(MonedasEnum.PEN);
 
-        when(participantRepository.findActivePendingSync()).thenReturn(List.of(p1));
-        when(accountPayRepository.findAllByTotalAbonadoZero()).thenReturn(List.of(cuenta1));
+        when(participantRepository.findActivePendingSyncKeyset(isNull(), any(Pageable.class)))
+                .thenReturn(List.of(p1));
+        when(accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(anyCollection()))
+                .thenReturn(List.of(cuenta1));
         when(tarifaEvaluatorService.evaluarTarifa(eq(p1), anyList())).thenReturn(tarifaVip);
 
         tarifaConfigService.crearTarifa(dto);
@@ -316,8 +337,10 @@ class TarifaConfigServiceTest {
         cuenta1.setTotalAbonado(BigDecimal.ZERO);
         cuenta1.setCodigoMoneda(MonedasEnum.PEN);
 
-        when(participantRepository.findActivePendingSync()).thenReturn(List.of(p1));
-        when(accountPayRepository.findAllByTotalAbonadoZero()).thenReturn(List.of(cuenta1));
+        when(participantRepository.findActivePendingSyncKeyset(isNull(), any(Pageable.class)))
+                .thenReturn(List.of(p1));
+        when(accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(anyCollection()))
+                .thenReturn(List.of(cuenta1));
         when(tarifaEvaluatorService.evaluarTarifa(eq(p1), anyList())).thenReturn(tarifaBeca);
 
         tarifaConfigService.crearTarifa(dto);
@@ -378,8 +401,10 @@ class TarifaConfigServiceTest {
         cuenta2.setEstado(EstadoPagoEnum.PARCIAL);
         cuenta2.setCodigoMoneda(MonedasEnum.PEN);
 
-        when(participantRepository.findActivePendingSync()).thenReturn(List.of(p1));
-        when(accountPayRepository.findAllByTotalAbonadoZero()).thenReturn(List.of(cuenta1));
+        when(participantRepository.findActivePendingSyncKeyset(isNull(), any(Pageable.class)))
+                .thenReturn(List.of(p1));
+        when(accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(anyCollection()))
+                .thenReturn(List.of(cuenta1));
         when(tarifaEvaluatorService.evaluarTarifa(eq(p1), anyList())).thenReturn(tarifaVip);
 
         tarifaConfigService.crearTarifa(dto);
@@ -402,5 +427,173 @@ class TarifaConfigServiceTest {
         // Se persiste en lote únicamente a P1 y Cuenta1
         verify(participantRepository).saveAll(List.of(p1));
         verify(accountPayRepository).saveAll(List.of(cuenta1));
+    }
+
+    @Test
+    @DisplayName("A-02: TarifaConfigService sin @Transactional de clase, sin obtenerTarifasActivasTenant, y obtenerTarifasTenant cachea DTOs inmutables")
+    void obtenerTarifasTenant_retornaDTOsInmutablesSinSelfInvocationNiTransactionalDeClase() throws Exception {
+        assertNull(TarifaConfigService.class.getAnnotation(Transactional.class),
+                "TarifaConfigService no debe tener @Transactional a nivel de clase");
+        assertThrows(NoSuchMethodException.class,
+                () -> TarifaConfigService.class.getDeclaredMethod("obtenerTarifasActivasTenant"),
+                "obtenerTarifasActivasTenant() debe haber sido eliminado");
+
+        Method obtenerMethod = TarifaConfigService.class.getDeclaredMethod("obtenerTarifasTenant");
+        Transactional txObtener = obtenerMethod.getAnnotation(Transactional.class);
+        assertNotNull(txObtener);
+        assertTrue(txObtener.readOnly());
+        Cacheable cacheable = obtenerMethod.getAnnotation(Cacheable.class);
+        assertNotNull(cacheable);
+        assertArrayEquals(new String[]{CacheConfig.TENANT_TARIFAS_CACHE}, cacheable.value());
+
+        Method listarMethod = TarifaConfigService.class.getDeclaredMethod("listarTodas");
+        Transactional txListar = listarMethod.getAnnotation(Transactional.class);
+        assertNotNull(txListar);
+        assertTrue(txListar.readOnly());
+
+        tarifaVip.setPrecios(new HashMap<>(Map.of(MonedasEnum.PEN, new BigDecimal("150.00"))));
+        tarifaVip.setReglasCondicionales(new ArrayList<>(List.of(
+                new CondicionTarifa("pais", OperadorCondicionEnum.IGUAL_A, "Peru"))));
+        when(repository.findAll()).thenReturn(List.of(tarifaVip));
+
+        List<TarifaResponseDTO> resultado = tarifaConfigService.obtenerTarifasTenant();
+        assertEquals(1, resultado.size());
+        assertThrows(UnsupportedOperationException.class, () -> resultado.add(resultado.get(0)));
+        assertThrows(UnsupportedOperationException.class, () -> resultado.get(0).precios().put(MonedasEnum.USD, BigDecimal.TEN));
+        assertThrows(UnsupportedOperationException.class, () -> resultado.get(0).reglasCondicionales().clear());
+    }
+
+    @Test
+    @DisplayName("A-04: sincronizarCuentasPendientes pagina con cursor keyset de 200 en 200 sin omitir filas ni usar findAll")
+    void sincronizarCuentasPendientes_paginaConKeysetDe200En200YFlusheaEntityManager() {
+        EntityManager mockEm = mock(EntityManager.class);
+        ReflectionTestUtils.setField(tarifaConfigService, "entityManager", mockEm);
+
+        when(repository.buscarTarifasVigentes(any(LocalDate.class))).thenReturn(List.of(tarifaBase));
+        when(repository.findFirstByEsTarifaBaseTrue()).thenReturn(Optional.of(tarifaBase));
+
+        List<ParticipantsEntity> batch1 = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            ParticipantsEntity p = new ParticipantsEntity();
+            p.setId(UUID.randomUUID());
+            batch1.add(p);
+        }
+        UUID lastIdBatch1 = batch1.get(199).getId();
+
+        ParticipantsEntity p201 = new ParticipantsEntity();
+        p201.setId(UUID.randomUUID());
+        List<ParticipantsEntity> batch2 = List.of(p201);
+
+        when(participantRepository.findActivePendingSyncKeyset(isNull(), eq(PageRequest.of(0, 200))))
+                .thenReturn(batch1);
+        when(participantRepository.findActivePendingSyncKeyset(eq(lastIdBatch1), eq(PageRequest.of(0, 200))))
+                .thenReturn(batch2);
+        when(accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(anyCollection()))
+                .thenReturn(List.of());
+
+        tarifaConfigService.sincronizarCuentasPendientes();
+
+        verify(participantRepository).findActivePendingSyncKeyset(isNull(), eq(PageRequest.of(0, 200)));
+        verify(participantRepository).findActivePendingSyncKeyset(eq(lastIdBatch1), eq(PageRequest.of(0, 200)));
+        verify(accountPayRepository, times(2)).findByParticipanteIdInAndTotalAbonadoZero(anyCollection());
+        verify(accountPayRepository, times(2)).saveAll(anyList());
+        verify(participantRepository, times(2)).saveAll(anyList());
+        verify(mockEm, times(2)).flush();
+        verify(mockEm, times(2)).clear();
+    }
+
+    @Test
+    @DisplayName("A-04: eliminarTarifa desbloquea multiples lotes con cursor keyset sin saltar filas tras mutar categoriaTarifa")
+    void eliminarTarifa_desbloqueaMultiplesLotesConKeysetCursor() {
+        EntityManager mockEm = mock(EntityManager.class);
+        ReflectionTestUtils.setField(tarifaConfigService, "entityManager", mockEm);
+
+        when(repository.findById(tarifaVipId)).thenReturn(Optional.of(tarifaVip));
+        when(repository.buscarTarifasVigentes(any(LocalDate.class))).thenReturn(List.of(tarifaBase));
+        when(repository.findFirstByEsTarifaBaseTrue()).thenReturn(Optional.of(tarifaBase));
+
+        List<ParticipantsEntity> batch1 = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            ParticipantsEntity p = new ParticipantsEntity();
+            p.setId(UUID.randomUUID());
+            p.setCategoriaTarifa("VIP");
+            batch1.add(p);
+        }
+        UUID lastIdBatch1 = batch1.get(199).getId();
+
+        ParticipantsEntity p201 = new ParticipantsEntity();
+        p201.setId(UUID.randomUUID());
+        p201.setCategoriaTarifa("VIP");
+        List<ParticipantsEntity> batch2 = List.of(p201);
+
+        when(participantRepository.findByCategoriaTarifaKeyset(eq("VIP"), isNull(), eq(PageRequest.of(0, 200))))
+                .thenReturn(batch1);
+        when(participantRepository.findByCategoriaTarifaKeyset(eq("VIP"), eq(lastIdBatch1), eq(PageRequest.of(0, 200))))
+                .thenReturn(batch2);
+        when(accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(anyCollection()))
+                .thenReturn(List.of());
+
+        tarifaConfigService.eliminarTarifa(tarifaVipId);
+
+        assertEquals("GENERAL_BASE", p201.getCategoriaTarifa());
+        verify(participantRepository).findByCategoriaTarifaKeyset(eq("VIP"), isNull(), eq(PageRequest.of(0, 200)));
+        verify(participantRepository).findByCategoriaTarifaKeyset(eq("VIP"), eq(lastIdBatch1), eq(PageRequest.of(0, 200)));
+        verify(accountPayRepository, times(2)).findByParticipanteIdInAndTotalAbonadoZero(anyCollection());
+        verify(mockEm, times(2)).flush();
+        verify(mockEm, times(2)).clear();
+    }
+
+    @Test
+    @DisplayName("A-04 Probe: Lote de 200 con mezcla de totalAbonado=0 y totalAbonado>0 (incluyendo la fila 200) avanza lastId usando toda la página")
+    void eliminarTarifa_loteMixtoConUltimaFilaConAbonos_avanzaCursorConTodaLaPagina() {
+        when(repository.findById(tarifaVipId)).thenReturn(Optional.of(tarifaVip));
+        when(repository.buscarTarifasVigentes(any(LocalDate.class))).thenReturn(List.of(tarifaBase));
+        when(repository.findFirstByEsTarifaBaseTrue()).thenReturn(Optional.of(tarifaBase));
+
+        List<ParticipantsEntity> batch1 = new ArrayList<>();
+        List<AccountPayEntity> zeroAccountsBatch1 = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            ParticipantsEntity p = new ParticipantsEntity();
+            p.setId(UUID.randomUUID());
+            p.setCategoriaTarifa("VIP");
+            AccountPayEntity acc = new AccountPayEntity();
+            acc.setId(UUID.randomUUID());
+            acc.setParticipante(p);
+            if (i < 100) {
+                acc.setTotalAbonado(BigDecimal.ZERO);
+                zeroAccountsBatch1.add(acc);
+            } else {
+                // La segunda mitad (incluyendo el índice 199 al borde del batch) tiene abono > 0
+                acc.setTotalAbonado(new BigDecimal("50.00"));
+                acc.setTarifaCongelada(new BigDecimal("150.00"));
+                p.setAccountPay(acc);
+            }
+            batch1.add(p);
+        }
+        UUID lastIdBatch1 = batch1.get(199).getId();
+
+        ParticipantsEntity p201 = new ParticipantsEntity();
+        p201.setId(UUID.randomUUID());
+        p201.setCategoriaTarifa("VIP");
+        AccountPayEntity acc201 = new AccountPayEntity();
+        acc201.setId(UUID.randomUUID());
+        acc201.setParticipante(p201);
+        acc201.setTotalAbonado(BigDecimal.ZERO);
+
+        when(participantRepository.findByCategoriaTarifaKeyset(eq("VIP"), isNull(), eq(PageRequest.of(0, 200))))
+                .thenReturn(batch1);
+        when(participantRepository.findByCategoriaTarifaKeyset(eq("VIP"), eq(lastIdBatch1), eq(PageRequest.of(0, 200))))
+                .thenReturn(List.of(p201));
+        when(accountPayRepository.findByParticipanteIdInAndTotalAbonadoZero(anyCollection()))
+                .thenReturn(zeroAccountsBatch1)
+                .thenReturn(List.of(acc201));
+
+        tarifaConfigService.eliminarTarifa(tarifaVipId);
+
+        assertEquals("GENERAL_BASE", batch1.get(0).getCategoriaTarifa());
+        assertEquals("VIP", batch1.get(199).getCategoriaTarifa());
+        assertEquals("GENERAL_BASE", p201.getCategoriaTarifa());
+        verify(participantRepository).findByCategoriaTarifaKeyset(eq("VIP"), isNull(), eq(PageRequest.of(0, 200)));
+        verify(participantRepository).findByCategoriaTarifaKeyset(eq("VIP"), eq(lastIdBatch1), eq(PageRequest.of(0, 200)));
     }
 }

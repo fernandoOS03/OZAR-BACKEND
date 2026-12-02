@@ -11,12 +11,14 @@ import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SafeAssetUrlValidator;
 import com.zendov.core.security.SecurityHelper;
 import com.zendov.core.security.services.EventModuleCapabilityService;
+import com.zendov.modulos.eventos.dtos.EventoFormConfigRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoResponseDTO;
 import com.zendov.modulos.eventos.dtos.FormConfigRequestDTO;
 import com.zendov.modulos.eventos.dtos.FormularioPublicoResponseDTO;
 import com.zendov.modulos.eventos.entities.EventConfiguration;
 import com.zendov.modulos.eventos.entities.EventoEntity;
+import com.zendov.modulos.eventos.events.EventoActualizadoEvent;
 import com.zendov.modulos.eventos.repositories.EventConfigurationRepository;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.formularios.dtos.FormularioCampoBulkItemDTO;
@@ -26,6 +28,7 @@ import com.zendov.modulos.formularios.enums.TipoCampoEnum;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
 import com.zendov.modulos.formularios.services.FormularioCampoService;
 import com.zendov.modulos.pagos.services.CanalPagoService;
+import com.zendov.modulos.reportes.dtos.DashboardResumen;
 import com.zendov.modulos.reportes.services.ReportesService;
 import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.shared.services.AlmacenamientoService;
@@ -42,9 +45,11 @@ import org.mockito.quality.Strictness;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import javax.sql.DataSource;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
@@ -547,5 +552,171 @@ class EventoServiceTest {
         when(eventoRepository.findById(faltante)).thenReturn(Optional.empty());
         assertThrows(ResourceNotFoundException.class,
                 () -> eventoService.actualizarFormConfig(faltante, objectMapper.createObjectNode()));
+    }
+
+    @Test
+    @DisplayName("S-04: crearEvento rechaza logoUrl y fondoUrl inválidos en formConfig antes de subir banner o crear esquema")
+    void crearEvento_rechazaUrlsInvalidasEnFormConfigAntesDeR2YBd() throws Exception {
+        String evilLogo = "http://169.254.169.254/latest/meta-data/";
+        String evilFondo = "https://attacker.example/fondo.png";
+        when(safeAssetUrlValidator.isValid(evilLogo)).thenReturn(false);
+        when(safeAssetUrlValidator.isValid(evilFondo)).thenReturn(false);
+
+        EventoRequestDTO reqLogo = buildRequestConCampos();
+        reqLogo.setConfiguracion(new FormConfigRequestDTO(
+                objectMapper.readTree("{\"logoUrl\":\"" + evilLogo + "\"}")));
+        assertThrows(BadRequestException.class, () -> eventoService.crearEvento(reqLogo, bannerFile));
+
+        EventoRequestDTO reqNestedLogo = buildRequestConCampos();
+        reqNestedLogo.setConfiguracion(new FormConfigRequestDTO(
+                objectMapper.readTree("{\"config\":{\"logoUrl\":\"http://127.0.0.1/logo.png\"}}")));
+        when(safeAssetUrlValidator.isValid("http://127.0.0.1/logo.png")).thenReturn(false);
+        assertThrows(BadRequestException.class, () -> eventoService.crearEvento(reqNestedLogo, bannerFile));
+
+        EventoRequestDTO reqFondo = buildRequestConCampos();
+        reqFondo.setConfiguracion(new FormConfigRequestDTO(
+                objectMapper.readTree("{\"config\":{\"fondoUrl\":\"" + evilFondo + "\"}}")));
+        assertThrows(BadRequestException.class, () -> eventoService.crearEvento(reqFondo, bannerFile));
+
+        verify(almacenamientoService, never()).subirBannerNuevoEvento(any(), any());
+        verify(eventoRepository, never()).saveAndFlush(any());
+        verify(tenantMigrationService, never()).provisionarEsquemaNuevo(anyString());
+    }
+
+    @Test
+    @DisplayName("S-04: editarEvento (aplicarCambiosEvento) rechaza bannerUrl y logoUrl/fondoUrl inválidos")
+    void editarEvento_rechazaBannerYFormConfigUrlsInvalidas() throws Exception {
+        when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        EventoEntity entidad = eventoActivo();
+        entidad.setConfiguration(EventConfiguration.defaultForEvento(entidad));
+        when(eventoRepository.findById(entidad.getId())).thenReturn(Optional.of(entidad));
+
+        String invalidBanner = "https://evil.example/banner.png";
+        when(safeAssetUrlValidator.isValid(invalidBanner)).thenReturn(false);
+        EventoRequestDTO reqBanner = new EventoRequestDTO();
+        reqBanner.setNombre("Congreso");
+        reqBanner.setSlug(SLUG);
+        reqBanner.setBannerUrl(invalidBanner);
+        assertThrows(BadRequestException.class, () -> eventoService.editarEvento(entidad.getId(), reqBanner));
+
+        String invalidLogo = "http://localhost:8080/logo.png";
+        when(safeAssetUrlValidator.isValid(invalidLogo)).thenReturn(false);
+        EventoRequestDTO reqForm = new EventoRequestDTO();
+        reqForm.setNombre("Congreso");
+        reqForm.setSlug(SLUG);
+        reqForm.setConfiguracion(new FormConfigRequestDTO(
+                objectMapper.readTree("{\"logoUrl\":\"" + invalidLogo + "\"}")));
+        assertThrows(BadRequestException.class, () -> eventoService.editarEvento(entidad.getId(), reqForm));
+
+        String nestedEvilLogo = "http://127.0.0.1/nested-logo.png";
+        String nestedEvilFondo = "http://127.0.0.1/nested-fondo.png";
+        when(safeAssetUrlValidator.isValid(nestedEvilLogo)).thenReturn(false);
+        when(safeAssetUrlValidator.isValid(nestedEvilFondo)).thenReturn(false);
+        EventoRequestDTO reqNestedForm = new EventoRequestDTO();
+        reqNestedForm.setNombre("Congreso");
+        reqNestedForm.setSlug(SLUG);
+        reqNestedForm.setConfiguracion(new FormConfigRequestDTO(
+                objectMapper.readTree("{\"config\":{\"logoUrl\":\"" + nestedEvilLogo + "\",\"fondoUrl\":\"" + nestedEvilFondo + "\"}}")));
+        assertThrows(BadRequestException.class, () -> eventoService.editarEvento(entidad.getId(), reqNestedForm));
+
+        verify(eventoRepository, never()).save(any());
+        verify(transactionManager, times(3)).rollback(any());
+    }
+
+    @Test
+    @DisplayName("S-04: actualizarFormConfig rechaza logoUrl y fondoUrl inválidos")
+    void actualizarFormConfig_rechazaUrlsInvalidas() throws Exception {
+        String invalidLogo = "https://evil.example/logo.png";
+        when(safeAssetUrlValidator.isValid(invalidLogo)).thenReturn(false);
+
+        assertThrows(BadRequestException.class, () -> eventoService.actualizarFormConfig(
+                UUID.randomUUID(),
+                objectMapper.readTree("{\"config\":{\"logoUrl\":\"" + invalidLogo + "\"}}")));
+
+        verify(eventoRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("A-01 & A-03: actualizarBanner no tiene @Transactional, publica EventoActualizadoEvent en tx y ejecuta mapToDTO post-commit")
+    void actualizarBanner_transaccionYEventoPostCommit() throws NoSuchMethodException {
+        assertFalse(EventoService.class.getMethod("actualizarBanner", UUID.class, String.class)
+                        .isAnnotationPresent(Transactional.class),
+                "actualizarBanner no debe tener @Transactional alrededor de mapToDTO");
+
+        AtomicBoolean enTransaccion = new AtomicBoolean(false);
+        AtomicBoolean saveEnTransaccion = new AtomicBoolean(false);
+        AtomicBoolean eventEnTransaccion = new AtomicBoolean(false);
+        AtomicBoolean metricasEnTransaccion = new AtomicBoolean(true);
+
+        when(transactionManager.getTransaction(any())).thenAnswer(inv -> {
+            enTransaccion.set(true);
+            return new SimpleTransactionStatus();
+        });
+        doAnswer(inv -> {
+            enTransaccion.set(false);
+            return null;
+        }).when(transactionManager).commit(any());
+        doAnswer(inv -> {
+            enTransaccion.set(false);
+            return null;
+        }).when(transactionManager).rollback(any());
+
+        EventoEntity entidad = eventoActivo();
+        entidad.setConfiguration(EventConfiguration.defaultForEvento(entidad));
+        String bannerUrl = "https://cdn.zendovevents.com/user/banners/nuevo.webp";
+
+        when(safeAssetUrlValidator.isValid(bannerUrl)).thenReturn(true);
+        when(eventoRepository.findById(entidad.getId())).thenReturn(Optional.of(entidad));
+        when(eventoRepository.save(any(EventoEntity.class))).thenAnswer(inv -> {
+            saveEnTransaccion.set(enTransaccion.get());
+            return inv.getArgument(0);
+        });
+        doAnswer(inv -> {
+            eventEnTransaccion.set(enTransaccion.get());
+            return null;
+        }).when(applicationEventPublisher).publishEvent(any(EventoActualizadoEvent.class));
+        when(reportesService.obtenerResumen(entidad.getId())).thenAnswer(inv -> {
+            metricasEnTransaccion.set(enTransaccion.get());
+            return new DashboardResumen(12, 8, 4, new BigDecimal("1250.50"), 66.67);
+        });
+
+        EventoResponseDTO response = eventoService.actualizarBanner(entidad.getId(), bannerUrl);
+
+        assertTrue(saveEnTransaccion.get());
+        assertTrue(eventEnTransaccion.get());
+        assertFalse(metricasEnTransaccion.get());
+        assertFalse(enTransaccion.get());
+        assertEquals(bannerUrl, response.getBannerUrl());
+        assertEquals("$1,250.50", response.getRevenue());
+        assertEquals(12, response.getParticipantsCount());
+
+        ArgumentCaptor<EventoActualizadoEvent> eventCaptor = ArgumentCaptor.forClass(EventoActualizadoEvent.class);
+        verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+        assertEquals(entidad.getId(), eventCaptor.getValue().eventoId());
+        assertEquals(TENANT, eventCaptor.getValue().tenantId());
+
+        when(reportesService.obtenerResumen(entidad.getId()))
+                .thenReturn(new DashboardResumen(3, 1, 2, null, 33.33));
+        EventoResponseDTO responseNullIngresos = eventoService.actualizarBanner(entidad.getId(), bannerUrl);
+        assertEquals("$0.00", responseNullIngresos.getRevenue());
+    }
+
+    @Test
+    @DisplayName("A-07: EventoFormConfigRequestDTO usa JsonNode tipado sin Map<String, Object>")
+    void eventoFormConfigRequestDto_usaJsonNodeTipado() throws Exception {
+        EventoFormConfigRequestDTO empty = objectMapper.readValue("{}", EventoFormConfigRequestDTO.class);
+        assertTrue(empty.isEmptyPayload());
+
+        EventoFormConfigRequestDTO dto = objectMapper.readValue(
+                "{\"config\":{\"theme\":\"dark\"},\"logoUrl\":\"https://cdn.zendovevents.com/logo.png\",\"customFlag\":true}",
+                EventoFormConfigRequestDTO.class);
+        assertFalse(dto.isEmptyPayload());
+        assertEquals("dark", dto.getConfig().get("theme").asText());
+        assertTrue(dto.getProperties().get("customFlag").asBoolean());
+
+        JsonNode tree = dto.toJsonNode();
+        assertEquals("dark", tree.get("config").get("theme").asText());
+        assertEquals("https://cdn.zendovevents.com/logo.png", tree.get("logoUrl").asText());
+        assertTrue(tree.get("customFlag").asBoolean());
     }
 }

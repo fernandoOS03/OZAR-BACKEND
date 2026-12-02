@@ -1,11 +1,15 @@
 package com.zendov.core.security;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -15,6 +19,9 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -22,10 +29,29 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import com.zendov.core.multitenancy.TenantFilter;
 import com.zendov.core.security.jwt.JwtFilter;
 
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
+
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
 @EnableMethodSecurity(prePostEnabled = true)
 public class SecurityConfig {
+
+	private static final Set<String> CSRF_SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
+
+	private static final Set<String> PUBLIC_POST_CSRF_EXEMPT_PATHS = Set.of(
+			"/api/v1/auth/login",
+			"/api/v1/auth",
+			"/api/v1/scanner/auth",
+			"/api/v1/usuarios",
+			"/api/v1/participantes/viaje/verificar",
+			"/api/v1/viajes/verificar",
+			"/api/v1/viaje/verificar",
+			"/api/v1/participantes"
+	);
+
+	private static final Pattern PUBLIC_PATCH_VIAJE_PATTERN = Pattern.compile(
+			"^/api/v1/(?:viajes|viaje|participantes/viaje)/[^/]+$");
 
 	@Value("${cors.allowed-origins}")
 	private List<String> corsAllowedOrigins;
@@ -33,15 +59,42 @@ public class SecurityConfig {
 	@Value("${SWAGGER_ENABLED:false}")
 	private boolean swaggerEnabled;
 
+	@Value("${app.cookie.name:${COOKIE_NAME:zendov_token}}")
+	private String cookieName = "zendov_token";
+
+	@Value("${app.cookie.secure:${COOKIE_SECURE:true}}")
+	private boolean cookieSecure = true;
+
+	@Value("${app.cookie.same-site:${COOKIE_SAME_SITE:Lax}}")
+	private String cookieSameSite = "Lax";
+
+	@Value("${app.cookie.path:${COOKIE_PATH:/}}")
+	private String cookiePath = "/";
+
 	// ==========================================================
 	// Seguridad y Cadena de Filtros
 	// ==========================================================
 	@Bean
 	public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtFilter jwtFilter, TenantFilter tenantFilter,
 			CorsConfigurationSource corsConfigurationSource) throws Exception {
+		String resolvedCookiePath = (cookiePath != null && !cookiePath.isBlank()) ? cookiePath : "/";
+		String resolvedSameSite = (cookieSameSite != null && !cookieSameSite.isBlank()) ? cookieSameSite : "Lax";
+		CookieCsrfTokenRepository csrfTokenRepository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+		csrfTokenRepository.setCookiePath(resolvedCookiePath);
+		csrfTokenRepository.setCookieCustomizer(builder -> builder
+				.secure(cookieSecure)
+				.sameSite(resolvedSameSite));
+
+		CsrfTokenRequestAttributeHandler csrfRequestHandler = new CsrfTokenRequestAttributeHandler();
+		csrfRequestHandler.setCsrfRequestAttributeName(null);
+
 		http
 				.cors(cors -> cors.configurationSource(corsConfigurationSource))
-				.csrf(csrf -> csrf.disable())
+				.csrf(csrf -> csrf
+						.csrfTokenRepository(csrfTokenRepository)
+						.csrfTokenRequestHandler(csrfRequestHandler)
+						.requireCsrfProtectionMatcher(csrfRequestMatcher())
+				)
 				.authorizeHttpRequests(auth -> {
 					// 1. Despachos asíncronos (SSE) / error, Preflight OPTIONS y Health Check
 					auth.dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC, jakarta.servlet.DispatcherType.ERROR).permitAll();
@@ -59,6 +112,7 @@ public class SecurityConfig {
 					}
 
 					// 3. Autenticación pública acotada (AUTH-02)
+					auth.requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf").permitAll();
 					auth.requestMatchers(HttpMethod.POST,
 							"/api/v1/auth/login",
 							"/api/v1/auth",
@@ -101,7 +155,7 @@ public class SecurityConfig {
 					auth.requestMatchers("/api/v1/scanner/eventos/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/admin/**").hasAuthority("SCOPE_USER");
 					auth.requestMatchers("/api/v1/auth/me").hasAuthority("SCOPE_USER");
-					auth.requestMatchers("/actuator/**").hasAuthority("SCOPE_USER");
+					auth.requestMatchers("/actuator/**").denyAll();
 
 					// 8. Cualquier otra petición autenticada requiere SCOPE_USER
 					auth.anyRequest().hasAuthority("SCOPE_USER");
@@ -172,7 +226,9 @@ public class SecurityConfig {
 		configuration.setAllowedOrigins(origins);
 
 		configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
-		configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Tenant-ID", "Accept", "X-Internal-Migration-Key", "Idempotency-Key"));
+		configuration.setAllowedHeaders(List.of(
+				"Authorization", "Content-Type", "X-Tenant-ID", "Accept",
+				"X-Internal-Migration-Key", "Idempotency-Key", "X-XSRF-TOKEN"));
 		configuration.setExposedHeaders(List.of("Authorization", "Retry-After"));
 		configuration.setAllowCredentials(true);
 		configuration.setMaxAge(86400L);
@@ -181,6 +237,64 @@ public class SecurityConfig {
 		source.registerCorsConfiguration("/**", configuration);
 
 		return source;
+	}
+
+	// ==========================================================
+	// Matcher CSRF (S-01): Exime métodos seguros, Bearer puro y
+	// endpoints públicos sin cookie de autenticación.
+	// ==========================================================
+	private RequestMatcher csrfRequestMatcher() {
+		return request -> {
+			String method = request.getMethod();
+			if (method == null || CSRF_SAFE_METHODS.contains(method.toUpperCase(Locale.ROOT))) {
+				return false;
+			}
+
+			String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
+			if (authHeader != null && authHeader.startsWith("Bearer ") && !authHeader.substring(7).trim().isEmpty()) {
+				return false;
+			}
+
+			return hasAuthCookie(request) || !isPublicUnauthenticatedMutation(method, resolveApplicationPath(request));
+		};
+	}
+
+	private boolean hasAuthCookie(HttpServletRequest request) {
+		Cookie[] cookies = request.getCookies();
+		if (cookies == null) {
+			return false;
+		}
+		String resolvedCookieName = (cookieName != null && !cookieName.isBlank()) ? cookieName : "zendov_token";
+		for (Cookie cookie : cookies) {
+			if (resolvedCookieName.equals(cookie.getName())
+					&& cookie.getValue() != null
+					&& !cookie.getValue().isBlank()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isPublicUnauthenticatedMutation(String method, String path) {
+		if ("POST".equalsIgnoreCase(method)) {
+			return PUBLIC_POST_CSRF_EXEMPT_PATHS.contains(path);
+		}
+		if ("PATCH".equalsIgnoreCase(method)) {
+			return PUBLIC_PATCH_VIAJE_PATTERN.matcher(path).matches();
+		}
+		return false;
+	}
+
+	private static String resolveApplicationPath(HttpServletRequest request) {
+		String uri = request.getRequestURI();
+		if (uri == null) {
+			return "";
+		}
+		String contextPath = request.getContextPath();
+		if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
+			uri = uri.substring(contextPath.length());
+		}
+		return uri;
 	}
 
 	// ==========================================================

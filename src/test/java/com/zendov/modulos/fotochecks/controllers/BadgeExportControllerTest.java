@@ -5,18 +5,14 @@ import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.GlobalExceptionHandler;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
-import com.zendov.modulos.fotochecks.dtos.BadgeConfigDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportJobStatusDTO;
 import com.zendov.modulos.fotochecks.dtos.BadgeExportRequestDTO;
+import com.zendov.modulos.fotochecks.dtos.BadgeExportResult;
 import com.zendov.modulos.fotochecks.dtos.PageConfigDTO;
 import com.zendov.modulos.fotochecks.dtos.PageFormat;
 import com.zendov.modulos.fotochecks.dtos.PageOrientation;
 import com.zendov.modulos.fotochecks.enums.BadgeExportJobStatus;
-import com.zendov.modulos.fotochecks.services.BadgeConfigService;
 import com.zendov.modulos.fotochecks.services.BadgeExportJobService;
-import com.zendov.modulos.fotochecks.services.BadgeParticipantQueryService;
-import com.zendov.modulos.fotochecks.services.BadgePdfRendererService;
-import com.zendov.shared.services.AlmacenamientoService;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
@@ -38,37 +34,29 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
 class BadgeExportControllerTest {
 
     @Mock
-    private BadgeConfigService configService;
-    @Mock
-    private BadgeParticipantQueryService participantQueryService;
-    @Mock
-    private BadgePdfRendererService pdfRendererService;
-    @Mock
     private BadgeExportJobService exportJobService;
     @Mock
     private TenantOwnershipGuard tenantOwnershipGuard;
-    @Mock
-    private AlmacenamientoService almacenamientoService;
 
     private BadgeExportController controller;
     private MockMvc mockMvc;
@@ -78,14 +66,7 @@ class BadgeExportControllerTest {
     @BeforeEach
     void setUp() {
         TenantContext.setCurrentTenant("tenant_badges");
-        controller = new BadgeExportController(
-                configService,
-                participantQueryService,
-                pdfRendererService,
-                exportJobService,
-                tenantOwnershipGuard,
-                almacenamientoService
-        );
+        controller = new BadgeExportController(exportJobService, tenantOwnershipGuard);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -131,96 +112,81 @@ class BadgeExportControllerTest {
                         .content(objectMapper.writeValueAsString(invalid)))
                 .andExpect(status().isBadRequest());
 
-        verifyNoInteractions(participantQueryService, pdfRendererService, exportJobService);
+        verifyNoInteractions(exportJobService);
     }
 
     @Test
-    @DisplayName("Cache hit R2 con async=true retorna 202 Accepted JSON y evita renderizado")
-    void testExportCacheHitAsyncReturns202() {
+    @DisplayName("A-07: POST /export con resultado AsyncJob retorna 202 Accepted JSON")
+    void testExportAsyncJobReturns202() throws Exception {
         UUID eventId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
-        BadgeConfigDTO config = BadgeConfigDTO.defaultUniverseConference();
         BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, null, "v1", null, null);
-        List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants = sampleParticipants(1);
-
-        when(configService.getValidated(eventId)).thenReturn(config);
-        when(participantQueryService.findEligible(req, config)).thenReturn(participants);
-        when(exportJobService.findCachedExport(eventId, req, config, participants))
-                .thenReturn(Optional.of(new BadgeExportJobService.CachedBadgeExport(
-                        "abc", "exports/badges/" + eventId + "/abc.pdf", "https://r2/cached.pdf")));
-
         BadgeExportJobStatusDTO doneDto = new BadgeExportJobStatusDTO(
                 jobId, eventId, BadgeExportJobStatus.DONE, 1, 1, "https://r2/cached.pdf", null, Instant.now(), Instant.now());
-        when(exportJobService.createCompletedJob(eventId, 1, "https://r2/cached.pdf")).thenReturn(doneDto);
 
-        ResponseEntity<?> response = controller.export(eventId, req, true);
+        when(exportJobService.exportBadges(eventId, req, true))
+                .thenReturn(new BadgeExportResult.AsyncJob(doneDto));
 
+        ResponseEntity<Object> response = controller.export(eventId, req, true);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
         assertThat(response.getBody()).isEqualTo(doneDto);
-        verifyNoInteractions(pdfRendererService);
+        verify(tenantOwnershipGuard).assertCurrentUserOwnsEvento(eventId);
+
+        mockMvc.perform(post("/api/v1/eventos/{eventId}/badges/export?async=true", eventId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isAccepted())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.jobId").value(jobId.toString()))
+                .andExpect(jsonPath("$.status").value("DONE"));
+
+        mockMvc.perform(post("/api/v1/eventos/{eventId}/badges/export?async=true", eventId)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isAccepted())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.jobId").value(jobId.toString()))
+                .andExpect(jsonPath("$.status").value("DONE"));
     }
 
     @Test
-    @DisplayName("Cache hit R2 con async=false descarga bytes desde R2 y retorna 200 OK application/pdf")
-    void testExportCacheHitSyncReturns200PdfFromR2() {
+    @DisplayName("A-07: POST /export con resultado SyncPdf retorna 200 OK application/pdf")
+    void testExportSyncPdfReturns200Pdf() throws Exception {
         UUID eventId = UUID.randomUUID();
-        BadgeConfigDTO config = BadgeConfigDTO.defaultUniverseConference();
-        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, true, null, null, null);
-        List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants = sampleParticipants(1);
-        String key = "exports/badges/" + eventId + "/hash123.pdf";
-        byte[] cachedPdf = "%PDF-CACHED".getBytes();
+        PageConfigDTO pageConfig = new PageConfigDTO(PageFormat.A4, PageOrientation.PORTRAIT, BigDecimal.ONE, BigDecimal.ZERO, true);
+        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, true, null, null, pageConfig);
+        byte[] pdfBytes = "%PDF-EXPORT".getBytes();
 
-        when(configService.getValidated(eventId)).thenReturn(config);
-        when(participantQueryService.findEligible(req, config)).thenReturn(participants);
-        when(exportJobService.findCachedExport(eventId, req, config, participants))
-                .thenReturn(Optional.of(new BadgeExportJobService.CachedBadgeExport("hash123", key, "https://r2/signed")));
-        when(almacenamientoService.descargarObjeto(key)).thenReturn(cachedPdf);
+        when(exportJobService.exportBadges(eventId, req, false))
+                .thenReturn(new BadgeExportResult.SyncPdf(pdfBytes));
 
-        ResponseEntity<?> response = controller.export(eventId, req, false);
-
+        ResponseEntity<Object> response = controller.export(eventId, req, false);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PDF);
         assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION)).contains("fotochecks.pdf");
-        assertThat(response.getBody()).isEqualTo(cachedPdf);
-        verify(almacenamientoService).descargarObjeto(key);
-        verifyNoInteractions(pdfRendererService);
+        assertThat(response.getBody()).isEqualTo(pdfBytes);
+
+        mockMvc.perform(post("/api/v1/eventos/{eventId}/badges/export?async=false", eventId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, org.hamcrest.Matchers.containsString("fotochecks.pdf")))
+                .andExpect(content().bytes(pdfBytes));
     }
 
     @Test
-    @DisplayName("Cache miss síncrono vs asíncrono y lista vacía")
-    void testExportCacheMissSyncAsyncAndEmpty() {
+    @DisplayName("POST /export propaga BadRequestException de BadgeExportJobService al GlobalExceptionHandler")
+    void testExportEmptyParticipantsPropagatesBadRequest() {
         UUID eventId = UUID.randomUUID();
-        BadgeConfigDTO config = BadgeConfigDTO.defaultUniverseConference();
-        PageConfigDTO pageConfig = new PageConfigDTO(PageFormat.A4, PageOrientation.PORTRAIT, BigDecimal.ONE, BigDecimal.ZERO, true);
-        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, null, null, true, pageConfig);
+        BadgeExportRequestDTO req = new BadgeExportRequestDTO(null, null, null, null, true, null);
+        when(exportJobService.exportBadges(eventId, req, false))
+                .thenThrow(new BadRequestException("No se encontraron participantes registrados para exportar fotochecks."));
 
-        // Lista vacía -> BadRequestException
-        when(configService.getValidated(eventId)).thenReturn(config);
-        when(participantQueryService.findEligible(req, config)).thenReturn(List.of());
         assertThatThrownBy(() -> controller.export(eventId, req, false))
                 .isInstanceOf(BadRequestException.class);
-
-        // Sync miss
-        List<BadgeParticipantQueryService.BadgeParticipantSnapshot> participants = sampleParticipants(2);
-        byte[] rendered = "%PDF-FRESH".getBytes();
-        when(participantQueryService.findEligible(req, config)).thenReturn(participants);
-        when(exportJobService.findCachedExport(eventId, req, config, participants)).thenReturn(Optional.empty());
-        when(pdfRendererService.render(eventId, config, pageConfig, participants)).thenReturn(rendered);
-
-        ResponseEntity<?> syncResponse = controller.export(eventId, req, false);
-        assertThat(syncResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(syncResponse.getBody()).isEqualTo(rendered);
-
-        // Async miss
-        UUID jobId = UUID.randomUUID();
-        BadgeExportJobStatusDTO pendingJob = new BadgeExportJobStatusDTO(
-                jobId, eventId, BadgeExportJobStatus.PENDING, 2, 0, null, null, Instant.now(), null);
-        when(exportJobService.createJob(eventId, req, 2)).thenReturn(pendingJob);
-
-        ResponseEntity<?> asyncResponse = controller.export(eventId, req, true);
-        assertThat(asyncResponse.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
-        assertThat(asyncResponse.getBody()).isEqualTo(pendingJob);
-        verify(exportJobService).processExportAsync(jobId, eventId, "tenant_badges", req);
     }
 
     @Test
@@ -285,12 +251,5 @@ class BadgeExportControllerTest {
         SseEmitter returnedActive = controller.streamJobStatus(eventId, activeJobId);
         assertThat(returnedActive).isSameAs(activeEmitter);
         verify(exportJobService, never()).unsubscribeSse(activeJobId, activeEmitter);
-    }
-
-    private List<BadgeParticipantQueryService.BadgeParticipantSnapshot> sampleParticipants(int count) {
-        return IntStream.range(0, count)
-                .mapToObj(i -> new BadgeParticipantQueryService.BadgeParticipantSnapshot(
-                        UUID.randomUUID(), "VIP", "Hotel Sol", "10" + i, objectMapper.createObjectNode().put("nombres", "P" + i)))
-                .toList();
     }
 }

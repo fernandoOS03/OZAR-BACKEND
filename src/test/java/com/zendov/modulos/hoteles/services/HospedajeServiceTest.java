@@ -79,7 +79,7 @@ class HospedajeServiceTest {
     @DisplayName("asignarManual valida capacidad, género, edad mínima/máxima y asigna cuando cumple")
     void asignarManual_validacionesYExito() {
         when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
-        when(habitacionRepository.findById(habitacionId)).thenReturn(Optional.of(habitacion));
+        when(habitacionRepository.findByIdForUpdate(habitacionId)).thenReturn(Optional.of(habitacion));
 
         when(participantRepository.countByHabitacionId(habitacionId)).thenReturn(2L);
         assertTrue(assertThrows(UnprocessableEntityException.class,
@@ -105,5 +105,21 @@ class HospedajeServiceTest {
         assertEquals(habitacion, participante.getHabitacion());
         assertEquals(EstadoHospedajeEnum.ASIGNADO, participante.getEstadoHospedaje());
         verify(participantRepository).save(participante);
+    }
+
+    @Test
+    @DisplayName("asignarGrupoAHabitacion bloquea habitación y valida género y edad de cada miembro")
+    void asignarGrupoAHabitacion_validaGeneroYEdad() {
+        UUID grupoId = UUID.randomUUID();
+        participante.getRespuestasDinamicas().put("genero", "FEMENINO");
+
+        when(habitacionRepository.findByIdForUpdate(habitacionId)).thenReturn(Optional.of(habitacion));
+        when(participantRepository.findByGrupoId(grupoId)).thenReturn(java.util.List.of(participante));
+        when(participantRepository.countByHabitacionId(habitacionId)).thenReturn(0L);
+
+        assertTrue(assertThrows(UnprocessableEntityException.class,
+                () -> hospedajeService.asignarGrupoAHabitacion(grupoId, habitacionId))
+                .getMessage().contains("género"));
+        verify(habitacionRepository).findByIdForUpdate(habitacionId);
     }
 }

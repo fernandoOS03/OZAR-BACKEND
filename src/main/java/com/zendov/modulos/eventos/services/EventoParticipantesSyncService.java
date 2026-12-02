@@ -27,6 +27,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -65,9 +66,6 @@ public class EventoParticipantesSyncService {
             final EventConfiguration finalConfig = config != null ? config
                     : EventConfiguration.defaultForEvento(evento);
 
-            Map<UUID, AccountPayEntity> cuentasPorParticipante = null;
-            boolean cuentasCargadas = false;
-
             int pageNum = 0;
             int totalRecalculados = 0;
             boolean usingFallback = false;
@@ -93,11 +91,15 @@ public class EventoParticipantesSyncService {
                     break;
                 }
 
-                if (!cuentasCargadas) {
-                    cuentasCargadas = true;
-                    if (!pagosAnterior && finalConfig.isPagosActivo() && accountPayRepository != null) {
+                Map<UUID, AccountPayEntity> cuentasPorParticipante = Map.of();
+                if (!pagosAnterior && finalConfig.isPagosActivo() && accountPayRepository != null) {
+                    List<UUID> participanteIds = participantes.stream()
+                            .map(ParticipantsEntity::getId)
+                            .filter(Objects::nonNull)
+                            .toList();
+                    if (!participanteIds.isEmpty()) {
                         try {
-                            cuentasPorParticipante = accountPayRepository.findAll().stream()
+                            cuentasPorParticipante = accountPayRepository.findByParticipanteIdIn(participanteIds).stream()
                                     .filter(c -> c.getParticipante() != null && c.getParticipante().getId() != null)
                                     .collect(Collectors.toMap(
                                             c -> c.getParticipante().getId(),

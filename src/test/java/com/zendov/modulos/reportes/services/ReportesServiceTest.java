@@ -32,6 +32,8 @@ import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -172,7 +174,7 @@ class ReportesServiceTest {
 
         DashboardAssembler.ResumenYEstados resultado = assembler.ensamblarResumenYEstados(raw);
         assertEquals(150, resultado.resumen().totalInscripciones());
-        assertEquals(4500.50, resultado.resumen().ingresos(), 0.001);
+        assertEquals(new BigDecimal("4500.50"), resultado.resumen().ingresos());
         assertEquals(10L, resultado.estados().estadoPago().get("sin_tarifa"));
         assertEquals(100L, resultado.estados().estadoPago().get("completado"));
 
@@ -249,5 +251,45 @@ class ReportesServiceTest {
         Map<UUID, ?> resumenCache = (Map<UUID, ?>) ReflectionTestUtils.getField(legacyEntityManagerService, "resumenCache");
         assertNotNull(resumenCache);
         assertEquals(200, resumenCache.size());
+    }
+
+    @Test
+    @DisplayName("A-03: DashboardResumen y MetodoPagoDTO usan BigDecimal con escala 2 HALF_UP sin pérdida de precisión")
+    void bigDecimalPrecisionScale2HalfUp() {
+        DashboardAssembler.ResumenYEstados vacio = assembler.ensamblarResumenYEstados(null);
+        assertEquals(new BigDecimal("0.00"), vacio.resumen().ingresos());
+
+        Object[] row = new Object[] { 10L, 5L, 5L, new BigDecimal("1234.565") };
+        DashboardAssembler.ResumenYEstados redondeado = assembler.ensamblarResumenYEstados(row);
+        assertEquals(new BigDecimal("1234.57"), redondeado.resumen().ingresos());
+
+        List<MetodoPagoDTO> pagos = assembler.ensamblarPagos(List.of(
+                new Object[] { "PEN", 3L, new BigDecimal("999.994") },
+                new Object[] { "USD", 1L, "150.105" },
+                new Object[] { "EUR", 0L, null }
+        ));
+        assertEquals(3, pagos.size());
+        assertEquals(new BigDecimal("999.99"), pagos.get(0).montoTotal());
+        assertEquals(new BigDecimal("150.11"), pagos.get(1).montoTotal());
+        assertEquals(new BigDecimal("0.00"), pagos.get(2).montoTotal());
+
+        UUID sinTenantId = UUID.randomUUID();
+        EventoEntity sinTenant = new EventoEntity();
+        sinTenant.setId(sinTenantId);
+        sinTenant.setTenantId("");
+        when(eventoRepository.findById(sinTenantId)).thenReturn(Optional.of(sinTenant));
+        DashboardResumen resumenVacio = reportesService.obtenerResumen(sinTenantId);
+        assertEquals(new BigDecimal("0.00"), resumenVacio.ingresos());
+
+        // Edge types en DashboardAssembler.toBigDecimal: Float, Double, NaN, Infinity, BigInteger, String, null
+        assertEquals(new BigDecimal("10.01"), assembler.toBigDecimal(Float.valueOf(10.005f)));
+        assertEquals(new BigDecimal("10.01"), assembler.toBigDecimal(Double.valueOf(10.005d)));
+        assertEquals(new BigDecimal("0.00"), assembler.toBigDecimal(Double.NaN));
+        assertEquals(new BigDecimal("0.00"), assembler.toBigDecimal(Double.POSITIVE_INFINITY));
+        assertEquals(new BigDecimal("12345678901234567890.00"),
+                assembler.toBigDecimal(new BigInteger("12345678901234567890")));
+        assertEquals(new BigDecimal("10.01"), assembler.toBigDecimal("  10.005  "));
+        assertEquals(new BigDecimal("0.00"), assembler.toBigDecimal("not-a-number"));
+        assertEquals(new BigDecimal("0.00"), assembler.toBigDecimal(null));
     }
 }

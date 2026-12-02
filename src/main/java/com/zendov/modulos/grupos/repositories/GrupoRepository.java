@@ -6,17 +6,24 @@ import java.util.UUID;
 
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.zendov.modulos.grupos.entities.GrupoEntity;
 
+import jakarta.persistence.LockModeType;
+
 @Repository
 public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
 
     @EntityGraph(attributePaths = {"maestro", "maestro.travelInformation", "maestro.accountPay"})
     Optional<GrupoEntity> findById(UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT g FROM GrupoEntity g WHERE g.id = :id")
+    Optional<GrupoEntity> findByIdForUpdate(@Param("id") UUID id);
 
     Optional<GrupoEntity> findByMaestroId(UUID maestroId);
 
@@ -51,22 +58,4 @@ public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
             LEFT JOIN FETCH p.accountPay
             """)
     List<GrupoEntity> findAllWithMaestroAndParticipantes();
-
-    @Query("""
-            SELECT g FROM GrupoEntity g
-            WHERE (g.genero = :genero OR g.genero = 'MIXTO')
-            AND g.edadMinima <= :edad
-            AND g.edadMaxima >= :edad
-            AND (
-                SELECT COUNT(p) FROM ParticipantsEntity p
-                WHERE p.grupo = g
-                AND (g.maestro IS NULL OR p.id <> g.maestro.id)
-            ) < g.capacidadMax
-            ORDER BY (
-                SELECT COUNT(p) FROM ParticipantsEntity p
-                WHERE p.grupo = g
-                AND (g.maestro IS NULL OR p.id <> g.maestro.id)
-            ) DESC
-            """)
-    List<GrupoEntity> findGruposDisponibles(@Param("genero") String genero, @Param("edad") int edad);
 }

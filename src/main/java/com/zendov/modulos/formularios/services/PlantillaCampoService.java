@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.zendov.modulos.formularios.dtos.PlantillaCampoDTO;
 import com.zendov.modulos.formularios.entities.PlantillaCampoEntity;
+import com.zendov.modulos.formularios.enums.PlantillaModuloEnum;
 import com.zendov.modulos.formularios.repositories.PlantillaCampoRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -26,12 +27,11 @@ public class PlantillaCampoService {
     }
 
     @Transactional(readOnly = true)
-    public List<PlantillaCampoDTO> obtenerPorModulo(String modulo) {
-        if (modulo == null || modulo.isBlank()) {
+    public List<PlantillaCampoDTO> obtenerPorModulo(PlantillaModuloEnum modulo) {
+        if (modulo == null) {
             return obtenerTodas();
         }
-        String moduloNormalizado = modulo.trim().toUpperCase();
-        return plantillaCampoRepository.findByModuloOrderByOrdenAsc(moduloNormalizado).stream()
+        return plantillaCampoRepository.findByModuloOrderByOrdenAsc(modulo.name()).stream()
                 .map(this::mapToDTO)
                 .collect(Collectors.toList());
     }

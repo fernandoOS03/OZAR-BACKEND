@@ -69,8 +69,11 @@ public class UserSessionService {
         }
 
         int activeVersion = tokenVersionCache.get(userId, id ->
-                userRepository.findTokenVersionByUserId(id).orElse(1)
+                userRepository.findTokenVersionByUserId(id).orElse(-1)
         );
+        if (activeVersion < 0) {
+            return false;
+        }
 
         int tokenVer = (tokenVersion != null) ? tokenVersion : 1;
         return tokenVer >= activeVersion;

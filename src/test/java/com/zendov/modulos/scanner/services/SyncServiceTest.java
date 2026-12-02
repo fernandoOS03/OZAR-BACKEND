@@ -18,6 +18,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantRunner;
 import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
@@ -116,7 +117,7 @@ class SyncServiceTest {
         void testProcesarLoteExitoso() {
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
+                when(escaneoRepository.findAllByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
 
                 long scanTime = System.currentTimeMillis();
                 EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
@@ -152,7 +153,7 @@ class SyncServiceTest {
         void testProcesarLoteConStaffIdExplicito() {
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
+                when(escaneoRepository.findAllByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
 
                 long scanTime = System.currentTimeMillis();
                 EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
@@ -184,7 +185,7 @@ class SyncServiceTest {
 
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
+                when(escaneoRepository.findAllByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
 
                 long scanTimeOfflineMasAntiguo = System.currentTimeMillis() - (15 * 60 * 1000L);
                 EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
@@ -229,7 +230,7 @@ class SyncServiceTest {
 
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
+                when(escaneoRepository.findAllByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
 
                 long scanTimeMasReciente = System.currentTimeMillis() - (5 * 60 * 1000L);
                 EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
@@ -274,7 +275,7 @@ class SyncServiceTest {
 
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio, beneficio2));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevioBen1));
+                when(escaneoRepository.findAllByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevioBen1));
 
                 long now = System.currentTimeMillis() - 1000L;
                 EscaneoSyncItemDTO item1 = new EscaneoSyncItemDTO(participanteId.toString(), now, beneficioId,
@@ -313,7 +314,7 @@ class SyncServiceTest {
 
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
+                when(escaneoRepository.findAllByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
 
                 EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
                                 participanteId.toString(),
@@ -395,7 +396,7 @@ class SyncServiceTest {
 
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
+                when(escaneoRepository.findAllByParticipanteIdIn(any())).thenReturn(List.of(escaneoPrevio));
 
                 // Escaneo offline con timestamp más antiguo enviado por otro staff
                 long scanTimeOfflineMasAntiguo = System.currentTimeMillis() - (15 * 60 * 1000L);
@@ -421,7 +422,7 @@ class SyncServiceTest {
         void testAcotarTimestampEnElFuturo() {
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
+                when(escaneoRepository.findAllByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
 
                 // Timestamp 1 día en el futuro
                 long futureTimestamp = System.currentTimeMillis() + (24 * 60 * 60 * 1000L);
@@ -470,7 +471,7 @@ class SyncServiceTest {
 
                 when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
                 when(participantRepository.findAllById(any())).thenReturn(participantsList);
-                when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
+                when(escaneoRepository.findAllByParticipanteIdIn(any())).thenReturn(Collections.emptyList());
 
                 SyncUploadRequestDTO request = new SyncUploadRequestDTO(items, "device_test");
                 SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(request);
@@ -482,7 +483,7 @@ class SyncServiceTest {
                 // Verificar que se invocan exactamente 1 vez por lote y NO 50 veces en bucle
                 verify(beneficioRepository, times(1)).findAllById(any());
                 verify(participantRepository, times(1)).findAllById(any());
-                verify(escaneoRepository, times(1)).findByParticipanteIdIn(any());
+                verify(escaneoRepository, times(1)).findAllByParticipanteIdIn(any());
                 verify(escaneoRepository, times(1)).saveAll(argThat(list -> {
                         int count = 0;
                         for (Object o : list)
@@ -494,6 +495,36 @@ class SyncServiceTest {
                 verify(participantRepository, never()).findById(any());
                 verify(escaneoRepository, never()).findByParticipanteIdAndBeneficioId(any(), any());
                 verify(escaneoRepository, never()).save(any());
+        }
+
+        @Test
+        void testReactivaEscaneoDeshabilitadoSinInsertarDuplicado() {
+                long nowMs = System.currentTimeMillis();
+                EscaneoEntity escaneoDeshabilitado = new EscaneoEntity();
+                escaneoDeshabilitado.setId(UUID.randomUUID());
+                escaneoDeshabilitado.setParticipante(participante);
+                escaneoDeshabilitado.setBeneficio(beneficio);
+                escaneoDeshabilitado.setEstado(false);
+                escaneoDeshabilitado.setFechaEscaneo(LocalDateTime.now().minusMinutes(5));
+
+                EscaneoSyncItemDTO item = new EscaneoSyncItemDTO(
+                                participanteId.toString(), nowMs, beneficioId, staff.getId().toString(), "dev-1");
+
+                when(beneficioRepository.findAllById(any())).thenReturn(List.of(beneficio));
+                when(participantRepository.findAllById(any())).thenReturn(List.of(participante));
+                when(escaneoRepository.findAllByParticipanteIdIn(any())).thenReturn(List.of(escaneoDeshabilitado));
+
+                SyncUploadResponseDTO response = syncService.procesarLoteEscaneos(
+                                new SyncUploadRequestDTO(List.of(item), "dev-1"));
+
+                assertEquals(1, response.confirmados());
+                assertEquals(0, response.rechazados());
+                assertTrue(Boolean.TRUE.equals(escaneoDeshabilitado.getEstado()));
+                verify(escaneoRepository).adquirirLockEscaneo(participanteId + ":" + beneficioId);
+                verify(escaneoRepository).saveAll(argThat(list -> {
+                        var it = list.iterator();
+                        return it.hasNext() && it.next() == escaneoDeshabilitado && !it.hasNext();
+                }));
         }
 
         private SyncParticipanteProjection mockProjection(UUID id, String nombre, String doc, boolean eliminado) {
@@ -573,5 +604,15 @@ class SyncServiceTest {
                 verify(escaneoRepository, times(1))
                                 .findSyncParticipantesDeltaPaginado(any(LocalDateTime.class), eq(501), eq(0));
                 verify(escaneoRepository, never()).findSyncParticipantesPaginado(anyInt(), anyInt());
+        }
+
+        @Test
+        @DisplayName("A-08: descargarEstadoConsolidado lanza ResourceNotFoundException cuando el evento no existe")
+        void testDownloadEventoNoEncontradoLanzaResourceNotFound() {
+                UUID missingEventoId = UUID.randomUUID();
+                when(eventoRepository.findById(missingEventoId)).thenReturn(Optional.empty());
+
+                assertThrows(ResourceNotFoundException.class,
+                                () -> syncService.descargarEstadoConsolidado(missingEventoId));
         }
 }

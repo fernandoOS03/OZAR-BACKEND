@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -21,8 +22,11 @@ import com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO;
 import com.zendov.modulos.formularios.dtos.ReorderCamposRequestDTO;
 import com.zendov.modulos.formularios.services.FormularioCampoService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Pattern;
 import lombok.RequiredArgsConstructor;
 
+@Validated
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/formularios/campos")
 @RequiredArgsConstructor
@@ -54,7 +58,7 @@ public class FormularioCampoController {
     // ==========================================================
     @PostMapping("/bulk")
     public ResponseEntity<List<FormularioCampoResponseDTO>> crearCamposEnLote(
-            @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
+            @NotEmpty(message = "Debe enviar al menos un campo") @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.actualizarCamposEnLote(dtos));
     }
 
@@ -71,7 +75,8 @@ public class FormularioCampoController {
     // 3.1 ENDPOINT : Obtener un campo por ID o Llave
     // ==========================================================
     @GetMapping("/{id}")
-    public ResponseEntity<FormularioCampoResponseDTO> obtenerCampoPorId(@PathVariable String id) {
+    public ResponseEntity<FormularioCampoResponseDTO> obtenerCampoPorId(
+            @Pattern(regexp = "^[a-zA-Z0-9_-]{1,64}$", message = "El identificador del campo contiene caracteres inválidos") @PathVariable String id) {
         return ResponseEntity.ok(service.obtenerCampoPorId(id));
     }
 
@@ -81,7 +86,7 @@ public class FormularioCampoController {
     // ==========================================================
     @PutMapping("/{id}")
     public ResponseEntity<FormularioCampoResponseDTO> actualizarCampo(
-            @PathVariable String id,
+            @Pattern(regexp = "^[a-zA-Z0-9_-]{1,64}$", message = "El identificador del campo contiene caracteres inválidos") @PathVariable String id,
             @Valid @RequestBody FormularioCampoRequestDTO dto) {
         return ResponseEntity.ok(service.actualizarCampo(id, dto));
     }
@@ -93,13 +98,13 @@ public class FormularioCampoController {
     // ==========================================================
     @PutMapping("/bulk")
     public ResponseEntity<List<FormularioCampoResponseDTO>> actualizarCamposEnLote(
-            @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
+            @NotEmpty(message = "Debe enviar al menos un campo") @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
         return ResponseEntity.ok(service.actualizarCamposEnLote(dtos));
     }
 
     @PutMapping
     public ResponseEntity<List<FormularioCampoResponseDTO>> guardarCamposCompleto(
-            @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
+            @NotEmpty(message = "Debe enviar al menos un campo") @RequestBody List<@Valid FormularioCampoBulkItemDTO> dtos) {
         return ResponseEntity.ok(service.actualizarCamposEnLote(dtos));
     }
 
@@ -108,7 +113,8 @@ public class FormularioCampoController {
     // esenciales)
     // ==========================================================
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> eliminarCampo(@PathVariable String id) {
+    public ResponseEntity<Void> eliminarCampo(
+            @Pattern(regexp = "^[a-zA-Z0-9_-]{1,64}$", message = "El identificador del campo contiene caracteres inválidos") @PathVariable String id) {
         service.eliminarCampo(id);
         return ResponseEntity.noContent().build();
     }

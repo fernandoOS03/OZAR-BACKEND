@@ -22,6 +22,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,6 +31,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 @Slf4j
 @RestController
@@ -75,6 +78,24 @@ public class AuthController {
         return (cookiePath != null && !cookiePath.isBlank()) ? cookiePath : "/";
     }
 
+    @GetMapping("/csrf")
+    public ResponseEntity<Map<String, String>> csrf(HttpServletRequest httpRequest) {
+        CsrfToken csrfToken = resolveCsrfToken(httpRequest);
+        Map<String, String> body = new LinkedHashMap<>();
+        if (csrfToken != null) {
+            String tokenValue = csrfToken.getToken();
+            if (tokenValue != null) {
+                body.put("token", tokenValue);
+            }
+            body.put("headerName", csrfToken.getHeaderName());
+            body.put("parameterName", csrfToken.getParameterName());
+        } else {
+            body.put("headerName", "X-XSRF-TOKEN");
+            body.put("parameterName", "_csrf");
+        }
+        return ResponseEntity.ok(body);
+    }
+
     @PostMapping({"", "/login"})
     public ResponseEntity<LoginAdminResponseDTO> login(
             @RequestBody @Valid LoginAdminRequestDTO request,
@@ -91,6 +112,11 @@ public class AuthController {
                 .sameSite(cookieSameSite)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+
+        CsrfToken csrfToken = resolveCsrfToken(httpRequest);
+        if (csrfToken != null) {
+            csrfToken.getToken();
+        }
 
         return ResponseEntity.ok(new LoginAdminResponseDTO(result.user()));
     }
@@ -159,6 +185,18 @@ public class AuthController {
                 .sameSite(cookieSameSite)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private CsrfToken resolveCsrfToken(HttpServletRequest httpRequest) {
+        Object attr = httpRequest.getAttribute(CsrfToken.class.getName());
+        if (attr instanceof CsrfToken token) {
+            return token;
+        }
+        Object legacyAttr = httpRequest.getAttribute("_csrf");
+        if (legacyAttr instanceof CsrfToken token) {
+            return token;
+        }
+        return null;
     }
 
     private String extraerToken(HttpServletRequest request) {

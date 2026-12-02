@@ -111,7 +111,7 @@ class JwtFilterAndDenylistTest {
     @Test
     @DisplayName("JwtFilter: Token revocado deja contexto anónimo y continúa cadena para rutas permitAll (B-01, M-16)")
     void testRevokedTokenAllowsChainAsAnonymous() throws Exception {
-        String token = jwtUtil.generarToken("test@example.com");
+        String token = jwtUtil.generarToken("test@example.com", Map.of());
         String jti = jwtUtil.obtenerDatos(token).getId();
 
         when(mockJdbcTemplate.queryForObject(anyString(), eq(Boolean.class), eq(jti))).thenReturn(Boolean.TRUE);
@@ -151,7 +151,7 @@ class JwtFilterAndDenylistTest {
         ReflectionTestUtils.setField(expiredJwtUtil, "expirationMs", -10000L);
         expiredJwtUtil.init();
 
-        String expiredToken = expiredJwtUtil.generarToken("user@test.com");
+        String expiredToken = expiredJwtUtil.generarToken("user@test.com", Map.of());
 
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer " + expiredToken);
@@ -218,7 +218,7 @@ class JwtFilterAndDenylistTest {
     @Test
     @DisplayName("JwtFilter: Fallo JDBC al validar token devuelve 503 DATABASE_UNAVAILABLE y Retry-After")
     void testDatabaseFailureReturns503() throws Exception {
-        String token = jwtUtil.generarToken("test@example.com");
+        String token = jwtUtil.generarToken("test@example.com", Map.of());
         String jti = jwtUtil.obtenerDatos(token).getId();
 
         when(mockJdbcTemplate.queryForObject(anyString(), eq(Boolean.class), eq(jti)))
@@ -236,5 +236,35 @@ class JwtFilterAndDenylistTest {
         assertEquals("application/json;charset=UTF-8", response.getContentType());
         assertTrue(response.getContentAsString().contains("DATABASE_UNAVAILABLE"));
         assertNull(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    @Test
+    @DisplayName("JwtFilter: Registra ATTR_AUTH_SOURCE como BEARER o COOKIE según origen del token (S-01)")
+    void testRecordsAuthSourceAttribute() throws Exception {
+        UUID userId = UUID.randomUUID();
+        String token = jwtUtil.generarToken("user@test.com", Map.of("userId", userId.toString(), "token_type", "USER"));
+
+        // 1. Bearer puro
+        MockHttpServletRequest bearerRequest = new MockHttpServletRequest();
+        bearerRequest.addHeader("Authorization", "Bearer " + token);
+        jwtFilter.doFilter(bearerRequest, new MockHttpServletResponse(), filterChain);
+        assertEquals(JwtFilter.AUTH_SOURCE_BEARER, bearerRequest.getAttribute(JwtFilter.ATTR_AUTH_SOURCE));
+
+        SecurityContextHolder.clearContext();
+
+        // 2. Cookie HttpOnly
+        MockHttpServletRequest cookieRequest = new MockHttpServletRequest();
+        cookieRequest.setCookies(new jakarta.servlet.http.Cookie("zendov_token", token));
+        jwtFilter.doFilter(cookieRequest, new MockHttpServletResponse(), filterChain);
+        assertEquals(JwtFilter.AUTH_SOURCE_COOKIE, cookieRequest.getAttribute(JwtFilter.ATTR_AUTH_SOURCE));
+
+        SecurityContextHolder.clearContext();
+
+        // 3. Bearer tiene precedencia sobre cookie
+        MockHttpServletRequest mixedRequest = new MockHttpServletRequest();
+        mixedRequest.addHeader("Authorization", "Bearer " + token);
+        mixedRequest.setCookies(new jakarta.servlet.http.Cookie("zendov_token", "otro.token.ignorado"));
+        jwtFilter.doFilter(mixedRequest, new MockHttpServletResponse(), filterChain);
+        assertEquals(JwtFilter.AUTH_SOURCE_BEARER, mixedRequest.getAttribute(JwtFilter.ATTR_AUTH_SOURCE));
     }
 }

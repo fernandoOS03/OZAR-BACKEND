@@ -6,6 +6,8 @@ import com.zendov.modulos.reportes.dtos.*;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -31,7 +33,7 @@ public class DashboardAssembler {
     public ResumenYEstados ensamblarResumenYEstados(Object[] row) {
         if (row == null || row.length == 0) {
             return new ResumenYEstados(
-                    new DashboardResumen(0, 0, 0, 0.0, 0.0),
+                    new DashboardResumen(0, 0, 0, BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), 0.0),
                     new DashboardEstados(Map.of(), Map.of(), Map.of(), Map.of(), Map.of())
             );
         }
@@ -39,7 +41,7 @@ public class DashboardAssembler {
         int total = row.length > 0 ? toInt(row[0]) : 0;
         int completados = row.length > 1 ? toInt(row[1]) : 0;
         int pendientes = row.length > 2 ? toInt(row[2]) : 0;
-        double ingresos = row.length > 3 ? toDouble(row[3]) : 0.0;
+        BigDecimal ingresos = row.length > 3 ? toBigDecimal(row[3]) : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         double tasaConversion = total > 0
                 ? Math.round((double) completados / total * 1000.0) / 10.0
                 : 0.0;
@@ -337,7 +339,7 @@ public class DashboardAssembler {
         for (Object[] row : rows) {
             String moneda = row.length > 0 && row[0] != null ? row[0].toString() : "PEN";
             long cant = row.length > 1 ? toLong(row[1]) : 0L;
-            double total = row.length > 2 ? toDouble(row[2]) : 0.0;
+            BigDecimal total = row.length > 2 ? toBigDecimal(row[2]) : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
             metodosPago.add(new MetodoPagoDTO(moneda, cant, total));
         }
         return metodosPago;
@@ -419,6 +421,27 @@ public class DashboardAssembler {
             return Long.parseLong(value.toString().trim());
         } catch (NumberFormatException e) {
             return 0L;
+        }
+    }
+
+    public BigDecimal toBigDecimal(Object value) {
+        if (value == null) {
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+        if (value instanceof BigDecimal bd) {
+            return bd.setScale(2, RoundingMode.HALF_UP);
+        }
+        if (value instanceof Number n) {
+            try {
+                return new BigDecimal(n.toString()).setScale(2, RoundingMode.HALF_UP);
+            } catch (NumberFormatException e) {
+                return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            }
+        }
+        try {
+            return new BigDecimal(value.toString().trim()).setScale(2, RoundingMode.HALF_UP);
+        } catch (NumberFormatException e) {
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         }
     }
 

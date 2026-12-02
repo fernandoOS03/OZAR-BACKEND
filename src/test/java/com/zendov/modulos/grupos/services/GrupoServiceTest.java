@@ -177,7 +177,7 @@ class GrupoServiceTest {
         participante.setRespuestasDinamicas(respuestas);
 
         when(participantRepository.findById(participanteId)).thenReturn(Optional.of(participante));
-        when(grupoRepository.findById(grupoId)).thenReturn(Optional.of(grupo));
+        when(grupoRepository.findByIdForUpdate(grupoId)).thenReturn(Optional.of(grupo));
         when(grupoRepository.findByMaestroId(participanteId)).thenReturn(Optional.empty());
 
         // Capacidad llena
@@ -259,5 +259,30 @@ class GrupoServiceTest {
         assertEquals(grupoMayorOcupacion, participante.getGrupo());
         assertEquals(EstadoGrupoEnum.ASIGNADO, participante.getEstadoGrupo());
         verify(participantRepository).saveAll(List.of(participante));
+    }
+
+    @Test
+    @DisplayName("editarGrupo rechaza reducir capacidadMax por debajo del número de alumnos actuales")
+    void editarGrupo_rechazaReducirCapacidadPorDebajoDeAlumnosActuales() {
+        UUID grupoId = UUID.randomUUID();
+        GrupoEntity grupo = new GrupoEntity();
+        grupo.setId(grupoId);
+        grupo.setNombre("Grupo A");
+        grupo.setGenero("MIXTO");
+        grupo.setEdadMinima(15);
+        grupo.setEdadMaxima(30);
+        grupo.setCapacidadMax(10);
+
+        when(grupoRepository.findByIdForUpdate(grupoId)).thenReturn(Optional.of(grupo));
+        when(participantRepository.findByGrupoId(grupoId))
+                .thenReturn(List.of(new ParticipantsEntity(), new ParticipantsEntity(), new ParticipantsEntity()));
+
+        GrupoRequestDTO dto = new GrupoRequestDTO("Grupo A", "MIXTO", 15, 30, 2, null, null);
+
+        assertTrue(assertThrows(BadRequestException.class,
+                () -> grupoService.editarGrupo(grupoId, dto))
+                .getMessage().contains("capacidad máxima"));
+        verify(grupoRepository).findByIdForUpdate(grupoId);
+        verify(grupoRepository, never()).save(any());
     }
 }

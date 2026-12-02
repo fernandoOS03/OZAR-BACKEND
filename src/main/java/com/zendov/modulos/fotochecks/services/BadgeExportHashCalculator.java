@@ -21,20 +21,6 @@ import java.util.UUID;
 @Component
 public class BadgeExportHashCalculator {
 
-    public String calculateHash(
-            UUID eventId,
-            Instant configUpdatedAt,
-            BadgeExportRequestDTO request,
-            Instant maxParticipantUpdatedAt
-    ) {
-        String eventIdStr = eventId != null ? eventId.toString() : "null";
-        String configUpdatedStr = configUpdatedAt != null ? configUpdatedAt.toString() : "epoch";
-        String maxParticipantStr = maxParticipantUpdatedAt != null ? maxParticipantUpdatedAt.toString() : "empty";
-
-        String input = eventIdStr + "|" + configUpdatedStr + "|" + serializeRequest(request) + "|" + maxParticipantStr;
-        return sha256Hex(input);
-    }
-
     public String calculateContentHash(
             UUID eventId,
             Instant configUpdatedAt,
@@ -99,15 +85,5 @@ public class BadgeExportHashCalculator {
     private void updateDigest(MessageDigest digest, String part) {
         digest.update(part.getBytes(StandardCharsets.UTF_8));
         digest.update((byte) '|');
-    }
-
-    private String sha256Hex(String input) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (Exception e) {
-            throw new IllegalStateException("Error calculando SHA-256 para exportación de fotochecks", e);
-        }
     }
 }

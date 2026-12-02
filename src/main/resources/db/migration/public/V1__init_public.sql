@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS public.eventos (
     nombre         VARCHAR(100)  NOT NULL,
     tenant_id      VARCHAR(100)  NOT NULL UNIQUE,
     activo         BOOLEAN       NOT NULL DEFAULT TRUE,
+    estado_evento  VARCHAR(20)   NOT NULL DEFAULT 'ACTIVO',
+    finalizado_at  TIMESTAMPTZ,
     organizador_id UUID          REFERENCES public.usuarios(user_id) ON DELETE SET NULL,
     banner_url     VARCHAR(1000),
     form_config    JSONB
@@ -45,6 +47,9 @@ CREATE INDEX IF NOT EXISTS idx_eventos_tenant_activo
 CREATE INDEX IF NOT EXISTS idx_eventos_activo
     ON public.eventos (activo)
     WHERE activo = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_eventos_estado
+    ON public.eventos (estado_evento);
 
 -- 3. Configuración modular de cada evento (única fuente de verdad de módulos activos)
 CREATE TABLE IF NOT EXISTS public.event_configurations (
