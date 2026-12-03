@@ -205,19 +205,25 @@ public class TenantMigrationService {
             return;
         }
 
+        runWithTenantLocks(tenantId, () -> {
+            if (!isTenantMigrated(tenantId)) {
+                if (esUltimaVersionMigrada(tenantId)) {
+                    migratedTenants.put(tenantId, getCachedMaxVersion());
+                    log.debug("[TenantMigration] Fast-check: esquema '{}' ya se encuentra en la última versión.", tenantId);
+                    return;
+                }
+                initDatabaseForTenant(tenantId);
+                migratedTenants.put(tenantId, getCachedMaxVersion());
+            }
+        });
+    }
+
+    private void runWithTenantLocks(String tenantId, Runnable action) {
         ReentrantLock lock = tenantLocks.computeIfAbsent(tenantId, k -> new ReentrantLock());
         lock.lock();
         try {
             try (AutoCloseable distLock = acquireDistributedLock(tenantId)) {
-                if (!isTenantMigrated(tenantId)) {
-                    if (esUltimaVersionMigrada(tenantId)) {
-                        migratedTenants.put(tenantId, getCachedMaxVersion());
-                        log.debug("[TenantMigration] Fast-check: esquema '{}' ya se encuentra en la última versión.", tenantId);
-                        return;
-                    }
-                    initDatabaseForTenant(tenantId);
-                    migratedTenants.put(tenantId, getCachedMaxVersion());
-                }
+                action.run();
             } catch (RuntimeException re) {
                 throw re;
             } catch (Exception ex) {
@@ -230,13 +236,21 @@ public class TenantMigrationService {
 
     private boolean esUltimaVersionMigrada(String tenantId) {
         String targetVersion = getCachedMaxVersion();
-        if (targetVersion == null || "0".equals(targetVersion)) {
+        List<MigrationInfo> expectedMigrations = this.cachedMigrations;
+        if (targetVersion == null || "0".equals(targetVersion) || expectedMigrations == null || expectedMigrations.isEmpty()) {
             return false;
         }
-        String sql = String.format("SELECT success FROM \"%s\".flyway_schema_history WHERE version = ? LIMIT 1", tenantId);
+        MigrationInfo latest = expectedMigrations.get(expectedMigrations.size() - 1);
+        String sql = String.format(
+                "SELECT (COUNT(*) FILTER (WHERE success = true) = ? "
+                        + "AND COUNT(*) FILTER (WHERE success = false) = 0 "
+                        + "AND COALESCE(BOOL_OR(version = ? AND checksum = ? AND success = true), false)) "
+                        + "FROM \"%s\".flyway_schema_history WHERE version IS NOT NULL",
+                tenantId);
         try {
-            Boolean success = jdbcTemplate.queryForObject(sql, Boolean.class, targetVersion);
-            return Boolean.TRUE.equals(success);
+            Boolean upToDate = jdbcTemplate.queryForObject(
+                    sql, Boolean.class, expectedMigrations.size(), latest.version(), latest.checksum());
+            return Boolean.TRUE.equals(upToDate);
         } catch (Exception e) {
             return false;
         }
@@ -350,10 +364,12 @@ public class TenantMigrationService {
      */
     private boolean esTenantInicializado(String tenantId) {
         try {
-            Boolean conParticipantes = jdbcTemplate.queryForObject(
-                    "SELECT to_regclass(quote_ident(?) || '.participantes') IS NOT NULL",
+            Boolean initialized = jdbcTemplate.queryForObject(
+                    "SELECT (to_regclass(quote_ident(t.s) || '.flyway_schema_history') IS NOT NULL "
+                            + "OR to_regclass(quote_ident(t.s) || '.participantes') IS NOT NULL) "
+                            + "FROM (SELECT CAST(? AS text) AS s) t",
                     Boolean.class, tenantId);
-            return Boolean.TRUE.equals(conParticipantes);
+            return Boolean.TRUE.equals(initialized);
         } catch (Exception e) {
             log.warn("[TenantMigration] No se pudo verificar el estado del esquema '{}'. Se asume no inicializado: {}",
                     tenantId, e.getMessage());
@@ -538,7 +554,10 @@ public class TenantMigrationService {
                     throw new IllegalArgumentException("Identificador de tenant inválido en migración global: " + schema);
                 }
                 try {
-                    initDatabaseForTenant(schema);
+                    runWithTenantLocks(schema, () -> {
+                        evictTenant(schema);
+                        initDatabaseForTenant(schema);
+                    });
                 } catch (Exception ex) {
                     log.error("Error en migración para schema '{}': {}", schema, ex.getMessage(), ex);
                 }
