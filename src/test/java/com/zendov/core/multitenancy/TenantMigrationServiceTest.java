@@ -58,7 +58,7 @@ class TenantMigrationServiceTest {
     void testCachedMaxVersionCalculatedDynamically() {
         String maxVersion = migrationService.getCachedMaxVersion();
         assertNotNull(maxVersion);
-        assertEquals("1", maxVersion, "La versión máxima debe calcularse dinámicamente desde los scripts de migración");
+        assertEquals("2", maxVersion, "La versión máxima debe calcularse dinámicamente desde los scripts de migración");
     }
 
     @Test
@@ -165,12 +165,12 @@ class TenantMigrationServiceTest {
                 (ConcurrentHashMap<String, String>) ReflectionTestUtils.getField(migrationService, "migratedTenants");
         assertNotNull(map);
 
-        // Simulamos que el tenant fue migrado a una versión anterior (ej. 0)
-        map.put(tenantId, "0");
+        // Simulamos que el tenant fue migrado a una versión anterior (ej. 1)
+        map.put(tenantId, "1");
 
-        // Si la versión actual es 1, isTenantMigrated debe reportar false forzando re-chequeo
+        // Si la versión actual es 2, isTenantMigrated debe reportar false forzando re-chequeo
         assertFalse(migrationService.isTenantMigrated(tenantId),
-                "Un tenant en versión 0 debe ser considerado no migrado cuando la versión más reciente es 1");
+                "Un tenant en versión 1 debe ser considerado no migrado cuando la versión más reciente es 2");
     }
 
     @Test
@@ -219,5 +219,58 @@ class TenantMigrationServiceTest {
         tenantFilter.evictAll();
         assertFalse(migrationService.isTenantMigrated("evt_test_2"));
         assertTrue(migrationService.getMigratedTenants().isEmpty());
+    }
+
+    @Test
+    @DisplayName("M-14: esUltimaVersionMigrada valida conteo, sin fallos y checksum exacto de última versión")
+    void testEsUltimaVersionMigradaValidatesCountAndChecksum() {
+        String tenantId = "evt_checksum_check";
+
+        when(jdbcTemplate.queryForObject(
+                contains("flyway_schema_history"),
+                eq(Boolean.class),
+                eq(2),
+                eq("2"),
+                eq(750500662)))
+                .thenReturn(true)
+                .thenReturn(false);
+
+        Boolean first = ReflectionTestUtils.invokeMethod(migrationService, "esUltimaVersionMigrada", tenantId);
+        Boolean second = ReflectionTestUtils.invokeMethod(migrationService, "esUltimaVersionMigrada", tenantId);
+
+        assertTrue(Boolean.TRUE.equals(first));
+        assertFalse(Boolean.TRUE.equals(second));
+        verify(jdbcTemplate, times(2)).queryForObject(
+                contains("flyway_schema_history"),
+                eq(Boolean.class),
+                eq(2),
+                eq("2"),
+                eq(750500662));
+    }
+
+    @Test
+    @DisplayName("M-14: migrateAllTenants adquiere y libera pg_advisory_lock por cada esquema")
+    void testMigrateAllTenantsUsesDistributedLocks() throws Exception {
+        String tenantId = "evt_global_lock";
+        TenantMigrationService spyService = spy(migrationService);
+
+        when(jdbcTemplate.queryForList(contains("pg_namespace"), eq(String.class)))
+                .thenReturn(java.util.List.of(tenantId));
+        when(jdbcTemplate.queryForList(contains("public.eventos"), eq(String.class)))
+                .thenReturn(java.util.List.of());
+        when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.prepareStatement(contains("pg_advisory_lock"))).thenReturn(preparedStatement);
+        when(connection.prepareStatement(contains("pg_advisory_unlock"))).thenReturn(preparedStatement);
+        doNothing().when(spyService).initDatabaseForTenant(tenantId);
+
+        spyService.migrateAllTenants();
+
+        verify(connection).prepareStatement("SELECT pg_advisory_lock(hashtext(?)::bigint)");
+        verify(connection).prepareStatement("SELECT pg_advisory_unlock(hashtext(?)::bigint)");
+        verify(preparedStatement, times(2)).setString(1, "migrate:" + tenantId);
+        verify(preparedStatement, times(2)).execute();
+        verify(spyService).evictTenant(tenantId);
+        verify(spyService).initDatabaseForTenant(tenantId);
+        verify(connection).close();
     }
 }
