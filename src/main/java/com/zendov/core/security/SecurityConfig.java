@@ -229,7 +229,7 @@ public class SecurityConfig {
 		configuration.setAllowedHeaders(List.of(
 				"Authorization", "Content-Type", "X-Tenant-ID", "Accept",
 				"X-Internal-Migration-Key", "Idempotency-Key", "X-XSRF-TOKEN"));
-		configuration.setExposedHeaders(List.of("Authorization", "Retry-After"));
+		configuration.setExposedHeaders(List.of("Authorization", "Retry-After", "Content-Disposition"));
 		configuration.setAllowCredentials(true);
 		configuration.setMaxAge(86400L);
 

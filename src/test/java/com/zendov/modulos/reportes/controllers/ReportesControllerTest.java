@@ -3,6 +3,7 @@ package com.zendov.modulos.reportes.controllers;
 import com.zendov.core.exceptions.GlobalExceptionHandler;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.reportes.dtos.*;
+import com.zendov.modulos.reportes.services.ReporteExportService;
 import com.zendov.modulos.reportes.services.ReportesService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -30,6 +31,8 @@ class ReportesControllerTest {
 
     @Mock
     private ReportesService reportesService;
+    @Mock
+    private ReporteExportService reporteExportService;
     @Mock
     private TenantOwnershipGuard tenantOwnershipGuard;
 

@@ -88,7 +88,7 @@ class CorsConfigurationSourceTest {
         assertEquals(List.of("Authorization", "Content-Type", "X-Tenant-ID", "Accept", "X-Internal-Migration-Key", "Idempotency-Key", "X-XSRF-TOKEN"),
                 configuration.getAllowedHeaders());
         assertEquals(List.of("idempotency-key"), configuration.checkHeaders(List.of("idempotency-key")));
-        assertEquals(List.of("Authorization", "Retry-After"), configuration.getExposedHeaders());
+        assertEquals(List.of("Authorization", "Retry-After", "Content-Disposition"), configuration.getExposedHeaders());
         assertTrue(configuration.getAllowCredentials());
     }
 }
