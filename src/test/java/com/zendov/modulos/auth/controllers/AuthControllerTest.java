@@ -175,12 +175,14 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/v1/auth/csrf")
                         .requestAttr(CsrfToken.class.getName(), csrfToken))
                 .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
                 .andExpect(jsonPath("$.token").value("csrf-token-123"))
                 .andExpect(jsonPath("$.headerName").value("X-XSRF-TOKEN"))
                 .andExpect(jsonPath("$.parameterName").value("_csrf"));
 
         mockMvc.perform(get("/api/v1/auth/csrf"))
                 .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
                 .andExpect(jsonPath("$.headerName").value("X-XSRF-TOKEN"))
                 .andExpect(jsonPath("$.parameterName").value("_csrf"));
     }

@@ -118,6 +118,7 @@ class CsrfAndActuatorSecurityIntegrationTest extends AbstractPostgresIntegration
     void csrfEndpointEmitsCookieAndJsonToken() throws Exception {
         MvcResult result = mockMvc.perform(get("/api/v1/auth/csrf"))
                 .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
                 .andExpect(jsonPath("$.token").isNotEmpty())
                 .andExpect(jsonPath("$.headerName").value("X-XSRF-TOKEN"))
                 .andExpect(jsonPath("$.parameterName").value("_csrf"))

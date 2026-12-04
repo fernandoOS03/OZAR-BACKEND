@@ -93,7 +93,9 @@ public class AuthController {
             body.put("headerName", "X-XSRF-TOKEN");
             body.put("parameterName", "_csrf");
         }
-        return ResponseEntity.ok(body);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(body);
     }
 
     @PostMapping({"", "/login"})
