@@ -57,6 +57,15 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
                         p.respuestas_dinamicas->>'nombre',
                         '') ILIKE CONCAT('%', :search, '%')
                     OR COALESCE(
+                        p.respuestas_dinamicas->>'apellidos',
+                        p.respuestas_dinamicas->>'apellido',
+                        '') ILIKE CONCAT('%', :search, '%')
+                    OR COALESCE(
+                        p.respuestas_dinamicas->>'email',
+                        p.respuestas_dinamicas->>'correo',
+                        p.respuestas_dinamicas->>'correo_electronico',
+                        '') ILIKE CONCAT('%', :search, '%')
+                    OR COALESCE(
                         p.respuestas_dinamicas->>'nroDocumento',
                         p.respuestas_dinamicas->>'dni',
                         '') ILIKE CONCAT('%', :search, '%')
@@ -76,6 +85,15 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
                         p.respuestas_dinamicas->>'nombres',
                         p.respuestas_dinamicas->>'nombre_s',
                         p.respuestas_dinamicas->>'nombre',
+                        '') ILIKE CONCAT('%', :search, '%')
+                    OR COALESCE(
+                        p.respuestas_dinamicas->>'apellidos',
+                        p.respuestas_dinamicas->>'apellido',
+                        '') ILIKE CONCAT('%', :search, '%')
+                    OR COALESCE(
+                        p.respuestas_dinamicas->>'email',
+                        p.respuestas_dinamicas->>'correo',
+                        p.respuestas_dinamicas->>'correo_electronico',
                         '') ILIKE CONCAT('%', :search, '%')
                     OR COALESCE(
                         p.respuestas_dinamicas->>'nroDocumento',
