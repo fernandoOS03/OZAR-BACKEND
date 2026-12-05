@@ -47,11 +47,11 @@ class ReportesControllerTest {
     }
 
     @Test
-    @DisplayName("GET /dashboard/{eventoId} y /analiticas/{eventoId} validan ownership y retornan DashboardResponse")
-    void obtenerDashboardYAnaliticas() throws Exception {
+    @DisplayName("GET /dashboard/{eventoId} valida ownership y retorna DashboardResponse")
+    void obtenerDashboard() throws Exception {
         UUID eventoId = UUID.randomUUID();
         DashboardResponse dashboard = new DashboardResponse(
-                new DashboardResumen(12, 8, 4, new BigDecimal("1200.00"), 0.0),
+                new DashboardResumen(12, 8, 4, new BigDecimal("1200.00"), 0.0, 5),
                 new DashboardEstados(Map.of(), Map.of(), Map.of(), Map.of(), Map.of()),
                 List.of(),
                 new DashboardDemografia(List.of(), List.of(), List.of()),
@@ -64,12 +64,33 @@ class ReportesControllerTest {
 
         mockMvc.perform(get("/api/v1/reportes/dashboard/{eventoId}", eventoId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.resumen.totalInscripciones").value(12));
+                .andExpect(jsonPath("$.resumen.totalInscripciones").value(12))
+                .andExpect(jsonPath("$.resumen.escaneados").value(5));
 
-        mockMvc.perform(get("/api/v1/reportes/analiticas/{eventoId}", eventoId))
+        verify(tenantOwnershipGuard, times(1)).assertCurrentUserOwnsEvento(eventoId);
+    }
+
+    @Test
+    @DisplayName("GET /{eventoId}/catalogo valida ownership y retorna CatalogoReportesResponseDTO")
+    void obtenerCatalogo_retorna200() throws Exception {
+        UUID eventoId = UUID.randomUUID();
+        CatalogoReportesResponseDTO catalogo = new CatalogoReportesResponseDTO(
+                eventoId,
+                "Evento QA",
+                "evento-qa",
+                com.zendov.modulos.eventos.enums.EstadoEvento.ACTIVO,
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of()
+        );
+        when(reporteExportService.obtenerCatalogo(eventoId)).thenReturn(catalogo);
+
+        mockMvc.perform(get("/api/v1/reportes/{eventoId}/catalogo", eventoId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.resumen.completados").value(8));
+                .andExpect(jsonPath("$.eventoId").value(eventoId.toString()))
+                .andExpect(jsonPath("$.slug").value("evento-qa"));
 
-        verify(tenantOwnershipGuard, times(2)).assertCurrentUserOwnsEvento(eventoId);
+        verify(tenantOwnershipGuard).assertCurrentUserOwnsEvento(eventoId);
     }
 }

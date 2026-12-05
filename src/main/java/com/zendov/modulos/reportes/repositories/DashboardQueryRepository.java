@@ -63,7 +63,15 @@ public class DashboardQueryRepository {
                           CAST(COUNT(*) FILTER (WHERE p.estado_grupo = 'SIN_GRUPO') AS BIGINT) AS grupo_singrupo,
                           CAST(COUNT(*) FILTER (WHERE p.estado_hospedaje = 'ASIGNADO') AS BIGINT) AS hosp_asignado,
                           CAST(COUNT(*) FILTER (WHERE p.estado_hospedaje = 'SIN_HABITACION') AS BIGINT) AS hosp_sinhab,
-                          CAST(COUNT(*) FILTER (WHERE p.estado_hospedaje = 'NO_REQUERIDO') AS BIGINT) AS hosp_norequerido
+                          CAST(COUNT(*) FILTER (WHERE p.estado_hospedaje = 'NO_REQUERIDO') AS BIGINT) AS hosp_norequerido,
+                          (
+                            SELECT CAST(COUNT(DISTINCT e.participante_id) AS INTEGER)
+                            FROM escaneos e
+                            INNER JOIN participantes pe ON pe.id = e.participante_id
+                            WHERE e.estado = TRUE
+                              AND pe.deleted_at IS NULL
+                              AND pe.estado_general IN ('CONFIRMADO', 'COMPLETADO')
+                          ) AS escaneados
                         FROM participantes p
                         LEFT JOIN cuenta_pago cp ON cp.participante_id = p.id
                         WHERE p.deleted_at IS NULL
@@ -214,6 +222,7 @@ public class DashboardQueryRepository {
                             CAST(COALESCE(SUM(t.monto), 0.00) AS NUMERIC(19, 2)) AS total
                         FROM transacciones t
                         WHERE t.tipo = 'ABONO'
+                          AND t.estado = 'ACTIVA'
                         GROUP BY COALESCE(t.codigo_moneda, 'PEN')
                         ORDER BY cantidad DESC
                         """);

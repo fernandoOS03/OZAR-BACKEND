@@ -45,8 +45,9 @@ public class DashboardAssembler {
         double tasaConversion = total > 0
                 ? Math.round((double) completados / total * 1000.0) / 10.0
                 : 0.0;
+        int escaneados = row.length > 23 ? toInt(row[23]) : 0;
 
-        DashboardResumen resumen = new DashboardResumen(total, completados, pendientes, ingresos, tasaConversion);
+        DashboardResumen resumen = new DashboardResumen(total, completados, pendientes, ingresos, tasaConversion, escaneados);
 
         Map<String, Long> general = new LinkedHashMap<>();
         if (row.length > 4) putIfPositive(general, "confirmado", toLong(row[4]));

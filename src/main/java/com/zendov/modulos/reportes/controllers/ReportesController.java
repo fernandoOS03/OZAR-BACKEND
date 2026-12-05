@@ -66,13 +66,6 @@ public class ReportesController {
         return ResponseEntity.ok(response);
     }
 
-    @GetMapping("/analiticas/{eventoId}")
-    public ResponseEntity<DashboardResponse> obtenerAnaliticas(@PathVariable UUID eventoId) {
-        tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
-        DashboardResponse response = reportesService.obtenerDashboard(eventoId);
-        return ResponseEntity.ok(response);
-    }
-
     @GetMapping("/{eventoId}/catalogo")
     public ResponseEntity<CatalogoReportesResponseDTO> obtenerCatalogo(@PathVariable UUID eventoId) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
