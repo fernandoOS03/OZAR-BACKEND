@@ -4,10 +4,13 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -27,6 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zendov.core.exceptions.GlobalExceptionHandler;
 import com.zendov.modulos.grupos.dtos.GrupoRequestDTO;
 import com.zendov.modulos.grupos.dtos.GrupoResponseDTO;
 import com.zendov.modulos.grupos.services.GrupoService;
@@ -46,7 +50,9 @@ class GrupoControllerTest {
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
     }
 
     @Test
@@ -148,5 +154,112 @@ class GrupoControllerTest {
                 .andExpect(jsonPath("$.id", is(nuevoGrupoId.toString())))
                 .andExpect(jsonPath("$.nombre", is("Grupo Destino")))
                 .andExpect(jsonPath("$.alumnosActuales", is(2)));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/grupos - Debe rechazar capacidadMax menor a 1 con 400")
+    void crearGrupo_rechazaCapacidadMenorAUno() throws Exception {
+        GrupoRequestDTO request = new GrupoRequestDTO(
+                "Grupo Inválido",
+                "MIXTO",
+                0,
+                99,
+                0,
+                null,
+                Map.of()
+        );
+
+        mockMvc.perform(post("/api/v1/grupos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status", is(400)))
+                .andExpect(jsonPath("$.code", is("VALIDATION_ERROR")));
+
+        verifyNoInteractions(grupoService);
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/grupos - Debe rechazar edadMinima negativa con 400")
+    void crearGrupo_rechazaEdadMinimaNegativa() throws Exception {
+        GrupoRequestDTO request = new GrupoRequestDTO(
+                "Grupo Inválido",
+                "MIXTO",
+                -1,
+                20,
+                5,
+                null,
+                Map.of()
+        );
+
+        mockMvc.perform(post("/api/v1/grupos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status", is(400)))
+                .andExpect(jsonPath("$.code", is("VALIDATION_ERROR")));
+
+        verifyNoInteractions(grupoService);
+    }
+
+    @Test
+    @DisplayName("PUT /api/v1/grupos/{id} - Debe rechazar edadMaxima negativa con 400")
+    void editarGrupo_rechazaEdadMaximaNegativa() throws Exception {
+        UUID grupoId = UUID.randomUUID();
+        GrupoRequestDTO request = new GrupoRequestDTO(
+                "Grupo Inválido",
+                "MIXTO",
+                0,
+                -1,
+                5,
+                null,
+                Map.of()
+        );
+
+        mockMvc.perform(put("/api/v1/grupos/{id}", grupoId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status", is(400)))
+                .andExpect(jsonPath("$.code", is("VALIDATION_ERROR")));
+
+        verifyNoInteractions(grupoService);
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/grupos - Debe aceptar valores límite válidos (capacidadMax=1, edadMinima=0, edadMaxima=0)")
+    void crearGrupo_aceptaValoresLimiteValidos() throws Exception {
+        UUID id = UUID.randomUUID();
+        GrupoRequestDTO request = new GrupoRequestDTO(
+                "Grupo Límite",
+                "MIXTO",
+                0,
+                0,
+                1,
+                null,
+                Map.of()
+        );
+        GrupoResponseDTO response = new GrupoResponseDTO(
+                id,
+                "Grupo Límite",
+                "MIXTO",
+                0,
+                0,
+                1,
+                Map.of(),
+                0,
+                null,
+                null,
+                null
+        );
+        when(grupoService.crearGrupo(any(GrupoRequestDTO.class))).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/grupos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.capacidadMax", is(1)));
+
+        verify(grupoService).crearGrupo(any(GrupoRequestDTO.class));
     }
 }

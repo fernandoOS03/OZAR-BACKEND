@@ -71,7 +71,7 @@ public record GrupoResponseDTO(
         this(
                 grupo.getId(),
                 grupo.getNombre(),
-                generoName(grupo),
+                grupo.getGenero(),
                 grupo.getEdadMinima(),
                 grupo.getEdadMaxima(),
                 grupo.getCapacidadMax(),
@@ -87,7 +87,7 @@ public record GrupoResponseDTO(
         this(
                 grupo.getId(),
                 grupo.getNombre(),
-                generoName(grupo),
+                grupo.getGenero(),
                 grupo.getEdadMinima(),
                 grupo.getEdadMaxima(),
                 grupo.getCapacidadMax(),
@@ -115,10 +115,6 @@ public record GrupoResponseDTO(
         return completo.isEmpty() ? null : completo;
     }
 
-    private static String generoName(GrupoEntity g) {
-        return g.getGenero();
-    }
-
     private static UUID maestroId(GrupoEntity g) {
         return g.getMaestro() != null ? g.getMaestro().getId() : null;
     }
@@ -126,7 +122,7 @@ public record GrupoResponseDTO(
     private static String maestroNombre(GrupoEntity g) {
         if (g.getMaestro() == null)
             return null;
-        return g.getMaestro().getNombres() + " " + g.getMaestro().getApellidos();
+        return formatearNombreMaestro(g.getMaestro().getNombres(), g.getMaestro().getApellidos());
     }
 
     private static int calcularAlumnos(GrupoEntity g) {

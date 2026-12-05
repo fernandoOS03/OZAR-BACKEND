@@ -18,6 +18,12 @@ import jakarta.persistence.LockModeType;
 @Repository
 public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
 
+    interface GrupoAlumnosCountProjection {
+        UUID getGrupoId();
+
+        Long getAlumnosActuales();
+    }
+
     @EntityGraph(attributePaths = {"maestro", "maestro.travelInformation", "maestro.accountPay"})
     Optional<GrupoEntity> findById(UUID id);
 
@@ -36,8 +42,15 @@ public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
                    g.capacidadMax AS capacidadMax,
                    g.criteriosDinamicos AS criteriosDinamicos,
                    m.id AS maestroId,
-                   FUNCTION('jsonb_extract_path_text', m.respuestasDinamicas, 'nombres') AS maestroNombres,
-                   FUNCTION('jsonb_extract_path_text', m.respuestasDinamicas, 'apellidos') AS maestroApellidos,
+                   COALESCE(
+                       NULLIF(TRIM(CAST(FUNCTION('jsonb_extract_path_text', m.respuestasDinamicas, 'nombres') AS string)), ''),
+                       NULLIF(TRIM(CAST(FUNCTION('jsonb_extract_path_text', m.respuestasDinamicas, 'nombre_s') AS string)), ''),
+                       NULLIF(TRIM(CAST(FUNCTION('jsonb_extract_path_text', m.respuestasDinamicas, 'nombre') AS string)), '')
+                   ) AS maestroNombres,
+                   COALESCE(
+                       NULLIF(TRIM(CAST(FUNCTION('jsonb_extract_path_text', m.respuestasDinamicas, 'apellidos') AS string)), ''),
+                       NULLIF(TRIM(CAST(FUNCTION('jsonb_extract_path_text', m.respuestasDinamicas, 'apellido') AS string)), '')
+                   ) AS maestroApellidos,
                    COUNT(p.id) AS alumnosActuales
             FROM GrupoEntity g
             LEFT JOIN g.maestro m
@@ -49,13 +62,11 @@ public interface GrupoRepository extends JpaRepository<GrupoEntity, UUID> {
     List<GrupoListadoProjection> findAllForListing();
 
     @Query("""
-            SELECT DISTINCT g FROM GrupoEntity g
-            LEFT JOIN FETCH g.maestro m
-            LEFT JOIN FETCH m.travelInformation
-            LEFT JOIN FETCH m.accountPay
-            LEFT JOIN FETCH g.participantes p
-            LEFT JOIN FETCH p.travelInformation
-            LEFT JOIN FETCH p.accountPay
+            SELECT g.id AS grupoId, COUNT(p.id) AS alumnosActuales
+            FROM GrupoEntity g
+            LEFT JOIN g.maestro m
+            LEFT JOIN g.participantes p ON (m IS NULL OR p <> m)
+            GROUP BY g.id
             """)
-    List<GrupoEntity> findAllWithMaestroAndParticipantes();
+    List<GrupoAlumnosCountProjection> countAlumnosPorGrupo();
 }

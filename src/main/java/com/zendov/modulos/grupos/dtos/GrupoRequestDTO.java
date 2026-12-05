@@ -1,5 +1,6 @@
 package com.zendov.modulos.grupos.dtos;
 
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import java.util.Map;
 import java.util.UUID;
@@ -14,10 +15,13 @@ public record GrupoRequestDTO(
                 // del evento incluye los campos correspondientes (genero, fechaNacimiento).
                 // Si no se envían, el grupo no filtra por ese criterio.
                 String genero,
+                @Min(value = 0, message = "La edad mínima no puede ser negativa")
                 Integer edadMinima,
+                @Min(value = 0, message = "La edad máxima no puede ser negativa")
                 Integer edadMaxima,
 
                 // Si no se envía, se usará el default de 5
+                @Min(value = 1, message = "La capacidad máxima debe ser al menos 1")
                 Integer capacidadMax,
 
                 // Opcional: un grupo puede crearse o editarse sin maestro inicial

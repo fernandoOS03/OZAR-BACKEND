@@ -158,14 +158,17 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
     @Query(value = "SELECT * FROM participantes WHERE deleted_at IS NULL AND codigo_viaje = :codigoViaje LIMIT 1", nativeQuery = true)
     Optional<ParticipantsEntity> findByCodigoViaje(@Param("codigoViaje") String codigoViaje);
 
-    @EntityGraph(attributePaths = {"travelInformation", "accountPay"})
-    List<ParticipantsEntity> findByGrupoIsNull();
+    List<ParticipantsEntity> findByGrupoIsNullAndEstadoGeneralIn(Collection<EstadoGeneralEnum> estados);
 
     @EntityGraph(attributePaths = {"travelInformation", "accountPay"})
     List<ParticipantsEntity> findByHabitacionIsNull();
 
     @EntityGraph(attributePaths = {"travelInformation", "accountPay"})
     List<ParticipantsEntity> findByGrupoId(UUID grupoId);
+
+    long countByGrupoId(UUID grupoId);
+
+    long countByGrupoIdAndIdNot(UUID grupoId, UUID id);
 
     long countByHabitacionId(UUID habitacionId);
 
