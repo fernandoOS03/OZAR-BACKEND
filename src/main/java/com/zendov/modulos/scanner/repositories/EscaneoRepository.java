@@ -20,6 +20,9 @@ public interface EscaneoRepository extends JpaRepository<EscaneoEntity, UUID> {
     @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext(COALESCE(current_schema(), 'public') || ':escaneo:' || :clave))) AS lock_acquired", nativeQuery = true)
     Integer adquirirLockEscaneo(@Param("clave") String clave);
 
+    @Query(value = "SELECT COUNT(*) FROM (SELECT pg_advisory_xact_lock(hashtext(COALESCE(current_schema(), 'public') || ':escaneo:' || clave)) FROM unnest(string_to_array(:clavesCsv, ',')) AS clave ORDER BY clave) AS locks_acquired", nativeQuery = true)
+    Integer adquirirLocksEscaneo(@Param("clavesCsv") String clavesCsv);
+
     @Query("SELECT e FROM EscaneoEntity e " +
             "WHERE e.participante.id = :participanteId AND e.beneficio.id = :beneficioId")
     Optional<EscaneoEntity> findByParticipanteIdAndBeneficioId(

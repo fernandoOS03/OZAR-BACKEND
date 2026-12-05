@@ -190,8 +190,8 @@ public class SyncService {
         Map<String, EscaneoEntity> escaneosExistentesMap = new HashMap<>();
 
         if (!resolvedPartIds.isEmpty()) {
-            // Adquirir locks en orden determinista para evitar deadlocks entre lotes concurrentes y escaneos online
-            request.escaneos().stream()
+            // Adquirir locks en orden determinista en una sola llamada SQL para evitar deadlocks y roundtrips N+1
+            List<String> clavesLock = request.escaneos().stream()
                     .filter(item -> item.beneficioId() != null)
                     .map(item -> {
                         ParticipantsEntity p = resolverParticipanteEnMemoria(
@@ -201,7 +201,10 @@ public class SyncService {
                     .filter(java.util.Objects::nonNull)
                     .distinct()
                     .sorted()
-                    .forEach(escaneoRepository::adquirirLockEscaneo);
+                    .toList();
+            if (!clavesLock.isEmpty()) {
+                escaneoRepository.adquirirLocksEscaneo(String.join(",", clavesLock));
+            }
 
             List<EscaneoEntity> escaneos = escaneoRepository.findAllByParticipanteIdIn(resolvedPartIds);
             for (EscaneoEntity e : escaneos) {

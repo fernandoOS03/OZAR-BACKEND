@@ -520,7 +520,7 @@ class SyncServiceTest {
                 assertEquals(1, response.confirmados());
                 assertEquals(0, response.rechazados());
                 assertTrue(Boolean.TRUE.equals(escaneoDeshabilitado.getEstado()));
-                verify(escaneoRepository).adquirirLockEscaneo(participanteId + ":" + beneficioId);
+                verify(escaneoRepository).adquirirLocksEscaneo(participanteId + ":" + beneficioId);
                 verify(escaneoRepository).saveAll(argThat(list -> {
                         var it = list.iterator();
                         return it.hasNext() && it.next() == escaneoDeshabilitado && !it.hasNext();
