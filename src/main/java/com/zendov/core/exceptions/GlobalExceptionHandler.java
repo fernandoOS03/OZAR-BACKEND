@@ -23,6 +23,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.web.ErrorResponseException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -33,6 +34,7 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -126,7 +128,22 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 				status,
 				ErrorCode.ENDPOINT_NOT_FOUND,
 				"Not Found",
-				"El recurso solicitado '" + ex.getResourcePath() + "' no fue encontrado");
+				"El recurso solicitado no fue encontrado.");
+		return new ResponseEntity<>(error, headers, status);
+	}
+
+	@Override
+	protected ResponseEntity<Object> handleErrorResponseException(
+			ErrorResponseException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+		HttpStatus resolved = HttpStatus.resolve(status.value());
+		String errorTitle = resolved != null ? resolved.getReasonPhrase() : "Error";
+		String detail = ex instanceof ResponseStatusException rse && rse.getReason() != null
+				? rse.getReason()
+				: (ex.getBody().getDetail() != null ? ex.getBody().getDetail() : errorTitle);
+		ErrorCode code = status.value() == HttpStatus.SERVICE_UNAVAILABLE.value()
+				? ErrorCode.SERVICE_UNAVAILABLE
+				: ErrorCode.HTTP_ERROR;
+		ErrorResponse error = buildError(status, code, errorTitle, detail);
 		return new ResponseEntity<>(error, headers, status);
 	}
 

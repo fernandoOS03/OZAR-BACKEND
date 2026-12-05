@@ -27,6 +27,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import jakarta.validation.ConstraintViolation;
@@ -315,7 +316,27 @@ class GlobalExceptionHandlerTest {
         assertTrue(response.getBody() instanceof ErrorResponse);
         ErrorResponse body = (ErrorResponse) response.getBody();
         assertEquals(404, body.status());
-        assertTrue(body.mensaje().contains("static/unknown.css"));
+        assertFalse(body.mensaje().contains("static/unknown.css"));
+        assertEquals("El recurso solicitado no fue encontrado.", body.mensaje());
+    }
+
+    @Test
+    @DisplayName("ResponseStatusException 503 debe devolver HTTP 503 Service Unavailable con ErrorCode.SERVICE_UNAVAILABLE")
+    void testHandleErrorResponseException_ServiceUnavailable_Returns503() {
+        ResponseStatusException ex = new ResponseStatusException(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "No se pudo verificar la cuota de almacenamiento en este momento; por favor reintente.");
+
+        ResponseEntity<Object> response = exceptionHandler.handleErrorResponseException(
+                ex, new HttpHeaders(), HttpStatus.SERVICE_UNAVAILABLE, mockWebRequest);
+
+        assertNotNull(response);
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertTrue(response.getBody() instanceof ErrorResponse);
+        ErrorResponse body = (ErrorResponse) response.getBody();
+        assertEquals(503, body.status());
+        assertEquals(ErrorCode.SERVICE_UNAVAILABLE, body.code());
+        assertEquals("No se pudo verificar la cuota de almacenamiento en este momento; por favor reintente.", body.mensaje());
     }
 
     @Test

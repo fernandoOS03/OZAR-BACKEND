@@ -17,15 +17,19 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.lang.reflect.Method;
@@ -434,6 +438,22 @@ class AlmacenamientoServiceSecurityTest {
     }
 
     @Test
+    @DisplayName("Si listObjectsV2 en R2 falla con S3Exception, debe devolver 503 Service Unavailable en lugar de 400")
+    void testCalcularAlmacenamientoUsado_falloR2Lanza503() {
+        S3Exception r2Error = (S3Exception) S3Exception.builder()
+                .statusCode(403)
+                .awsErrorDetails(AwsErrorDetails.builder().errorCode("AccessDenied").errorMessage("Access Denied").build())
+                .message("Access Denied")
+                .build();
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenThrow(r2Error);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () ->
+                service.calcularAlmacenamientoUsadoPorUsuario("carlos-garcia-12345678"));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
+    }
+
+    @Test
     @DisplayName("[M-25] Compensación: si falla el guardado en BD, debe borrar el archivo recién subido en R2 y NO borrar el logo anterior")
     void testSubidaLogo_compensacionPorFalloEnBdEliminaArchivoR2YConservaLogoAnterior() {
         String slugUsuario = "carlos-garcia-" + testUserId.toString().substring(0, 8);
@@ -541,9 +561,10 @@ class AlmacenamientoServiceSecurityTest {
         };
         MockMultipartFile file = new MockMultipartFile("archivo", "logo.png", "image/png", validPngBytes);
 
-        BadRequestException ex = assertThrows(BadRequestException.class, () ->
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () ->
                 service.subirArchivoSeguro(file, TipoRecurso.LOGO_EMPRESA, testUserId, null));
-        assertTrue(ex.getMessage().contains("cuota"));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
+        assertTrue(ex.getReason() != null && ex.getReason().contains("cuota"));
         verify(s3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
     }
 

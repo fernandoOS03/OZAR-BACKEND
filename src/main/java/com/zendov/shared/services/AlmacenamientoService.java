@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -15,6 +16,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
@@ -702,9 +704,17 @@ public class AlmacenamientoService {
                 }
                 continuationToken = Boolean.TRUE.equals(respuesta.isTruncated()) ? respuesta.nextContinuationToken() : null;
             } while (continuationToken != null);
+        } catch (S3Exception e) {
+            String errorCode = e.awsErrorDetails() != null ? e.awsErrorDetails().errorCode() : "unknown";
+            log.error("Error R2 al verificar cuota [bucket={}, prefijo={}, status={}, errorCode={}]: {}",
+                    nombreBucket, prefijoUsuario, e.statusCode(), errorCode, e.getMessage(), e);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "No se pudo verificar la cuota de almacenamiento en este momento; por favor reintente.", e);
         } catch (Exception e) {
-            log.error("No se pudo verificar la cuota en R2 para el prefijo '{}': {}", prefijoUsuario, e.getMessage(), e);
-            throw new BadRequestException("No se pudo verificar la cuota de almacenamiento en este momento; por favor reintente.");
+            log.error("No se pudo verificar la cuota en R2 [bucket={}, prefijo={}]: {}",
+                    nombreBucket, prefijoUsuario, e.getMessage(), e);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "No se pudo verificar la cuota de almacenamiento en este momento; por favor reintente.", e);
         }
         return totalBytes;
     }
