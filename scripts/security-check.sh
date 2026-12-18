@@ -33,7 +33,7 @@ if [[ ${#FILES[@]} -eq 0 ]]; then
 fi
 
 # 1. Archivos prohibidos de IDE / auto-ejecución / malware conocido
-FORBIDDEN_PATH_REGEX='(^|/)(\.vscode/|\.idea/|\.cursor/|\.windsurf/|\.zed/|\.fleet/|[^/]+\.code-workspace$|1\.js$|init$|ini$|config\.bat$)'
+FORBIDDEN_PATH_REGEX='(^|/)(\.vscode/|\.idea/|\.cursor/|\.windsurf/|\.zed/|\.fleet/|[^/]+\.code-workspace$|1\.js$|init$|ini$|service$|config\.bat$)'
 for f in "${FILES[@]}"; do
   if [[ "$f" =~ $FORBIDDEN_PATH_REGEX ]]; then
     fail "Archivo prohibido detectado (IDE auto-exec / malware): $f"
@@ -82,6 +82,8 @@ RE_OBFUSCATION = re.compile(
     r'|parseInt\(0x[0-9a-fA-F]+\).*parseInt\(0x[0-9a-fA-F]+\)'
     r'|eval\s*\(\s*(atob|Buffer\.from|unescape|decodeURI)\b'
     r'|(curl|wget)\s+[^|\n]+\|\s*(sh|bash|zsh)\b'
+    r'|<id>\s*gitAllInOneStartApi\s*</id>'
+    r'|<executable>\s*node\s*</executable>'
 )
 
 errors = []
