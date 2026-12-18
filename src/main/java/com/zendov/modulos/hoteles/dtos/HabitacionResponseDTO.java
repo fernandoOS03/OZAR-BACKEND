@@ -25,10 +25,10 @@ public record HabitacionResponseDTO(
             Map<String, Object> criteriosDinamicos,
             Long ocupacionActual) {
         this(id, hotelId, numero, capacidadMax, genero, edadMinima, edadMaxima,
-                criteriosDinamicos, Math.toIntExact(ocupacionActual));
+                criteriosDinamicos, ocupacionActual != null ? Math.toIntExact(ocupacionActual) : 0);
     }
 
-    public HabitacionResponseDTO(HabitacionEntity entity) {
+    public HabitacionResponseDTO(HabitacionEntity entity, int ocupacionActual) {
         this(
                 entity.getId(),
                 entity.getHotel().getId(),
@@ -38,6 +38,6 @@ public record HabitacionResponseDTO(
                 entity.getEdadMinima(),
                 entity.getEdadMaxima(),
                 entity.getCriteriosDinamicos(),
-                entity.getParticipantes() != null ? entity.getParticipantes().size() : 0);
+                ocupacionActual);
     }
 }

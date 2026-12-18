@@ -29,7 +29,7 @@ import com.zendov.modulos.hoteles.repositories.HotelListadoProjection;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.core.multitenancy.TenantContext;
-import com.zendov.modulos.grupos.dtos.AsignacionResultadoDTO;
+import com.zendov.modulos.hoteles.dtos.AsignacionHabitacionesResultadoDTO;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.participantes.services.ParticipantStateContextService;
@@ -89,7 +89,7 @@ public class HotelService {
         assertOwnership();
         HotelEntity hotel = hotelRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Hotel no encontrado"));
-        return new HotelResponseDTO(hotel);
+        return new HotelResponseDTO(hotel, obtenerOcupacionPorHotel(id));
     }
 
     @Transactional
@@ -109,7 +109,7 @@ public class HotelService {
             guardado.setHabitaciones(habitaciones);
         }
 
-        return new HotelResponseDTO(guardado);
+        return new HotelResponseDTO(guardado, Map.of());
     }
 
     @Transactional
@@ -165,7 +165,7 @@ public class HotelService {
             hotel.getHabitaciones().addAll(habitacionesFinales);
         }
 
-        return new HotelResponseDTO(hotelRepository.save(hotel));
+        return new HotelResponseDTO(hotelRepository.save(hotel), obtenerOcupacionPorHotel(id));
     }
 
     @Transactional
@@ -184,7 +184,7 @@ public class HotelService {
         HabitacionEntity guardada = habitacionRepository.save(nueva);
         hotel.getHabitaciones().add(guardada);
 
-        return new HabitacionResponseDTO(guardada);
+        return new HabitacionResponseDTO(guardada, 0);
     }
 
     @Transactional
@@ -210,7 +210,7 @@ public class HotelService {
         habitacion.setEdadMaxima(dto.edadMaxima());
         habitacion.setCriteriosDinamicos(dto.criteriosDinamicos() != null ? dto.criteriosDinamicos() : new HashMap<>());
 
-        return new HabitacionResponseDTO(habitacionRepository.save(habitacion));
+        return new HabitacionResponseDTO(habitacionRepository.save(habitacion), Math.toIntExact(ocupados));
     }
 
     @Transactional
@@ -248,12 +248,13 @@ public class HotelService {
     }
 
     @Transactional
-    public AsignacionResultadoDTO asignarHabitacionesMasivo() {
+    public AsignacionHabitacionesResultadoDTO asignarHabitacionesMasivo() {
         assertOwnership();
         if (jdbcTemplate != null) {
             jdbcTemplate.execute("SELECT pg_advisory_xact_lock(hashtext(COALESCE(current_schema(), 'public') || ':asignacion_habitaciones'))");
         }
-        List<ParticipantsEntity> sinHabitacion = participantRepository.findByHabitacionIsNull();
+        List<ParticipantsEntity> sinHabitacion = participantRepository.findByHabitacionIsNullAndEstadoGeneralIn(
+                List.of(EstadoGeneralEnum.CONFIRMADO, EstadoGeneralEnum.COMPLETADO));
         log.info("Iniciando asignación masiva de hoteles. Participantes sin habitación: {}", sinHabitacion.size());
 
         List<ParticipantsEntity> asignados = new ArrayList<>();
@@ -265,10 +266,10 @@ public class HotelService {
         for (HabitacionEntity h : todasLasHabitaciones) {
             ocupacionPorHabitacion.put(h.getId(), 0L);
         }
-        for (Object[] res : participantRepository.countParticipantesPorHabitacion()) {
-            UUID habId = (UUID) res[0];
-            Long count = (Long) res[1];
-            if (habId != null) {
+        for (ParticipantRepository.HabitacionOcupacionProjection res : participantRepository.countParticipantesPorHabitacion()) {
+            UUID habId = res.getHabitacionId();
+            Long count = res.getOcupacionActual();
+            if (habId != null && count != null) {
                 ocupacionPorHabitacion.put(habId, count);
             }
         }
@@ -338,7 +339,17 @@ public class HotelService {
 
         log.info("Asignación masiva Hoteles completada. Asignados: {}, Sin habitación: {}",
                 asignados.size(), noAsignados.size());
-        return new AsignacionResultadoDTO(asignados.size(), noAsignados.size(), noAsignados);
+        return new AsignacionHabitacionesResultadoDTO(asignados.size(), noAsignados.size(), noAsignados);
+    }
+
+    private Map<UUID, Long> obtenerOcupacionPorHotel(UUID hotelId) {
+        Map<UUID, Long> ocupacion = new HashMap<>();
+        for (ParticipantRepository.HabitacionOcupacionProjection row : participantRepository.countParticipantesPorHabitacionByHotelId(hotelId)) {
+            if (row.getHabitacionId() != null && row.getOcupacionActual() != null) {
+                ocupacion.put(row.getHabitacionId(), row.getOcupacionActual());
+            }
+        }
+        return ocupacion;
     }
 
     private boolean cumpleCriteriosDinamicos(ParticipantsEntity p, HabitacionEntity h) {

@@ -26,7 +26,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.zendov.modulos.eventos.repositories.EventoRepository;
-import com.zendov.modulos.grupos.dtos.AsignacionResultadoDTO;
+import com.zendov.modulos.hoteles.dtos.AsignacionHabitacionesResultadoDTO;
 import com.zendov.modulos.hoteles.dtos.HabitacionRequestDTO;
 import com.zendov.modulos.hoteles.dtos.HotelRequestDTO;
 import com.zendov.modulos.hoteles.dtos.HotelResponseDTO;
@@ -90,17 +90,49 @@ class HotelServiceTest {
         UUID habId = UUID.randomUUID();
 
         HotelListadoProjection row = new HotelListadoProjection() {
-            public UUID getHotelId() { return hotelId; }
-            public String getNombre() { return "Hotel Costa del Sol"; }
-            public String getDireccion() { return "Calle 1"; }
-            public UUID getHabitacionId() { return habId; }
-            public String getNumero() { return "201"; }
-            public Integer getCapacidadMax() { return 3; }
-            public String getGenero() { return "MIXTO"; }
-            public Integer getEdadMinima() { return 10; }
-            public Integer getEdadMaxima() { return 25; }
-            public Map<String, Object> getCriteriosDinamicos() { return Map.of(); }
-            public Long getOcupacionActual() { return 2L; }
+            public UUID getHotelId() {
+                return hotelId;
+            }
+
+            public String getNombre() {
+                return "Hotel Costa del Sol";
+            }
+
+            public String getDireccion() {
+                return "Calle 1";
+            }
+
+            public UUID getHabitacionId() {
+                return habId;
+            }
+
+            public String getNumero() {
+                return "201";
+            }
+
+            public Integer getCapacidadMax() {
+                return 3;
+            }
+
+            public String getGenero() {
+                return "MIXTO";
+            }
+
+            public Integer getEdadMinima() {
+                return 10;
+            }
+
+            public Integer getEdadMaxima() {
+                return 25;
+            }
+
+            public Map<String, Object> getCriteriosDinamicos() {
+                return Map.of();
+            }
+
+            public Long getOcupacionActual() {
+                return 2L;
+            }
         };
 
         when(hotelRepository.findAllForListing()).thenReturn(List.of(row));
@@ -147,23 +179,38 @@ class HotelServiceTest {
         habB.setCapacidadMax(4);
         habB.setCriteriosDinamicos(new HashMap<>());
 
-        List<Object[]> conteos = new ArrayList<>();
-        conteos.add(new Object[]{habA.getId(), 2L});
-        conteos.add(new Object[]{habB.getId(), 1L});
+        List<ParticipantRepository.HabitacionOcupacionProjection> conteos = List.of(
+                proyeccionOcupacion(habA.getId(), 2L),
+                proyeccionOcupacion(habB.getId(), 1L));
 
-        when(participantRepository.findByHabitacionIsNull()).thenReturn(List.of(participante, sinFecha));
+        when(participantRepository.findByHabitacionIsNullAndEstadoGeneralIn(anyList()))
+                .thenReturn(List.of(participante, sinFecha));
         when(habitacionRepository.findAllForUpdate()).thenReturn(List.of(habA, habB));
         when(participantRepository.countParticipantesPorHabitacion()).thenReturn(conteos);
 
-        AsignacionResultadoDTO resultado = hotelService.asignarHabitacionesMasivo();
+        AsignacionHabitacionesResultadoDTO resultado = hotelService.asignarHabitacionesMasivo();
 
         verify(jdbcTemplate).execute(argThat((String sql) -> sql.contains("asignacion_habitaciones")));
         assertEquals(1, resultado.totalAsignados());
-        assertEquals(1, resultado.totalSinGrupo());
-        assertTrue(resultado.sinGrupoIds().contains(sinFecha.getId()));
+        assertEquals(1, resultado.totalSinHabitacion());
+        assertTrue(resultado.sinHabitacionIds().contains(sinFecha.getId()));
         assertEquals(habA, participante.getHabitacion());
         assertEquals(EstadoHospedajeEnum.ASIGNADO, participante.getEstadoHospedaje());
         verify(participantRepository).saveAll(List.of(participante));
+    }
+
+    private ParticipantRepository.HabitacionOcupacionProjection proyeccionOcupacion(UUID habitacionId, Long ocupacion) {
+        return new ParticipantRepository.HabitacionOcupacionProjection() {
+            @Override
+            public UUID getHabitacionId() {
+                return habitacionId;
+            }
+
+            @Override
+            public Long getOcupacionActual() {
+                return ocupacion;
+            }
+        };
     }
 
     @Test

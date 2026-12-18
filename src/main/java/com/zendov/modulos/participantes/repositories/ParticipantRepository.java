@@ -160,8 +160,7 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
 
     List<ParticipantsEntity> findByGrupoIsNullAndEstadoGeneralIn(Collection<EstadoGeneralEnum> estados);
 
-    @EntityGraph(attributePaths = {"travelInformation", "accountPay"})
-    List<ParticipantsEntity> findByHabitacionIsNull();
+    List<ParticipantsEntity> findByHabitacionIsNullAndEstadoGeneralIn(Collection<EstadoGeneralEnum> estados);
 
     @EntityGraph(attributePaths = {"travelInformation", "accountPay"})
     List<ParticipantsEntity> findByGrupoId(UUID grupoId);
@@ -185,8 +184,16 @@ public interface ParticipantRepository extends JpaRepository<ParticipantsEntity,
             """, nativeQuery = true)
     boolean existsWithPaidTransactions(@Param("participanteId") UUID participanteId);
 
-    @Query("SELECT p.habitacion.id, COUNT(p) FROM ParticipantsEntity p WHERE p.habitacion IS NOT NULL GROUP BY p.habitacion.id")
-    List<Object[]> countParticipantesPorHabitacion();
+    interface HabitacionOcupacionProjection {
+        UUID getHabitacionId();
+        Long getOcupacionActual();
+    }
+
+    @Query("SELECT p.habitacion.id AS habitacionId, COUNT(p) AS ocupacionActual FROM ParticipantsEntity p WHERE p.habitacion IS NOT NULL GROUP BY p.habitacion.id")
+    List<HabitacionOcupacionProjection> countParticipantesPorHabitacion();
+
+    @Query("SELECT p.habitacion.id AS habitacionId, COUNT(p) AS ocupacionActual FROM ParticipantsEntity p WHERE p.habitacion IS NOT NULL AND p.habitacion.hotel.id = :hotelId GROUP BY p.habitacion.id")
+    List<HabitacionOcupacionProjection> countParticipantesPorHabitacionByHotelId(@Param("hotelId") UUID hotelId);
 
     @Query("""
             SELECT p FROM ParticipantsEntity p

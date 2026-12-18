@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.zendov.core.config.ApiRoutes;
-import com.zendov.modulos.grupos.dtos.AsignacionResultadoDTO;
+import com.zendov.modulos.hoteles.dtos.AsignacionHabitacionesResultadoDTO;
 import com.zendov.modulos.hoteles.dtos.HabitacionRequestDTO;
 import com.zendov.modulos.hoteles.dtos.HabitacionResponseDTO;
 import com.zendov.modulos.hoteles.dtos.HotelRequestDTO;
@@ -111,8 +111,8 @@ public class HotelController {
     }
 
     @PostMapping("/asignar-masivo")
-    public ResponseEntity<AsignacionResultadoDTO> asignarMasivo() {
-        AsignacionResultadoDTO resultado = hotelService.asignarHabitacionesMasivo();
+    public ResponseEntity<AsignacionHabitacionesResultadoDTO> asignarMasivo() {
+        AsignacionHabitacionesResultadoDTO resultado = hotelService.asignarHabitacionesMasivo();
         return ResponseEntity.ok(resultado);
     }
 }

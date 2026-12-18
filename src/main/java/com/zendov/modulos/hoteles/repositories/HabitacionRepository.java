@@ -29,4 +29,8 @@ public interface HabitacionRepository extends JpaRepository<HabitacionEntity, UU
 
     @Query("SELECT COUNT(p) FROM ParticipantsEntity p WHERE p.habitacion.hotel.id = :hotelId AND p.deletedAt IS NULL")
     long countParticipantesAsignadosByHotelId(@Param("hotelId") UUID hotelId);
+
+    boolean existsByHotelIdAndNumeroIgnoreCase(UUID hotelId, String numero);
+
+    boolean existsByHotelIdAndNumeroIgnoreCaseAndIdNot(UUID hotelId, String numero, UUID id);
 }
