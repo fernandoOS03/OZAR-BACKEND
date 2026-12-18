@@ -10,6 +10,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.zendov.shared.services.CatalogoService.EntidadesFinancieras;
 import com.zendov.shared.services.CatalogoService.Pais;
 import com.zendov.shared.services.CatalogoService.TipoDocumento;
 
@@ -81,5 +82,26 @@ class CatalogoServiceTest {
         assertTrue("12345678".matches(dni.patron()));
         assertFalse("1234567".matches(dni.patron()));
         assertFalse("12345678A".matches(dni.patron()));
+    }
+
+    @Test
+    void cargaEntidadesFinancieras() {
+        EntidadesFinancieras ef = catalogoService.obtenerEntidadesFinancieras();
+        assertNotNull(ef);
+        assertEquals(8, ef.billeteras().size(), "Debe cargar 8 billeteras");
+        assertEquals(19, ef.bancos().size(), "Debe cargar 19 bancos");
+        assertEquals(14, ef.cajas().size(), "Debe cargar 14 cajas");
+
+        assertTrue(ef.billeteras().contains("Yape"));
+        assertTrue(ef.billeteras().contains("Plin"));
+        assertTrue(ef.billeteras().contains("Agora PAY"));
+
+        assertTrue(ef.bancos().contains("BCP"));
+        assertTrue(ef.bancos().contains("BBVA"));
+        assertTrue(ef.bancos().contains("Interbank"));
+
+        assertTrue(ef.cajas().contains("Caja Arequipa"));
+        assertTrue(ef.cajas().contains("Caja Huancayo"));
+        assertTrue(ef.cajas().contains("Caja Cusco"));
     }
 }

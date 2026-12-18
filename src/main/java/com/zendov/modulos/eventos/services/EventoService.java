@@ -1,85 +1,98 @@
 package com.zendov.modulos.eventos.services;
 
+import com.zendov.core.config.CacheConfig;
 import com.zendov.core.exceptions.BadRequestException;
+import com.zendov.core.exceptions.EventFinishedException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
-import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantMigrationService;
 import com.zendov.core.multitenancy.TenantRunner;
-import com.zendov.core.multitenancy.TenantFilter;
 import com.zendov.core.security.CustomUserDetails;
 import com.zendov.core.security.SecurityHelper;
-import com.zendov.core.security.guards.TenantOwnershipGuard;
-import com.zendov.core.security.services.EventModuleCapabilityService;
+import com.zendov.core.security.SafeAssetUrlValidator;
+import com.zendov.core.security.jwt.UserSessionService;
 import com.zendov.modulos.eventos.dtos.EventoRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoResponseDTO;
 import com.zendov.modulos.eventos.dtos.FormularioPublicoResponseDTO;
 import com.zendov.modulos.eventos.entities.EventConfiguration;
 import com.zendov.modulos.eventos.entities.EventoEntity;
+import com.zendov.modulos.eventos.enums.EstadoEvento;
+import com.zendov.modulos.eventos.events.EventoActualizadoEvent;
+import com.zendov.modulos.eventos.events.EventoEliminadoEvent;
 import com.zendov.modulos.eventos.repositories.EventConfigurationRepository;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
+import com.zendov.modulos.scanner.repositories.StaffRepository;
 import com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO;
-import com.zendov.modulos.formularios.entities.FormularioCampoEntity;
-import com.zendov.modulos.formularios.enums.TipoCampoEnum;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
 import com.zendov.modulos.formularios.services.FormularioCampoService;
-import com.zendov.modulos.participantes.entities.ParticipantsEntity;
-import com.zendov.modulos.participantes.repositories.ParticipantRepository;
+import com.zendov.modulos.pagos.services.CanalPagoService;
 import com.zendov.modulos.reportes.dtos.DashboardResumen;
 import com.zendov.modulos.reportes.services.ReportesService;
-import com.zendov.shared.enums.EstadoGrupoEnum;
-import com.zendov.shared.enums.EstadoHospedajeEnum;
-import com.zendov.shared.enums.EstadoPagoEnum;
-import com.zendov.shared.enums.EstadoTransporteEnum;
 import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.shared.enums.ModuloEstadoRegistry;
-import com.zendov.modulos.participantes.services.ParticipantStateContextService;
+import com.zendov.shared.services.AlmacenamientoService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
+
+import com.zendov.modulos.eventos.utils.FormConfigFechaHelper;
 
 import javax.sql.DataSource;
-import java.sql.Connection;
-import java.sql.Statement;
-import java.time.LocalDate;
-import java.util.ArrayList;
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class EventoService {
 
+    private static final Pattern VALID_SLUG_PATTERN = Pattern.compile("^[a-z0-9]+(?:-[a-z0-9]+)*$");
+
     private final EventoRepository eventoRepository;
     private final EventConfigurationRepository eventConfigurationRepository;
     private final TenantMigrationService tenantMigrationService;
     private final FormularioCampoRepository formularioCampoRepository;
     private final FormularioCampoService formularioCampoService;
-    private final ParticipantRepository participantRepository;
-    private final ParticipantStateContextService participantStateContextService;
     private final ReportesService reportesService;
     private final DataSource dataSource;
     private final TenantRunner tenantRunner;
-    private final EventModuleCapabilityService eventModuleCapabilityService;
-    private final TenantOwnershipGuard tenantOwnershipGuard;
     private final SecurityHelper securityHelper;
-    private final TenantFilter tenantFilter;
+    private final SafeAssetUrlValidator safeAssetUrlValidator;
+    private final ApplicationEventPublisher applicationEventPublisher;
+    private final EventoParticipantesSyncService eventoParticipantesSyncService;
+    private final PlatformTransactionManager transactionManager;
+    private final AlmacenamientoService almacenamientoService;
+    private final CanalPagoService canalPagoService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private StaffRepository staffRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UserSessionService userSessionService;
 
     @Transactional(readOnly = true)
     public List<EventoResponseDTO> obtenerTodosLosEventos() {
         CustomUserDetails currentUser = securityHelper != null ? securityHelper.getCurrentUserOrNull() : null;
         if (currentUser != null && !currentUser.isSuperAdmin()) {
             if (currentUser.getUserId() != null) {
-                return eventoRepository.findByActivoTrueWithConfiguration().stream()
-                        .filter(e -> currentUser.getUserId().equals(e.getOrganizadorId()))
+                return eventoRepository.findActivosByOrganizador(currentUser.getUserId()).stream()
                         .map(e -> mapToDTO(e, true))
                         .collect(Collectors.toList());
             }
@@ -91,7 +104,8 @@ public class EventoService {
     }
 
     public EventoResponseDTO obtenerEventoPorId(UUID id) {
-        EventoEntity evento = eventoRepository.findById(id)
+        EventoEntity evento = eventoRepository.findByIdAndActivoTrueWithConfiguration(id)
+                .or(() -> eventoRepository.findById(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
         if (!evento.isActivo()) {
             throw new ResourceNotFoundException("Evento no encontrado con ID: " + id);
@@ -100,7 +114,8 @@ public class EventoService {
     }
 
     public EventoResponseDTO obtenerEventoPorIdBasico(UUID id) {
-        EventoEntity evento = eventoRepository.findById(id)
+        EventoEntity evento = eventoRepository.findByIdAndActivoTrueWithConfiguration(id)
+                .or(() -> eventoRepository.findById(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
         if (!evento.isActivo()) {
             throw new ResourceNotFoundException("Evento no encontrado con ID: " + id);
@@ -109,25 +124,60 @@ public class EventoService {
     }
 
     public EventoResponseDTO crearEvento(EventoRequestDTO requestDTO) {
-        if (eventoRepository.existsBySlug(requestDTO.getSlug())) {
-            throw new BadRequestException("El slug '" + requestDTO.getSlug() + "' ya está en uso.");
+        return crearEvento(requestDTO, null);
+    }
+
+    public EventoResponseDTO crearEvento(EventoRequestDTO requestDTO, MultipartFile banner) {
+        String slug = requestDTO.getSlug();
+        if (slug == null || slug.length() < 3 || slug.length() > 50 || !VALID_SLUG_PATTERN.matcher(slug).matches()) {
+            throw new BadRequestException(
+                    "El slug debe tener entre 3 y 50 caracteres y contener solo letras minúsculas, números y guiones simples.");
+        }
+        String tenantId = slugToTenantId(slug);
+
+        if (requestDTO.getConfiguracion() != null && requestDTO.getConfiguracion().config() != null) {
+            FormConfigFechaHelper.validarFechasEnFormConfig(requestDTO.getConfiguracion().config());
+            validarUrlsFormConfig(requestDTO.getConfiguracion().config());
+        }
+        if (requestDTO.getCamposIniciales() != null && !requestDTO.getCamposIniciales().isEmpty()
+                && formularioCampoService != null) {
+            formularioCampoService.validarLoteInicialEnMemoria(requestDTO.getCamposIniciales());
         }
 
-        validarFechas(requestDTO.getFechaInicio(), requestDTO.getFechaFin());
+        boolean tieneBannerArchivo = banner != null && !banner.isEmpty();
+        CustomUserDetails currentUser = securityHelper != null ? securityHelper.getCurrentUserOrNull() : null;
+        UUID organizadorId = currentUser != null ? currentUser.getUserId() : null;
 
-        String tenantId = slugToTenantId(requestDTO.getSlug());
+        if (tieneBannerArchivo) {
+            if (organizadorId == null) {
+                throw new BadRequestException("Se requiere una sesión de usuario autenticada para subir el banner del evento.");
+            }
+            if (almacenamientoService == null) {
+                throw new BadRequestException("El servicio de almacenamiento no está disponible.");
+            }
+        } else if (requestDTO.getBannerUrl() != null && !requestDTO.getBannerUrl().isBlank()) {
+            if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(requestDTO.getBannerUrl())) {
+                throw new BadRequestException("La URL del banner no es válida o no pertenece al dominio autorizado");
+            }
+        }
+
+        if (eventoRepository.existsBySlugOrTenantId(slug, tenantId)) {
+            throw new BadRequestException("El slug '" + slug + "' ya está en uso.");
+        }
+
+        String bannerSubidoUrl = null;
+        if (tieneBannerArchivo) {
+            bannerSubidoUrl = almacenamientoService.subirBannerNuevoEvento(banner, organizadorId);
+        }
 
         EventoEntity entidad = new EventoEntity();
         entidad.setNombre(requestDTO.getNombre());
         entidad.setSlug(requestDTO.getSlug());
-        entidad.setFechaInicio(requestDTO.getFechaInicio());
-        entidad.setFechaFin(requestDTO.getFechaFin());
         entidad.setTenantId(tenantId);
-        entidad.setBannerUrl(requestDTO.getBannerUrl());
+        entidad.setBannerUrl(bannerSubidoUrl != null ? bannerSubidoUrl : requestDTO.getBannerUrl());
 
-        CustomUserDetails currentUser = securityHelper != null ? securityHelper.getCurrentUserOrNull() : null;
-        if (currentUser != null && currentUser.getUserId() != null) {
-            entidad.setOrganizadorId(currentUser.getUserId());
+        if (organizadorId != null) {
+            entidad.setOrganizadorId(organizadorId);
         }
 
         EventConfiguration config = EventConfiguration.builder()
@@ -139,45 +189,128 @@ public class EventoService {
                 .boletosActivo(requestDTO.isRequiereBoletos())
                 .notificacionesActivo(requestDTO.isRequiereCorreos())
                 .fotochecksActivo(requestDTO.isRequiereFotochecks())
+                .checkinActivo(requestDTO.isRequiereCheckin())
                 .build();
         entidad.setConfiguration(config);
         if (requestDTO.getConfiguracion() != null && requestDTO.getConfiguracion().config() != null) {
             entidad.setFormConfig(requestDTO.getConfiguracion().config());
         }
 
-        EventoEntity eventoGuardado = eventoRepository.saveAndFlush(entidad);
-        log.info("Evento '{}' creado con slug '{}' y tenantId '{}' para organizador '{}'",
-                eventoGuardado.getNombre(), eventoGuardado.getSlug(), tenantId, entidad.getOrganizadorId());
-
+        EventoEntity eventoGuardado;
         try {
-            tenantMigrationService.initDatabaseForTenant(tenantId);
-            log.info("Schema '{}' provisionado exitosamente para el evento '{}'", tenantId, eventoGuardado.getNombre());
-        } catch (Exception e) {
-            log.error("Error al provisionar el schema del tenant '{}': {}", tenantId, e.getMessage(), e);
-            eventoRepository.delete(eventoGuardado);
-            throw new BadRequestException("No se pudo crear el esquema para el evento: " + e.getMessage());
+            if (transactionManager != null) {
+                eventoGuardado = new TransactionTemplate(transactionManager)
+                        .execute(status -> persistirEventoYEsquemaAtomico(entidad, tenantId, requestDTO));
+            } else {
+                eventoGuardado = persistirEventoYEsquemaAtomico(entidad, tenantId, requestDTO);
+            }
+            Objects.requireNonNull(eventoGuardado, "La transacción de creación no devolvió resultado");
+        } catch (Exception ex) {
+            log.error("Error durante la creación atómica del evento '{}' (tenant '{}'): {}",
+                    requestDTO.getNombre(), tenantId, ex.getMessage(), ex);
+            if (tenantMigrationService != null) {
+                tenantMigrationService.evictTenant(tenantId);
+            }
+            if (bannerSubidoUrl != null && !bannerSubidoUrl.isBlank()
+                    && almacenamientoService != null && organizadorId != null) {
+                try {
+                    almacenamientoService.eliminarArchivoPorUrl(bannerSubidoUrl, organizadorId);
+                } catch (Exception rollbackEx) {
+                    log.warn("[Rollback evento] No se pudo eliminar el banner huérfano '{}' en R2: {}",
+                            bannerSubidoUrl, rollbackEx.getMessage());
+                }
+            }
+            if (ex instanceof RuntimeException runtimeEx) {
+                throw runtimeEx;
+            }
+            throw new IllegalStateException("No se pudo crear el evento: " + ex.getMessage(), ex);
         }
 
-        if (requestDTO.getCamposIniciales() != null && !requestDTO.getCamposIniciales().isEmpty()) {
-            tenantRunner.runInTenantContext(tenantId, () -> {
-                formularioCampoService.actualizarCamposEnLote(requestDTO.getCamposIniciales());
-                return null;
-            });
-            log.info("{} campos iniciales insertados atómicamente en lote para el evento '{}'",
-                    requestDTO.getCamposIniciales().size(), eventoGuardado.getNombre());
+        if (tenantMigrationService != null) {
+            tenantMigrationService.marcarTenantMigrado(tenantId);
         }
-
-        reportesService.inicializarCacheEventoVacio(eventoGuardado.getId(), tenantId);
+        if (reportesService != null) {
+            reportesService.inicializarCacheEventoVacio(eventoGuardado.getId(), tenantId);
+        }
 
         return mapToDTO(eventoGuardado, true);
     }
 
-    @Transactional
+    private EventoEntity persistirEventoYEsquemaAtomico(
+            EventoEntity entidad,
+            String tenantId,
+            EventoRequestDTO requestDTO) {
+        EventoEntity eventoGuardado = eventoRepository.saveAndFlush(entidad);
+        log.info("Evento '{}' creado con slug '{}' y tenantId '{}' para organizador '{}'",
+                eventoGuardado.getNombre(), eventoGuardado.getSlug(), tenantId, entidad.getOrganizadorId());
+
+        tenantMigrationService.provisionarEsquemaNuevo(tenantId);
+        log.info("Schema '{}' provisionado exitosamente para el evento '{}'", tenantId, eventoGuardado.getNombre());
+
+        if (requestDTO.getCamposIniciales() != null && !requestDTO.getCamposIniciales().isEmpty()
+                && formularioCampoService != null) {
+            formularioCampoService.insertarCamposInicialesEnEsquema(tenantId, requestDTO.getCamposIniciales());
+        }
+
+        if (requestDTO.isRequierePagos() && canalPagoService != null) {
+            canalPagoService.sembrarCanalesInicialesEnEsquema(tenantId);
+        }
+
+        return eventoGuardado;
+    }
+
+    /**
+     * Edita un evento (N-01).
+     *
+     * <p>
+     * La transaccion solo cubre la persistencia (esquema global/public). El
+     * recalculo masivo de estados de participantes y el calculo de metricas de
+     * {@code mapToDTO} cruzan al esquema del tenant mediante {@link TenantRunner};
+     * por el guard C-05 de ese componente deben ejecutarse DESPUES del commit y
+     * sin transaccion activa. Por eso este metodo no es {@code @Transactional}:
+     * usa un {@link TransactionTemplate} explicito (evita la auto-invocacion de
+     * proxies de Spring).
+     */
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
     public EventoResponseDTO editarEvento(UUID id, EventoRequestDTO requestDTO) {
+        CambiosEvento cambios = new TransactionTemplate(transactionManager)
+                .execute(status -> aplicarCambiosEvento(id, requestDTO));
+        Objects.requireNonNull(cambios, "La transaccion de edicion no devolvio resultado");
+
+        if (!cambios.pagosAnterior() && requestDTO.isRequierePagos() && canalPagoService != null) {
+            canalPagoService.sembrarCanalesInicialesEnEsquema(cambios.evento().getTenantId());
+        }
+
+        // Ya con la transaccion confirmada: sin tx activa, el TenantRunner puede cambiar de esquema.
+        if (cambios.huboCambiosModulos() && eventoParticipantesSyncService != null) {
+            eventoParticipantesSyncService.recalcularEstadosParticipantes(cambios.evento(),
+                    cambios.pagosAnterior(), cambios.gruposAnterior(), cambios.hotelesAnterior(),
+                    cambios.viajesAnterior(), cambios.fotochecksAnterior());
+        }
+
+        return mapToDTO(cambios.evento());
+    }
+
+    /**
+     * Persiste los cambios del evento. Debe ejecutarse dentro de la transaccion
+     * abierta por {@link #editarEvento}; no debe llamar al TenantRunner.
+     */
+    private CambiosEvento aplicarCambiosEvento(UUID id, EventoRequestDTO requestDTO) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
+        if (entidad.isFinalizado()) {
+            throw new EventFinishedException("El evento está finalizado en modo solo lectura. Reábrelo para realizar cambios.");
+        }
 
-        validarFechas(requestDTO.getFechaInicio(), requestDTO.getFechaFin());
+        if (requestDTO.getConfiguracion() != null && requestDTO.getConfiguracion().config() != null) {
+            FormConfigFechaHelper.validarFechasEnFormConfig(requestDTO.getConfiguracion().config());
+            validarUrlsFormConfig(requestDTO.getConfiguracion().config());
+        }
+        if (requestDTO.getBannerUrl() != null && !requestDTO.getBannerUrl().isBlank()) {
+            if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(requestDTO.getBannerUrl())) {
+                throw new BadRequestException("La URL del banner no es válida o no pertenece al dominio autorizado");
+            }
+        }
 
         EventConfiguration config = entidad.getConfiguration();
         if (config == null) {
@@ -190,10 +323,9 @@ public class EventoService {
         boolean gruposAnterior = config.isGruposActivo();
         boolean hotelesAnterior = config.isHotelesActivo();
         boolean viajesAnterior = config.isViajesActivo();
+        boolean fotochecksAnterior = config.isFotochecksActivo();
 
         entidad.setNombre(requestDTO.getNombre());
-        entidad.setFechaInicio(requestDTO.getFechaInicio());
-        entidad.setFechaFin(requestDTO.getFechaFin());
         if (requestDTO.getBannerUrl() != null) {
             entidad.setBannerUrl(requestDTO.getBannerUrl());
         }
@@ -205,124 +337,92 @@ public class EventoService {
         config.setBoletosActivo(requestDTO.isRequiereBoletos());
         config.setNotificacionesActivo(requestDTO.isRequiereCorreos());
         config.setFotochecksActivo(requestDTO.isRequiereFotochecks());
+        config.setCheckinActivo(requestDTO.isRequiereCheckin());
 
         EventoEntity actualizado = eventoRepository.save(entidad);
-        if (eventModuleCapabilityService != null) {
-            eventModuleCapabilityService.evict(id);
-        }
-        if (tenantOwnershipGuard != null) {
-            tenantOwnershipGuard.evict(id);
-            if (actualizado.getTenantId() != null) {
-                tenantOwnershipGuard.evictByTenant(actualizado.getTenantId());
-            }
-        }
-        if (tenantFilter != null && entidad.getTenantId() != null) {
-            tenantFilter.evict(entidad.getTenantId());
+        if (applicationEventPublisher != null) {
+            applicationEventPublisher.publishEvent(new EventoActualizadoEvent(id, actualizado.getTenantId()));
         }
         log.info("Evento '{}' actualizado", actualizado.getNombre());
 
         boolean huboCambios = pagosAnterior != requestDTO.isRequierePagos()
                 || gruposAnterior != requestDTO.isRequiereGrupos()
                 || hotelesAnterior != requestDTO.isRequiereHoteles()
-                || viajesAnterior != requestDTO.isRequiereViajes();
-        if (huboCambios) {
-            recalcularEstadosParticipantes(actualizado,
-                    pagosAnterior, gruposAnterior, hotelesAnterior, viajesAnterior);
-        }
+                || viajesAnterior != requestDTO.isRequiereViajes()
+                || fotochecksAnterior != requestDTO.isRequiereFotochecks();
 
-        return mapToDTO(actualizado);
+        return new CambiosEvento(actualizado, huboCambios,
+                pagosAnterior, gruposAnterior, hotelesAnterior, viajesAnterior, fotochecksAnterior);
     }
 
-    private void recalcularEstadosParticipantes(EventoEntity evento,
-            boolean pagosAnterior, boolean gruposAnterior,
-            boolean hotelesAnterior, boolean viajesAnterior) {
-        tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-            List<ParticipantsEntity> participantes = participantRepository.findAll();
-            if (participantes.isEmpty()) {
-                log.info("Evento '{}': sin participantes, no se recalculan estados", evento.getNombre());
-                return;
-            }
-
-            EventConfiguration config = evento.getConfiguration();
-            if (config == null && evento.getId() != null) {
-                config = eventConfigurationRepository.findByEventoId(evento.getId()).orElse(null);
-            }
-            final EventConfiguration finalConfig = config != null ? config
-                    : EventConfiguration.defaultForEvento(evento);
-
-            List<ParticipantsEntity> modificados = new ArrayList<>();
-            for (ParticipantsEntity p : participantes) {
-                boolean modificado = false;
-
-                if (pagosAnterior && !finalConfig.isPagosActivo()) {
-                    p.setEstadoPago(EstadoPagoEnum.NO_APLICA);
-                    modificado = true;
-                } else if (!pagosAnterior && finalConfig.isPagosActivo()
-                        && p.getEstadoPago() == EstadoPagoEnum.NO_APLICA) {
-                    p.setEstadoPago(EstadoPagoEnum.PENDIENTE);
-                    modificado = true;
-                }
-
-                if (viajesAnterior && !finalConfig.isViajesActivo()) {
-                    p.setEstadoTransporte(EstadoTransporteEnum.NO_APLICA);
-                    modificado = true;
-                } else if (!viajesAnterior && finalConfig.isViajesActivo()
-                        && p.getEstadoTransporte() == EstadoTransporteEnum.NO_APLICA) {
-                    p.setEstadoTransporte(EstadoTransporteEnum.PENDIENTE);
-                    modificado = true;
-                }
-
-                if (gruposAnterior && !finalConfig.isGruposActivo()) {
-                    p.setEstadoGrupo(EstadoGrupoEnum.NO_APLICA);
-                    modificado = true;
-                } else if (!gruposAnterior && finalConfig.isGruposActivo()
-                        && p.getEstadoGrupo() == EstadoGrupoEnum.NO_APLICA) {
-                    p.setEstadoGrupo(EstadoGrupoEnum.PENDIENTE);
-                    modificado = true;
-                }
-
-                if (hotelesAnterior && !finalConfig.isHotelesActivo()) {
-                    p.setEstadoHospedaje(EstadoHospedajeEnum.NO_APLICA);
-                    modificado = true;
-                } else if (!hotelesAnterior && finalConfig.isHotelesActivo()
-                        && p.getEstadoHospedaje() == EstadoHospedajeEnum.NO_APLICA) {
-                    p.setEstadoHospedaje(EstadoHospedajeEnum.PENDIENTE);
-                    modificado = true;
-                }
-
-                if (modificado) {
-                    participantStateContextService.recalcularEstado(p, evento);
-                    modificados.add(p);
-                }
-            }
-            if (!modificados.isEmpty()) {
-                participantRepository.saveAll(modificados);
-            }
-            log.info("Evento '{}': recalculados estados de {} participante(s)",
-                    evento.getNombre(), modificados.size());
-        });
+    /** Resultado de la transaccion de edicion: entidad persistida y estado previo de los modulos. */
+    private record CambiosEvento(EventoEntity evento, boolean huboCambiosModulos,
+            boolean pagosAnterior, boolean gruposAnterior, boolean hotelesAnterior,
+            boolean viajesAnterior, boolean fotochecksAnterior) {
     }
 
     @Transactional
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
     public void eliminarEvento(UUID id) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
 
         entidad.setActivo(false);
         eventoRepository.save(entidad);
-        if (eventModuleCapabilityService != null) {
-            eventModuleCapabilityService.evict(id);
-        }
-        if (tenantOwnershipGuard != null) {
-            tenantOwnershipGuard.evict(id);
-            if (entidad.getTenantId() != null) {
-                tenantOwnershipGuard.evictByTenant(entidad.getTenantId());
-            }
-        }
-        if (tenantFilter != null && entidad.getTenantId() != null) {
-            tenantFilter.evict(entidad.getTenantId());
+        invalidarSesionesStaffEvento(id);
+        if (applicationEventPublisher != null) {
+            applicationEventPublisher.publishEvent(new EventoEliminadoEvent(id, entidad.getTenantId()));
         }
         log.info("Evento '{}' eliminado lógicamente (activo=false)", entidad.getNombre());
+    }
+
+    @Transactional
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    public EventoResponseDTO finalizarEvento(UUID id) {
+        EventoEntity entidad = eventoRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
+        if (!entidad.isActivo()) {
+            throw new ResourceNotFoundException("Evento no encontrado con ID: " + id);
+        }
+
+        entidad.setEstadoEvento(EstadoEvento.FINALIZADO);
+        entidad.setFinalizadoAt(OffsetDateTime.now(ZoneOffset.UTC));
+        EventoEntity guardado = eventoRepository.save(entidad);
+        invalidarSesionesStaffEvento(id);
+        if (applicationEventPublisher != null) {
+            applicationEventPublisher.publishEvent(new EventoActualizadoEvent(id, guardado.getTenantId()));
+        }
+        log.info("Evento '{}' marcado como FINALIZADO", guardado.getNombre());
+        return mapToDTO(guardado, true);
+    }
+
+    @Transactional
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    public EventoResponseDTO reabrirEvento(UUID id) {
+        EventoEntity entidad = eventoRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
+        if (!entidad.isActivo()) {
+            throw new ResourceNotFoundException("Evento no encontrado con ID: " + id);
+        }
+
+        entidad.setEstadoEvento(EstadoEvento.ACTIVO);
+        entidad.setFinalizadoAt(null);
+        EventoEntity guardado = eventoRepository.save(entidad);
+        if (applicationEventPublisher != null) {
+            applicationEventPublisher.publishEvent(new EventoActualizadoEvent(id, guardado.getTenantId()));
+        }
+        log.info("Evento '{}' reabierto a estado ACTIVO", guardado.getNombre());
+        return mapToDTO(guardado, true);
+    }
+
+    private void invalidarSesionesStaffEvento(UUID eventoId) {
+        if (staffRepository != null && eventoId != null) {
+            List<UUID> staffIds = staffRepository.findIdsByEventoId(eventoId);
+            staffRepository.incrementTokenVersionByEventoId(eventoId);
+            if (userSessionService != null && staffIds != null && !staffIds.isEmpty()) {
+                userSessionService.invalidateStaffAll(staffIds);
+            }
+        }
     }
 
     private String slugToTenantId(String slug) {
@@ -330,12 +430,6 @@ public class EventoService {
                 .replaceAll("[^a-z0-9_]", "_")
                 .replaceAll("_+", "_")
                 .replaceAll("^_|_$", "");
-    }
-
-    private void validarFechas(LocalDate fechaInicio, LocalDate fechaFin) {
-        if (fechaInicio != null && fechaFin != null && fechaFin.isBefore(fechaInicio)) {
-            throw new BadRequestException("La fecha de fin no puede ser anterior a la fecha de inicio.");
-        }
     }
 
     private EventoResponseDTO mapToDTO(EventoEntity entidad) {
@@ -347,8 +441,6 @@ public class EventoService {
         dto.setId(entidad.getId());
         dto.setNombre(entidad.getNombre());
         dto.setSlug(entidad.getSlug());
-        dto.setFechaInicio(entidad.getFechaInicio());
-        dto.setFechaFin(entidad.getFechaFin());
 
         EventConfiguration config = entidad.getConfiguration();
         if (config == null && entidad.getId() != null) {
@@ -365,6 +457,7 @@ public class EventoService {
         boolean boletos = config != null ? config.isBoletosActivo() : false;
         boolean notificaciones = config != null ? config.isNotificacionesActivo() : false;
         boolean fotochecks = config != null ? config.isFotochecksActivo() : false;
+        boolean checkin = config != null ? config.isCheckinActivo() : false;
 
         dto.setRequierePagos(pagos);
         dto.setRequiereGrupos(grupos);
@@ -373,18 +466,12 @@ public class EventoService {
         dto.setRequiereBoletos(boletos);
         dto.setRequiereCorreos(notificaciones);
         dto.setRequiereFotochecks(fotochecks);
+        dto.setRequiereCheckin(checkin);
         dto.setTenantId(entidad.getTenantId());
-
-        LocalDate now = LocalDate.now();
-        if (!entidad.isActivo()) {
-            dto.setStatus("Inactivo");
-        } else if (entidad.getFechaInicio() != null && now.isBefore(entidad.getFechaInicio())) {
-            dto.setStatus("Borrador");
-        } else if (entidad.getFechaFin() != null && now.isAfter(entidad.getFechaFin())) {
-            dto.setStatus("Finalizado");
-        } else {
-            dto.setStatus("Activo");
-        }
+        dto.setStatus(entidad.isActivo() ? "Activo" : "Inactivo");
+        EstadoEvento estadoEvento = entidad.getEstadoEvento() != null ? entidad.getEstadoEvento() : EstadoEvento.ACTIVO;
+        dto.setEstadoEvento(estadoEvento.name());
+        dto.setFinalizadoAt(entidad.getFinalizadoAt());
 
         if (esNuevo) {
             dto.setParticipantsCount(0);
@@ -415,6 +502,9 @@ public class EventoService {
         if (fotochecks) {
             modulos.put("fotochecks", ModuloEstadoRegistry.estadosDe(ModuloEnum.FOTOCHECKS));
         }
+        if (checkin) {
+            modulos.put("checkin", ModuloEstadoRegistry.estadosDe(ModuloEnum.CHECKIN));
+        }
         dto.setModulosHabilitados(modulos);
 
         dto.setFormConfig(entidad.getFormConfig());
@@ -433,7 +523,8 @@ public class EventoService {
             DashboardResumen resumen = reportesService.obtenerResumen(evento.getId());
             if (resumen != null) {
                 dto.setParticipantsCount(resumen.totalInscripciones());
-                dto.setRevenue(String.format(Locale.US, "$%,.2f", resumen.ingresos()));
+                BigDecimal ingresos = resumen.ingresos() != null ? resumen.ingresos() : BigDecimal.ZERO;
+                dto.setRevenue(String.format(Locale.US, "$%,.2f", ingresos));
             } else {
                 dto.setParticipantsCount(0);
                 dto.setRevenue("$0.00");
@@ -447,10 +538,11 @@ public class EventoService {
     }
 
     public EventoResponseDTO obtenerEventoPorSlug(String slug) {
-        EventoEntity evento = eventoRepository.findBySlug(slug)
-                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con slug: " + slug));
+        String cleanSlug = slug != null ? slug.toLowerCase().trim() : "";
+        EventoEntity evento = eventoRepository.findBySlug(cleanSlug)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con slug: " + cleanSlug));
         if (!evento.isActivo()) {
-            throw new ResourceNotFoundException("Evento no encontrado con slug: " + slug);
+            throw new ResourceNotFoundException("Evento no encontrado con slug: " + cleanSlug);
         }
         return mapToDTO(evento, true);
     }
@@ -459,7 +551,7 @@ public class EventoService {
     // Formulario de registro — lectura pública
     // ==========================================================
 
-    @Transactional(readOnly = true)
+    @Cacheable(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, key = "#slug == null ? '' : #slug.toLowerCase().trim()")
     public FormularioPublicoResponseDTO obtenerFormularioPublico(String slug) {
         if (slug == null || slug.isBlank()) {
             throw new ResourceNotFoundException("Slug no especificado");
@@ -470,6 +562,18 @@ public class EventoService {
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con slug: " + cleanSlug));
         if (!evento.isActivo()) {
             throw new ResourceNotFoundException("Evento no encontrado con slug: " + cleanSlug);
+        }
+
+        String estadoEventoStr = evento.getEstadoEvento() != null ? evento.getEstadoEvento().name() : EstadoEvento.ACTIVO.name();
+        if (evento.isFinalizado()) {
+            return new FormularioPublicoResponseDTO(
+                    evento.getId(),
+                    evento.getSlug(),
+                    List.of(),
+                    evento.getFormConfig(),
+                    evento.getBannerUrl(),
+                    evento.getNombre(),
+                    estadoEventoStr);
         }
 
         String tenantId = evento.getTenantId();
@@ -483,8 +587,7 @@ public class EventoService {
                     evento.getFormConfig(),
                     evento.getBannerUrl(),
                     evento.getNombre(),
-                    evento.getFechaInicio(),
-                    evento.getFechaFin());
+                    estadoEventoStr);
         }
 
         List<FormularioCampoResponseDTO> campos = tenantRunner.runInTenantContext(
@@ -498,8 +601,7 @@ public class EventoService {
                 evento.getFormConfig(),
                 evento.getBannerUrl(),
                 evento.getNombre(),
-                evento.getFechaInicio(),
-                evento.getFechaFin());
+                estadoEventoStr);
         return dto;
     }
 
@@ -508,6 +610,7 @@ public class EventoService {
     // ==========================================================
 
     @Transactional
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
     public void actualizarFormConfig(UUID eventoId, JsonNode config) {
         if (config == null || config.isNull()) {
             throw new BadRequestException("La configuración no puede ser null");
@@ -517,26 +620,71 @@ public class EventoService {
         }
 
         // Si el frontend envía { "config": { ... } }, desenvolvemos el objeto interno
-        JsonNode configFinal = config;
-        if (config.hasNonNull("config") && config.get("config").isObject()) {
-            configFinal = config.get("config");
-        }
+        JsonNode configFinal = FormConfigFechaHelper.unwrapConfig(config);
+        FormConfigFechaHelper.validarFechasEnFormConfig(configFinal);
+        validarUrlsFormConfig(configFinal);
 
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
+        if (evento.isFinalizado()) {
+            throw new EventFinishedException("El evento está finalizado en modo solo lectura. Reábrelo para realizar cambios.");
+        }
 
         evento.setFormConfig(configFinal);
         eventoRepository.save(evento);
     }
 
-    @Transactional
+    private void validarUrlsFormConfig(JsonNode config) {
+        JsonNode configFinal = FormConfigFechaHelper.unwrapConfig(config);
+        if (configFinal == null || !configFinal.isObject()) {
+            return;
+        }
+        if (configFinal.hasNonNull("logoUrl")) {
+            String logoUrl = configFinal.get("logoUrl").asText();
+            if (logoUrl != null && !logoUrl.isBlank() && safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(logoUrl)) {
+                throw new BadRequestException("La URL del logo no es válida o no pertenece al dominio autorizado");
+            }
+        }
+        if (configFinal.hasNonNull("fondoUrl")) {
+            String fondoUrl = configFinal.get("fondoUrl").asText();
+            if (fondoUrl != null && !fondoUrl.isBlank() && safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(fondoUrl)) {
+                throw new BadRequestException("La URL del fondo no es válida o no pertenece al dominio autorizado");
+            }
+        }
+    }
+
+    @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
     public EventoResponseDTO actualizarBanner(UUID id, String bannerUrl) {
+        if (bannerUrl != null && !bannerUrl.isBlank()) {
+            if (safeAssetUrlValidator != null && !safeAssetUrlValidator.isValid(bannerUrl)) {
+                throw new BadRequestException("La URL del banner no es válida o no pertenece al dominio autorizado");
+            }
+        }
+
+        EventoEntity actualizado;
+        if (transactionManager != null) {
+            actualizado = new TransactionTemplate(transactionManager)
+                    .execute(status -> persistirBannerYPublicarEvento(id, bannerUrl));
+        } else {
+            actualizado = persistirBannerYPublicarEvento(id, bannerUrl);
+        }
+        Objects.requireNonNull(actualizado, "La transacción de actualización de banner no devolvió resultado");
+        return mapToDTO(actualizado);
+    }
+
+    private EventoEntity persistirBannerYPublicarEvento(UUID id, String bannerUrl) {
         EventoEntity entidad = eventoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + id));
+        if (entidad.isFinalizado()) {
+            throw new EventFinishedException("El evento está finalizado en modo solo lectura. Reábrelo para realizar cambios.");
+        }
 
         entidad.setBannerUrl(bannerUrl);
         EventoEntity actualizado = eventoRepository.save(entidad);
+        if (applicationEventPublisher != null) {
+            applicationEventPublisher.publishEvent(new EventoActualizadoEvent(id, actualizado.getTenantId()));
+        }
         log.info("Banner del evento '{}' actualizado", actualizado.getNombre());
-        return mapToDTO(actualizado);
+        return actualizado;
     }
 }

@@ -8,11 +8,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.zendov.core.exceptions.BadRequestException;
@@ -29,7 +29,7 @@ import com.zendov.modulos.hoteles.repositories.HotelListadoProjection;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.core.multitenancy.TenantContext;
-import com.zendov.modulos.grupos.dtos.AsignacionResultadoDTO;
+import com.zendov.modulos.hoteles.dtos.AsignacionHabitacionesResultadoDTO;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.participantes.services.ParticipantStateContextService;
@@ -51,6 +51,7 @@ public class HotelService {
     private final ParticipantRepository participantRepository;
     private final EventoRepository eventoRepository;
     private final ParticipantStateContextService participantStateContextService;
+    private final JdbcTemplate jdbcTemplate;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.zendov.core.security.guards.TenantOwnershipGuard tenantOwnershipGuard;
@@ -88,7 +89,7 @@ public class HotelService {
         assertOwnership();
         HotelEntity hotel = hotelRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Hotel no encontrado"));
-        return new HotelResponseDTO(hotel);
+        return new HotelResponseDTO(hotel, obtenerOcupacionPorHotel(id));
     }
 
     @Transactional
@@ -108,7 +109,7 @@ public class HotelService {
             guardado.setHabitaciones(habitaciones);
         }
 
-        return new HotelResponseDTO(guardado);
+        return new HotelResponseDTO(guardado, Map.of());
     }
 
     @Transactional
@@ -164,7 +165,7 @@ public class HotelService {
             hotel.getHabitaciones().addAll(habitacionesFinales);
         }
 
-        return new HotelResponseDTO(hotelRepository.save(hotel));
+        return new HotelResponseDTO(hotelRepository.save(hotel), obtenerOcupacionPorHotel(id));
     }
 
     @Transactional
@@ -183,12 +184,12 @@ public class HotelService {
         HabitacionEntity guardada = habitacionRepository.save(nueva);
         hotel.getHabitaciones().add(guardada);
 
-        return new HabitacionResponseDTO(guardada);
+        return new HabitacionResponseDTO(guardada, 0);
     }
 
     @Transactional
     public HabitacionResponseDTO actualizarHabitacion(UUID hotelId, UUID habitacionId, HabitacionRequestDTO dto) {
-        HabitacionEntity habitacion = habitacionRepository.findById(habitacionId)
+        HabitacionEntity habitacion = habitacionRepository.findByIdForUpdate(habitacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Habitación no encontrada"));
 
         if (!habitacion.getHotel().getId().equals(hotelId)) {
@@ -209,12 +210,12 @@ public class HotelService {
         habitacion.setEdadMaxima(dto.edadMaxima());
         habitacion.setCriteriosDinamicos(dto.criteriosDinamicos() != null ? dto.criteriosDinamicos() : new HashMap<>());
 
-        return new HabitacionResponseDTO(habitacionRepository.save(habitacion));
+        return new HabitacionResponseDTO(habitacionRepository.save(habitacion), Math.toIntExact(ocupados));
     }
 
     @Transactional
     public void eliminarHabitacion(UUID hotelId, UUID habitacionId) {
-        HabitacionEntity habitacion = habitacionRepository.findById(habitacionId)
+        HabitacionEntity habitacion = habitacionRepository.findByIdForUpdate(habitacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Habitación no encontrada"));
 
         if (!habitacion.getHotel().getId().equals(hotelId)) {
@@ -234,50 +235,60 @@ public class HotelService {
     @Transactional
     public void eliminarHotel(UUID id) {
         assertOwnership();
-        if (!hotelRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Hotel no encontrado");
+        HotelEntity hotel = hotelRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Hotel no encontrado"));
+        habitacionRepository.findByHotelIdForUpdate(id);
+        long ocupados = habitacionRepository.countParticipantesAsignadosByHotelId(id);
+        if (ocupados > 0) {
+            throw new BadRequestException(
+                    "No se puede eliminar el hotel porque tiene " + ocupados
+                            + " participante(s) asignado(s) en sus habitaciones. Desasígnalos primero.");
         }
-        hotelRepository.deleteById(id);
+        hotelRepository.delete(hotel);
     }
 
     @Transactional
-    public AsignacionResultadoDTO asignarHabitacionesMasivo() {
-        List<ParticipantsEntity> sinHabitacion = participantRepository.findByHabitacionIsNull();
+    public AsignacionHabitacionesResultadoDTO asignarHabitacionesMasivo() {
+        assertOwnership();
+        if (jdbcTemplate != null) {
+            jdbcTemplate.execute("SELECT pg_advisory_xact_lock(hashtext(COALESCE(current_schema(), 'public') || ':asignacion_habitaciones'))");
+        }
+        List<ParticipantsEntity> sinHabitacion = participantRepository.findByHabitacionIsNullAndEstadoGeneralIn(
+                List.of(EstadoGeneralEnum.CONFIRMADO, EstadoGeneralEnum.COMPLETADO));
         log.info("Iniciando asignación masiva de hoteles. Participantes sin habitación: {}", sinHabitacion.size());
 
         List<ParticipantsEntity> asignados = new ArrayList<>();
         List<UUID> noAsignados = new ArrayList<>();
 
-        List<HabitacionEntity> todasLasHabitaciones = habitacionRepository.findAll();
+        List<HabitacionEntity> todasLasHabitaciones = habitacionRepository.findAllForUpdate();
 
         Map<UUID, Long> ocupacionPorHabitacion = new HashMap<>();
         for (HabitacionEntity h : todasLasHabitaciones) {
             ocupacionPorHabitacion.put(h.getId(), 0L);
         }
-        for (Object[] res : participantRepository.countParticipantesPorHabitacion()) {
-            UUID habId = (UUID) res[0];
-            Long count = (Long) res[1];
-            if (habId != null) {
+        for (ParticipantRepository.HabitacionOcupacionProjection res : participantRepository.countParticipantesPorHabitacion()) {
+            UUID habId = res.getHabitacionId();
+            Long count = res.getOcupacionActual();
+            if (habId != null && count != null) {
                 ocupacionPorHabitacion.put(habId, count);
             }
         }
 
         for (ParticipantsEntity participante : sinHabitacion) {
-            if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO) {
+            if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO
+                    && participante.getEstadoGeneral() != EstadoGeneralEnum.COMPLETADO) {
                 noAsignados.add(participante.getId());
                 continue;
             }
 
-            if (participante.getGenero() == null) {
+            if (participante.getGenero() == null || participante.getFechaNacimiento() == null) {
                 noAsignados.add(participante.getId());
+                log.debug("Saltando participante {} para hotel — datos incompletos (género o fecha de nacimiento nula)",
+                        participante.getId());
                 continue;
             }
 
-            int edad = 0;
-            if (participante.getFechaNacimiento() != null) {
-                edad = Period.between(participante.getFechaNacimiento(), LocalDate.now()).getYears();
-            }
-
+            int edad = Period.between(participante.getFechaNacimiento(), LocalDate.now()).getYears();
             final int edadFinal = edad;
 
             HabitacionEntity habitacionElegida = todasLasHabitaciones.stream()
@@ -328,21 +339,21 @@ public class HotelService {
 
         log.info("Asignación masiva Hoteles completada. Asignados: {}, Sin habitación: {}",
                 asignados.size(), noAsignados.size());
-        return new AsignacionResultadoDTO(asignados.size(), noAsignados.size(), noAsignados);
+        return new AsignacionHabitacionesResultadoDTO(asignados.size(), noAsignados.size(), noAsignados);
+    }
+
+    private Map<UUID, Long> obtenerOcupacionPorHotel(UUID hotelId) {
+        Map<UUID, Long> ocupacion = new HashMap<>();
+        for (ParticipantRepository.HabitacionOcupacionProjection row : participantRepository.countParticipantesPorHabitacionByHotelId(hotelId)) {
+            if (row.getHabitacionId() != null && row.getOcupacionActual() != null) {
+                ocupacion.put(row.getHabitacionId(), row.getOcupacionActual());
+            }
+        }
+        return ocupacion;
     }
 
     private boolean cumpleCriteriosDinamicos(ParticipantsEntity p, HabitacionEntity h) {
         return CriteriosDinamicosEvaluator.cumpleCriterios(p.getRespuestasDinamicas(), h.getCriteriosDinamicos());
-    }
-
-    private void recalcularEstadoGeneral(ParticipantsEntity participante) {
-        String tenantId = TenantContext.getCurrentTenant();
-        EventoEntity evento = (tenantId != null && !tenantId.equals(TenantContext.DEFAULT_TENANT))
-                ? eventoRepository.findByTenantId(tenantId).orElse(null)
-                : null;
-        if (evento != null) {
-            participantStateContextService.recalcularEstado(participante, evento);
-        }
     }
 
     private HabitacionEntity mapearHabitacion(HabitacionRequestDTO dto, HotelEntity hotel) {

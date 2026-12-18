@@ -15,8 +15,13 @@ target/
 # IDEs and Editors
 # ==========================================
 .idea/
-.vscode/
 *.iml
+.vscode/
+.cursor/
+.windsurf/
+.zed/
+.fleet/
+*.code-workspace
 *.iws
 *.ipr
 .junie/
@@ -33,16 +38,24 @@ target/
 # Environment & Sensitive Configs
 # ==========================================
 env
+.env
+.env.*
+!.env.example
 *.env
 *.env.local
 *.env.*.local
 *.pem
 *.key
+*.p12
+*.jks
+*.pfx
 # ==========================================
 # OS Files
 # ==========================================
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+AGENTS.md
 config.bat
 node_modules

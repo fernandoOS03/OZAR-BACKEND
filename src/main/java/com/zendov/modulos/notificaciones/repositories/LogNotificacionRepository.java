@@ -1,6 +1,5 @@
 package com.zendov.modulos.notificaciones.repositories;
 
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -25,6 +24,4 @@ public interface LogNotificacionRepository extends JpaRepository<LogNotificacion
             TipoDisparadorEnum tipoDisparador,
             CanalNotificacionEnum canal,
             EstadoEnvioNotificacionEnum estadoEnvio);
-
-    List<LogNotificacionEntity> findByEstadoEnvio(EstadoEnvioNotificacionEnum estadoEnvio);
 }

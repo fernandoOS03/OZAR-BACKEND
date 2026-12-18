@@ -4,7 +4,7 @@ import jakarta.validation.constraints.NotBlank;
 
 /**
  * DTO de solicitud para registrar un nuevo miembro del Staff en un evento.
- * El PIN de 6 dígitos será autogenerado por el sistema; no se recibe en este
+ * El PIN de 8 dígitos será autogenerado por el sistema; no se recibe en este
  * DTO.
  * El eventoId se recibe como path variable en el controlador, no en el body.
  */

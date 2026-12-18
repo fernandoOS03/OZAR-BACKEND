@@ -29,10 +29,10 @@ public class TarifaConfigEntity {
     @Column(name = "precios", columnDefinition = "jsonb", nullable = false)
     private java.util.Map<MonedasEnum, BigDecimal> precios = new java.util.HashMap<>();
 
-    @Column(name = "fecha_inicio", nullable = false)
+    @Column(name = "fecha_inicio")
     private LocalDate fechaInicio;
 
-    @Column(name = "fecha_fin", nullable = false)
+    @Column(name = "fecha_fin")
     private LocalDate fechaFin;
 
     @Column(name = "nombre", length = 100, nullable = false)

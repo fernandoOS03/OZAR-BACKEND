@@ -2,7 +2,6 @@ package com.zendov.core.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.GlobalExceptionHandler;
 import com.zendov.core.multitenancy.SystemMigrationController;
 import com.zendov.core.multitenancy.TenantMigrationService;
@@ -35,6 +34,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -82,6 +82,9 @@ class SecurityAppSecIntegrationTest {
     private TenantMigrationService tenantMigrationService;
 
     @Mock
+    private JdbcTemplate jdbcTemplate;
+
+    @Mock
     private ViajeService viajeService;
 
     private UserService userService;
@@ -104,7 +107,7 @@ class SecurityAppSecIntegrationTest {
         ReflectionTestUtils.setField(jwtUtil, "expirationMs", 3600000L);
         jwtUtil.init();
 
-        jwtDenylistService = new JwtDenylistService();
+        jwtDenylistService = new JwtDenylistService(jdbcTemplate);
         rateLimitingService = new RateLimitingService();
         securityHelper = new SecurityHelper();
 
@@ -203,7 +206,7 @@ class SecurityAppSecIntegrationTest {
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
-        UserUpdateRequest updateReq = new UserUpdateRequest("HackedName", "HackedLastname", "hacked@test.com", null);
+        UserUpdateRequest updateReq = new UserUpdateRequest("HackedName", "HackedLastname", "hacked@test.com");
 
         mockMvc.perform(put("/api/v1/usuarios/" + userBId)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -236,10 +239,16 @@ class SecurityAppSecIntegrationTest {
         MockHttpServletRequest logoutReq = new MockHttpServletRequest();
         logoutReq.addHeader("Authorization", "Bearer " + token);
         MockHttpServletResponse logoutResp = new MockHttpServletResponse();
-        authController.logout(logoutReq, logoutResp);
+        ResponseEntity<Void> logoutResult = authController.logout(logoutReq, logoutResp);
 
+        assertEquals(HttpStatus.OK, logoutResult.getStatusCode());
         // Verificar que el token ahora está revocado en la denylist
         assertTrue(jwtDenylistService.isRevoked(jti), "Tras logout el jti debe figurar en la denylist");
+        String logoutCookie = logoutResp.getHeader(HttpHeaders.SET_COOKIE);
+        assertNotNull(logoutCookie, "Logout debe enviar Set-Cookie para eliminar la cookie");
+        assertTrue(logoutCookie.startsWith("zendov_token="), "Logout debe limpiar la cookie de autenticación");
+        assertTrue(logoutCookie.contains("Max-Age=0"), "La cookie debe expirar inmediatamente");
+        assertTrue(logoutCookie.contains("Path=/"), "La cookie debe eliminarse en la misma ruta donde fue creada");
 
         // Procesar petición subsiguiente con el mismo token a través de JwtFilter
         JwtFilter jwtFilter = new JwtFilter();
@@ -299,6 +308,7 @@ class SecurityAppSecIntegrationTest {
 
         assertEquals(HttpStatus.NO_CONTENT, resultado.getStatusCode());
         assertEquals("hash-nuevo", usuario.getPassword());
+        assertEquals(2, usuario.getTokenVersion(), "tokenVersion debe incrementarse para revocar sesiones previas");
         verify(userRepository).save(usuario);
         assertTrue(jwtDenylistService.isRevoked(jti), "El token usado para el cambio debe quedar revocado");
         String cookie = response.getHeader(HttpHeaders.SET_COOKIE);
@@ -315,7 +325,13 @@ class SecurityAppSecIntegrationTest {
         String testEmail = "target@user.com";
         String clientIp = "192.168.1.50";
 
-        when(userRepository.findByEmail(testEmail)).thenReturn(Optional.empty());
+        UsersEntity targetUser = new UsersEntity();
+        targetUser.setUserId(UUID.randomUUID());
+        targetUser.setEmail(testEmail);
+        targetUser.setPassword("$2a$10$7EqJtq98hPqEX7fNZaFWoOHi9m3k6fQ2k0n0b1k9k8y6bJ0Y0vC1S");
+        targetUser.setEstado(1);
+        when(userRepository.findByEmail(testEmail)).thenReturn(Optional.of(targetUser));
+        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
 
         MockMvc mockMvc = MockMvcBuilders.standaloneSetup(authController)
                 .setControllerAdvice(new GlobalExceptionHandler())
@@ -324,14 +340,14 @@ class SecurityAppSecIntegrationTest {
         LoginAdminRequestDTO badRequest = new LoginAdminRequestDTO(testEmail, "WrongPassword123!");
         String requestJson = objectMapper.writeValueAsString(badRequest);
 
-        // Intentos 1 a 5 deben retornar 400 Bad Request ("Credenciales inválidas")
+        // Intentos 1 a 5 deben retornar 401 Unauthorized con mensaje genérico
         for (int i = 1; i <= 5; i++) {
             mockMvc.perform(post("/api/v1/auth/login")
                             .header("X-Forwarded-For", clientIp)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(requestJson))
-                    .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message").value("Credenciales inválidas"));
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.message").value("Usuario o contraseña incorrectos"));
         }
 
         // Intento 6 debe ser bloqueado por Rate Limiting retornando 429 Too Many Requests
@@ -342,7 +358,7 @@ class SecurityAppSecIntegrationTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
                 .andExpect(jsonPath("$.status").value(429))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Demasiados intentos fallidos")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Demasiados intentos")));
     }
 
     // =========================================================================

@@ -100,6 +100,11 @@ public record ParticipanteAdminDTO(
                 return pago != null ? pago.cuentaMoneda() : null;
         }
 
+        @JsonProperty("tarifaNombre")
+        public String tarifaNombre() {
+                return pago != null ? pago.tarifaNombre() : null;
+        }
+
         @JsonProperty("hotelId")
         public UUID hotelId() {
                 return hospedaje != null ? hospedaje.hotelId() : null;
@@ -225,11 +230,12 @@ public record ParticipanteAdminDTO(
                 BigDecimal tarifaEstimada = account.getTarifaEstimada();
                 String cuentaMoneda = account.getCodigoMoneda() != null
                                 ? account.getCodigoMoneda().name()
-                                : "USD";
+                                : "PEN";
                 String estadoPago = account.getEstado() != null
                                 ? account.getEstado().name()
                                 : (entity.getEstadoPago() != null ? entity.getEstadoPago().name() : "PENDIENTE");
                 BigDecimal saldoPendiente = account.getSaldoPendiente();
+                String tarifaNombre = entity.getCategoriaTarifa();
 
                 return new PagoResumenDTO(
                                 cuentaId,
@@ -239,7 +245,7 @@ public record ParticipanteAdminDTO(
                                 saldoPendiente,
                                 cuentaMoneda,
                                 estadoPago,
-                                null,
+                                tarifaNombre,
                                 null);
         }
 

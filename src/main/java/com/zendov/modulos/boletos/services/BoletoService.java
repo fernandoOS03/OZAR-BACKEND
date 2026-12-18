@@ -2,6 +2,7 @@ package com.zendov.modulos.boletos.services;
 
 import java.io.ByteArrayOutputStream;
 import java.util.Base64;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -15,15 +16,12 @@ import org.thymeleaf.templatemode.TemplateMode;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
-import com.zendov.core.exceptions.ResourceNotFoundException;
-import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.security.SafeAssetUrlValidator;
+import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.boletos.dtos.BoletoParticipanteDTO;
-import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
-import com.zendov.shared.enums.EstadoGeneralEnum;
 import com.zendov.shared.services.QrGeneratorService;
 import com.zendov.shared.utils.LogMasker;
 
@@ -33,43 +31,50 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class BoletoService {
 
-    private final ParticipantRepository participantRepository;
-    private final EventoRepository eventoRepository;
+    private final BoletoQueryService boletoQueryService;
     private final QrGeneratorService qrGeneratorService;
     private final SafeAssetUrlValidator safeAssetUrlValidator;
     private final Semaphore pdfSemaphore;
     private final int timeoutSeconds;
 
-    @Autowired(required = false)
-    private com.zendov.core.security.guards.TenantOwnershipGuard tenantOwnershipGuard;
-
     @Autowired
-    public BoletoService(ParticipantRepository participantRepository,
-            EventoRepository eventoRepository,
+    public BoletoService(
+            BoletoQueryService boletoQueryService,
             QrGeneratorService qrGeneratorService,
             SafeAssetUrlValidator safeAssetUrlValidator,
             @Value("${boleto.pdf.max-concurrent:2}") int maxConcurrent,
             @Value("${boleto.pdf.timeout-seconds:30}") int timeoutSeconds) {
-        this.participantRepository = participantRepository;
-        this.eventoRepository = eventoRepository;
-        this.qrGeneratorService = qrGeneratorService;
-        this.safeAssetUrlValidator = safeAssetUrlValidator != null ? safeAssetUrlValidator : new SafeAssetUrlValidator("");
+        this.boletoQueryService = Objects.requireNonNull(boletoQueryService, "boletoQueryService no puede ser null");
+        this.qrGeneratorService = Objects.requireNonNull(qrGeneratorService, "qrGeneratorService no puede ser null");
+        this.safeAssetUrlValidator = Objects.requireNonNull(safeAssetUrlValidator, "safeAssetUrlValidator no puede ser null");
         this.pdfSemaphore = new Semaphore(maxConcurrent > 0 ? maxConcurrent : 2);
         this.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 30;
     }
 
-    public BoletoService(ParticipantRepository participantRepository,
-            EventoRepository eventoRepository,
-            QrGeneratorService qrGeneratorService) {
-        this(participantRepository, eventoRepository, qrGeneratorService, new SafeAssetUrlValidator(""), 2, 30);
-    }
-
-    public BoletoService(ParticipantRepository participantRepository,
+    public BoletoService(
+            ParticipantRepository participantRepository,
             EventoRepository eventoRepository,
             QrGeneratorService qrGeneratorService,
+            SafeAssetUrlValidator safeAssetUrlValidator,
+            TenantOwnershipGuard tenantOwnershipGuard,
             int maxConcurrent,
             int timeoutSeconds) {
-        this(participantRepository, eventoRepository, qrGeneratorService, new SafeAssetUrlValidator(""), maxConcurrent, timeoutSeconds);
+        this(
+                new BoletoQueryService(participantRepository, eventoRepository, tenantOwnershipGuard),
+                qrGeneratorService,
+                safeAssetUrlValidator,
+                maxConcurrent,
+                timeoutSeconds);
+    }
+
+    public BoletoService(
+            ParticipantRepository participantRepository,
+            EventoRepository eventoRepository,
+            QrGeneratorService qrGeneratorService) {
+        this(participantRepository, eventoRepository, qrGeneratorService,
+                new SafeAssetUrlValidator("https://pub-r2.example.com"),
+                new TenantOwnershipGuard(new com.zendov.core.multitenancy.TenantMetadataCacheService(null)),
+                2, 30);
     }
 
     private static final SpringTemplateEngine BOLETO_TEMPLATE_ENGINE = crearBoletoTemplateEngine();
@@ -80,68 +85,40 @@ public class BoletoService {
         resolver.setSuffix(".html");
         resolver.setTemplateMode(TemplateMode.XML);
         resolver.setCharacterEncoding("UTF-8");
-        resolver.setCacheable(false);
+        resolver.setCacheable(true);
         SpringTemplateEngine engine = new SpringTemplateEngine();
         engine.setTemplateResolver(resolver);
         return engine;
     }
 
-    @Value("${boleto.default.nroBus:Por confirmar}")
-    private String nroBusPorDefecto;
-
-    @Value("${boleto.default.hotel:Por confirmar}")
-    private String hotelPorDefecto;
-
-    @Value("${boleto.default.nroHabitacion:Por confirmar}")
-    private String nroHabitacionPorDefecto;
-
-    @Value("${boleto.default.maestro:Por confirmar}")
-    private String maestroPorDefecto;
-
-    @Value("${boleto.default.grupo:Por confirmar}")
-    private String grupoPorDefecto;
-
     /**
      * Valida los requisitos para la emisión del boleto individual y retorna los
-     * bytes del PDF.
+     * bytes del PDF fuera de toda transacción de base de datos.
      *
      * @param participanteId ID del participante
      * @return arreglo de bytes del PDF generado
      */
     public byte[] enviarBoletoIndividual(UUID participanteId) {
-        ParticipantsEntity participante = participantRepository.findById(participanteId)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Participante no encontrado: " + participanteId));
-
-        validarEventoConBoletos();
-
-        if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO
-                && participante.getEstadoGeneral() != EstadoGeneralEnum.COMPLETADO) {
-            throw new IllegalStateException(
-                    "El participante con documento '" + participante.getIdentificador() +
-                            "' no tiene estado CONFIRMADO o COMPLETADO. Estado actual: "
-                            + participante.getEstadoGeneral());
-        }
-
-        byte[] pdfBytes = construirPdf(mapearADto(participante));
+        BoletoParticipanteDTO dto = boletoQueryService.cargarBoletoParaEmision(participanteId);
+        byte[] pdfBytes = construirPdf(dto);
         log.info("Boleto individual validado y generado exitosamente para participante: {} ({})",
-                participante.getEmail(), participante.getIdentificador());
+                dto.id(), LogMasker.maskDocument(dto.nroDocumento()));
         return pdfBytes;
     }
 
     /**
-     * Genera el PDF del boleto para un participante específico.
+     * Obtiene el DTO del boleto para un participante específico.
      *
      * @param participanteId ID del participante
-     * @return arreglo de bytes del PDF generado
+     * @return DTO del boleto
      */
-    public byte[] generarPdfParticipante(UUID participanteId) {
-        ParticipantsEntity participante = participantRepository.findById(participanteId)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Participante no encontrado: " + participanteId));
+    public BoletoParticipanteDTO obtenerBoletoDto(UUID participanteId) {
+        return boletoQueryService.cargarBoletoParaPreview(participanteId);
+    }
 
-        validarEventoConBoletos();
-        return construirPdf(mapearADto(participante));
+    public byte[] generarPdfParticipante(UUID participanteId) {
+        BoletoParticipanteDTO dto = boletoQueryService.cargarBoletoParaPreview(participanteId);
+        return construirPdf(dto);
     }
 
     /**
@@ -152,64 +129,16 @@ public class BoletoService {
      * @return arreglo de bytes del PDF generado
      */
     public byte[] generarPdfParticipante(ParticipantsEntity participante) {
-        validarEventoConBoletos();
-        return construirPdf(mapearADto(participante));
-    }
-
-    private void validarEventoConBoletos() {
-        String tenantId = TenantContext.getCurrentTenant();
-        if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
-            return;
-        }
-        if (tenantOwnershipGuard != null) {
-            tenantOwnershipGuard.assertCurrentUserOwnsTenant(tenantId);
-        }
-        EventoEntity evento = eventoRepository.findByTenantId(tenantId).orElse(null);
-        if (evento != null && !evento.isRequiereBoletos()) {
-            throw new IllegalStateException(
-                    "El evento no tiene habilitado el módulo de boletos.");
-        }
-    }
-
-    private BoletoParticipanteDTO mapearADto(ParticipantsEntity entity) {
-        String grupoNombre = grupoPorDefecto;
-        String maestroNombre = maestroPorDefecto;
-
-        if (entity.getGrupo() != null) {
-            grupoNombre = entity.getGrupo().getNombre();
-            if (entity.getGrupo().getMaestro() != null) {
-                maestroNombre = entity.getGrupo().getMaestro().getNombres()
-                        + " " + entity.getGrupo().getMaestro().getApellidos();
-            }
-        }
-
-        EventoEntity evento = resolverEventoActual();
-
-        return new BoletoParticipanteDTO(
-                entity,
-                nroBusPorDefecto,
-                hotelPorDefecto,
-                nroHabitacionPorDefecto,
-                maestroNombre,
-                grupoNombre,
-                evento);
-    }
-
-    private EventoEntity resolverEventoActual() {
-        String tenantId = TenantContext.getCurrentTenant();
-        if (tenantId == null || tenantId.equals(TenantContext.DEFAULT_TENANT)) {
-            return null;
-        }
-        return eventoRepository.findByTenantId(tenantId).orElse(null);
+        BoletoParticipanteDTO dto = boletoQueryService.cargarBoletoParaPreview(participante);
+        return construirPdf(dto);
     }
 
     private byte[] construirPdf(BoletoParticipanteDTO dto) {
         try {
-            String qrContenido = (dto.id() != null)
-                    ? dto.id().toString()
-                    : (dto.nroDocumento() != null && !dto.nroDocumento().isBlank()
-                            ? dto.nroDocumento()
-                            : UUID.randomUUID().toString());
+            if (dto.id() == null) {
+                throw new IllegalStateException("El participante no tiene un UUID válido para generar el código QR");
+            }
+            String qrContenido = dto.id().toString();
 
             byte[] qrBytes = qrGeneratorService.generarQrPng(qrContenido, 300);
             String qrBase64 = Base64.getEncoder().encodeToString(qrBytes);
@@ -227,10 +156,10 @@ public class BoletoService {
         Context ctx = new Context();
 
         // Validar URLs con SafeAssetUrlValidator antes de inyectarlas en la plantilla
-        String safeLogoUrl = (dto.logoUrl() != null && safeAssetUrlValidator.isValid(dto.logoUrl()))
+        String safeLogoUrl = (dto.logoUrl() != null && safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(dto.logoUrl()))
                 ? dto.logoUrl()
                 : "";
-        String safeFondoUrl = (dto.fondoUrl() != null && safeAssetUrlValidator.isValid(dto.fondoUrl()))
+        String safeFondoUrl = (dto.fondoUrl() != null && safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(dto.fondoUrl()))
                 ? dto.fondoUrl()
                 : "";
 
@@ -283,7 +212,7 @@ public class BoletoService {
                 if (uri != null && (uri.startsWith("data:image/png;base64,") || uri.startsWith("data:image/jpeg;base64,"))) {
                     return uri;
                 }
-                return safeAssetUrlValidator.isValid(uri) ? uri : null;
+                return (safeAssetUrlValidator != null && safeAssetUrlValidator.isValid(uri)) ? uri : null;
             });
             builder.withHtmlContent(html, null);
             builder.toStream(baos);

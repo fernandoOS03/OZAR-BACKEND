@@ -7,7 +7,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -52,8 +51,6 @@ class EventoBannerServiceTest {
         entidad.setNombre("Tech Summit 2026");
         entidad.setSlug("tech-summit-2026");
         entidad.setActivo(true);
-        entidad.setFechaInicio(LocalDate.now().plusDays(5));
-        entidad.setFechaFin(LocalDate.now().plusDays(7));
         entidad.setConfiguration(new EventConfiguration());
 
         when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(entidad));

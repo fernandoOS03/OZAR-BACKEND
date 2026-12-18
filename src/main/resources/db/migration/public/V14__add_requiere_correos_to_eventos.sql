@@ -1,1 +1,0 @@
-ALTER TABLE public.eventos ADD COLUMN requiere_correos BOOLEAN NOT NULL DEFAULT TRUE;

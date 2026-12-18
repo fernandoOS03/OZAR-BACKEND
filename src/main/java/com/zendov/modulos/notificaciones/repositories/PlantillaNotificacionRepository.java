@@ -20,6 +20,4 @@ public interface PlantillaNotificacionRepository extends JpaRepository<Plantilla
     List<PlantillaNotificacionEntity> findByTipoDisparador(TipoDisparadorEnum tipo);
 
     List<PlantillaNotificacionEntity> findByCanalNotificacion(CanalNotificacionEnum canal);
-
-    List<PlantillaNotificacionEntity> findByTipoDisparadorAndActivaTrue(TipoDisparadorEnum tipo);
 }

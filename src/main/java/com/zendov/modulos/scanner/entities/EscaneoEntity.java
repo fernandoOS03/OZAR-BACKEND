@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import lombok.AllArgsConstructor;
@@ -57,11 +58,26 @@ public class EscaneoEntity {
     @Builder.Default
     private Boolean estado = true;
 
+    @Column(name = "device_id", length = 120)
+    private String deviceId;
+
+    @Column(name = "updated_at", nullable = false)
+    private LocalDateTime updatedAt;
+
     @PrePersist
     public void onCreate() {
+        LocalDateTime now = LocalDateTime.now();
         if (this.fechaEscaneo == null) {
-            this.fechaEscaneo = LocalDateTime.now();
+            this.fechaEscaneo = now;
         }
+        if (this.updatedAt == null) {
+            this.updatedAt = now;
+        }
+    }
+
+    @PreUpdate
+    public void onUpdate() {
+        this.updatedAt = LocalDateTime.now();
     }
 
     public UUID getParticipanteId() {

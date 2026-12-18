@@ -10,6 +10,7 @@ import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 /**
  * Configuración del cliente S3 para Cloudflare R2.
@@ -36,6 +37,19 @@ public class CloudflareR2Config {
                         StaticCredentialsProvider.create(AwsBasicCredentials.create(claveAcceso, claveSecreta)))
                 .region(Region.of("auto"))
                 .httpClient(UrlConnectionHttpClient.create())
+                .serviceConfiguration(S3Configuration.builder()
+                        .pathStyleAccessEnabled(true)
+                        .build())
+                .build();
+    }
+
+    @Bean
+    public S3Presigner s3Presigner() {
+        return S3Presigner.builder()
+                .endpointOverride(URI.create(endpoint))
+                .credentialsProvider(
+                        StaticCredentialsProvider.create(AwsBasicCredentials.create(claveAcceso, claveSecreta)))
+                .region(Region.of("auto"))
                 .serviceConfiguration(S3Configuration.builder()
                         .pathStyleAccessEnabled(true)
                         .build())

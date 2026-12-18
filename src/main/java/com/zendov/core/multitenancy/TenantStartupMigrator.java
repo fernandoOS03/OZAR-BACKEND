@@ -33,14 +33,14 @@ public class TenantStartupMigrator {
     @Autowired
     public TenantStartupMigrator(TenantMigrationService tenantMigrationService,
             JdbcTemplate jdbcTemplate,
-            @Value("${multitenancy.startup.max-concurrency:4}") int maxConcurrency) {
+            @Value("${multitenancy.startup.max-concurrency:2}") int maxConcurrency) {
         this.tenantMigrationService = tenantMigrationService;
         this.jdbcTemplate = jdbcTemplate;
-        this.migrationSemaphore = new Semaphore(maxConcurrency > 0 ? maxConcurrency : 4);
+        this.migrationSemaphore = new Semaphore(maxConcurrency > 0 ? maxConcurrency : 2);
     }
 
     public TenantStartupMigrator(TenantMigrationService tenantMigrationService, JdbcTemplate jdbcTemplate) {
-        this(tenantMigrationService, jdbcTemplate, 4);
+        this(tenantMigrationService, jdbcTemplate, 2);
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -68,7 +68,7 @@ public class TenantStartupMigrator {
         }
 
         log.info(
-                "[TenantStartupMigrator] Migrando {} eventos activos concurrentemente con Virtual Threads (máx 4 hilos)...",
+                "[TenantStartupMigrator] Migrando {} eventos activos concurrentemente con Virtual Threads (máx 2 esquemas en paralelo)...",
                 activeTenants.size());
 
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {

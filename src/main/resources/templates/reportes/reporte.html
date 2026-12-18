@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:th="http://www.thymeleaf.org" lang="es">
+<head>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+    <title th:text="|${titulo} - ${nombreEvento}|">Reporte</title>
+    <style type="text/css" th:text="${pageCss}"></style>
+    <style type="text/css">
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Liberation Sans', sans-serif;
+            color: #171615;
+            background-color: #FFFFFF;
+            font-size: 8pt;
+            line-height: 1.25;
+        }
+
+        .header-table {
+            width: 100%;
+            border-collapse: collapse;
+            border-bottom: 1pt solid #171615;
+            margin-bottom: 6pt;
+        }
+
+        .header-left {
+            width: 75%;
+            vertical-align: top;
+            padding-bottom: 4pt;
+        }
+
+        .header-right {
+            width: 25%;
+            vertical-align: top;
+            text-align: right;
+            padding-bottom: 4pt;
+        }
+
+        .report-title {
+            font-size: 12pt;
+            font-weight: bold;
+            color: #171615;
+            margin-bottom: 1.5pt;
+        }
+
+        .event-name {
+            font-size: 8.5pt;
+            font-weight: bold;
+            color: #00A35C;
+            margin-bottom: 1.5pt;
+        }
+
+        .meta-line {
+            font-size: 7.5pt;
+            color: #5C564E;
+        }
+
+        .logo-img {
+            max-height: 24pt;
+            max-width: 100pt;
+            height: auto;
+            width: auto;
+        }
+
+        .filters-box {
+            background-color: #F7F6F3;
+            border: 0.6pt solid #EAEAEA;
+            border-radius: 3pt;
+            padding: 3.5pt 6pt;
+            margin-bottom: 5pt;
+            font-size: 7.5pt;
+            color: #5C564E;
+        }
+
+        .filters-label {
+            font-weight: bold;
+            color: #171615;
+            margin-right: 4pt;
+        }
+
+        .kpi-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 6pt;
+            border: 0.6pt solid #EAEAEA;
+            background-color: #F7F6F3;
+        }
+
+        .kpi-cell {
+            border-right: 0.6pt solid #EAEAEA;
+            padding: 3.5pt 6pt;
+            vertical-align: middle;
+        }
+
+        .kpi-cell:last-child {
+            border-right: none;
+        }
+
+        .kpi-label {
+            font-size: 6.5pt;
+            font-weight: bold;
+            color: #5C564E;
+            text-transform: uppercase;
+            margin-bottom: 1pt;
+        }
+
+        .kpi-value {
+            font-size: 9pt;
+            font-weight: bold;
+            color: #171615;
+        }
+
+        .block-heading {
+            font-size: 8pt;
+            font-weight: bold;
+            color: #5C564E;
+            margin-bottom: 3pt;
+        }
+
+        .page-break {
+            page-break-before: always;
+        }
+
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+        }
+
+        .data-table thead {
+            display: table-header-group;
+        }
+
+        .data-table th {
+            background-color: #171615;
+            color: #FFFFFF;
+            font-size: 7pt;
+            font-weight: bold;
+            padding: 3.5pt 4pt;
+            border: 0.5pt solid #171615;
+            text-align: left;
+            word-wrap: break-word;
+        }
+
+        .data-table th.align-right,
+        .data-table td.align-right {
+            text-align: right;
+        }
+
+        .data-table tbody tr {
+            page-break-inside: avoid;
+        }
+
+        .data-table tbody tr.row-alt {
+            background-color: #F9FAFB;
+        }
+
+        .data-table td {
+            font-size: 7pt;
+            color: #171615;
+            padding: 3pt 4pt;
+            border: 0.5pt solid #E5E7EB;
+            vertical-align: top;
+            word-wrap: break-word;
+        }
+
+        .empty-state {
+            border: 0.75pt solid #EAEAEA;
+            background-color: #F9FAFB;
+            padding: 12pt;
+            text-align: center;
+            color: #5C564E;
+            font-size: 8.5pt;
+            border-radius: 3pt;
+        }
+    </style>
+</head>
+<body>
+    <table class="header-table">
+        <tr>
+            <td class="header-left">
+                <div class="report-title" th:text="${titulo}">Reporte</div>
+                <div class="event-name" th:text="${nombreEvento}">Evento</div>
+                <div class="meta-line" th:text="|Generado: ${fechaGeneracion} · Registros: ${totalRegistros}|">Generado</div>
+            </td>
+            <td class="header-right">
+                <img class="logo-img" th:if="${logoBase64 != null}" th:src="|data:image/png;base64,${logoBase64}|" alt="Logo"/>
+            </td>
+        </tr>
+    </table>
+
+    <div class="filters-box" th:if="${filtrosTexto != null and !filtrosTexto.isEmpty()}">
+        <span class="filters-label">Filtros:</span>
+        <span th:text="${filtrosTexto}">Filtros activos</span>
+    </div>
+
+    <table class="kpi-table" th:if="${indicadores != null and !indicadores.isEmpty()}">
+        <tr>
+            <td class="kpi-cell" th:each="kpi : ${indicadores}">
+                <div class="kpi-label" th:text="${kpi.label}">KPI</div>
+                <div class="kpi-value" th:text="${kpi.valor}">0</div>
+            </td>
+        </tr>
+    </table>
+
+    <div class="empty-state" th:if="${filas == null or filas.isEmpty()}">
+        No se encontraron registros con los filtros aplicados.
+    </div>
+
+    <div th:if="${filas != null and !filas.isEmpty()}">
+        <div th:each="bloque : ${bloques}"
+             th:class="${bloque.saltoPagina} ? 'page-break' : ''">
+            <div class="block-heading" th:if="${bloque.subtitulo != null}" th:text="${bloque.subtitulo}">Sección</div>
+            <table class="data-table">
+                <colgroup>
+                    <col th:each="pct : ${bloque.anchosPct}" th:style="|width: ${pct}%;|"/>
+                </colgroup>
+                <thead>
+                    <tr>
+                        <th th:each="col : ${bloque.columnas}"
+                            th:classappend="${col.align == 'right'} ? 'align-right' : ''"
+                            th:text="${col.label}">Columna</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr th:each="fila, iterStat : ${filas}"
+                        th:classappend="${iterStat.odd} ? '' : 'row-alt'">
+                        <td th:each="col : ${bloque.columnas}"
+                            th:classappend="${col.align == 'right'} ? 'align-right' : ''"
+                            th:text="${fila[col.key]}">-</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</body>
+</html>

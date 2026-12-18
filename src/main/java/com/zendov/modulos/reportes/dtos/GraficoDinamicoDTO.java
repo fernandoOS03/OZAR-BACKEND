@@ -6,8 +6,8 @@ import java.util.List;
 public record GraficoDinamicoDTO(
         @JsonProperty("fieldKey") String fieldKey,
         @JsonProperty("questionTitle") String questionTitle,
-        @JsonProperty("type") String type, // "PIE", "BAR", "DONUT"
-        @JsonProperty("fieldType") String fieldType, // "SELECT", "RADIO", "CHECKBOX", "BOOLEAN", etc.
+        @JsonProperty("type") String type,
+        @JsonProperty("fieldType") String fieldType,
         @JsonProperty("totalAnswers") long totalAnswers,
         @JsonProperty("data") List<DataPointDTO> data) {
 }

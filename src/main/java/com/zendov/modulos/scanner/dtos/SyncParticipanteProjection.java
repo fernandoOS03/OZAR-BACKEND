@@ -12,7 +12,11 @@ public interface SyncParticipanteProjection {
 
     String getCorreo();
 
-    UUID getEscaneoId();
+    Boolean getTieneEscaneo();
 
     LocalDateTime getFechaEscaneo();
+
+    default Boolean getEliminado() {
+        return false;
+    }
 }

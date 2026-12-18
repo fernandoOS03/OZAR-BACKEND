@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 import com.fasterxml.jackson.databind.JsonNode;
-import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -15,8 +15,6 @@ public class EventoResponseDTO {
     private UUID id;
     private String nombre;
     private String slug;
-    private LocalDate fechaInicio;
-    private LocalDate fechaFin;
     private String bannerUrl;
     private boolean requierePagos;
     private boolean requiereViajes;
@@ -24,6 +22,7 @@ public class EventoResponseDTO {
     private boolean requiereGrupos;
     private boolean requiereBoletos;
     private boolean requiereCorreos;
+    private boolean requiereCheckin;
 
     @JsonProperty("requiereFotochecks")
     @JsonAlias({ "requiere_fotochecks", "requiereFotocheck", "requiere_fotocheck" })
@@ -38,6 +37,8 @@ public class EventoResponseDTO {
 
     // Virtual fields for dashboard representation (mocking some metrics for now)
     private String status;
+    private String estadoEvento;
+    private OffsetDateTime finalizadoAt;
     private Integer participantsCount;
     private String revenue;
 

@@ -40,7 +40,7 @@ public class HospedajeService {
         ParticipantsEntity participante = participantRepository.findById(participanteId)
                 .orElseThrow(() -> new ResourceNotFoundException("Participante no encontrado"));
 
-        HabitacionEntity habitacion = habitacionRepository.findById(habitacionId)
+        HabitacionEntity habitacion = habitacionRepository.findByIdForUpdate(habitacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Habitación no encontrada"));
 
         if (participante.getEstadoGeneral() != EstadoGeneralEnum.CONFIRMADO &&
@@ -49,47 +49,21 @@ public class HospedajeService {
                     "El participante debe estar CONFIRMADO para poder asignarle una habitación.");
         }
 
-        // 1. Capacidad máxima de la habitación
+        // 1. Capacidad máxima de la habitación (bajo bloqueo PESSIMISTIC_WRITE)
         long ocupacion = participantRepository.countByHabitacionId(habitacionId);
         if (ocupacion >= habitacion.getCapacidadMax()) {
             throw new UnprocessableEntityException("La habitación " + habitacion.getNumero()
                     + " ya alcanzó su capacidad máxima (" + habitacion.getCapacidadMax() + ").");
         }
 
-        // 2. Compatibilidad de género (MIXTO, MASCULINO, FEMENINO)
-        if (habitacion.getGenero() != null && !habitacion.getGenero().isBlank()
-                && !"MIXTO".equalsIgnoreCase(habitacion.getGenero())) {
-            String generoPart = participante.getGenero();
-            if (generoPart == null || !habitacion.getGenero().equalsIgnoreCase(generoPart.trim())) {
-                throw new UnprocessableEntityException(
-                        "El género del participante (" + (generoPart != null ? generoPart : "no definido")
-                                + ") no es compatible con el de la habitación (" + habitacion.getGenero() + ").");
-            }
-        }
-
-        // 3. Rango de edad (edad mínima y máxima)
-        if (participante.getFechaNacimiento() != null) {
-            int edad = Period.between(participante.getFechaNacimiento(), LocalDate.now()).getYears();
-            if (habitacion.getEdadMinima() != null && edad < habitacion.getEdadMinima()) {
-                throw new UnprocessableEntityException("El participante tiene " + edad
-                        + " años, menor a la edad mínima permitida (" + habitacion.getEdadMinima()
-                        + " años) para la habitación " + habitacion.getNumero() + ".");
-            }
-            if (habitacion.getEdadMaxima() != null && edad > habitacion.getEdadMaxima()) {
-                throw new UnprocessableEntityException("El participante tiene " + edad
-                        + " años, mayor a la edad máxima permitida (" + habitacion.getEdadMaxima()
-                        + " años) para la habitación " + habitacion.getNumero() + ".");
-            }
-        }
-
-        // 4. Criterios dinámicos
-        validarCriteriosDinamicos(participante, habitacion);
+        // 2-4. Género, rango de edad y criterios dinámicos
+        validarElegibilidadHabitacion(participante, habitacion);
 
         participante.setHabitacion(habitacion);
         participante.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
 
-        participantRepository.save(participante);
         recalcularEstadoGeneral(participante);
+        participantRepository.save(participante);
 
         log.info("Participante {} asignado a habitación {} (hotel {})",
                 participanteId, habitacion.getNumero(),
@@ -97,7 +71,7 @@ public class HospedajeService {
     }
 
     public void asignarGrupoAHabitacion(java.util.UUID grupoId, java.util.UUID habitacionId) {
-        HabitacionEntity habitacion = habitacionRepository.findById(habitacionId)
+        HabitacionEntity habitacion = habitacionRepository.findByIdForUpdate(habitacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Habitacion no encontrada"));
 
         java.util.List<ParticipantsEntity> miembros = participantRepository.findByGrupoId(grupoId);
@@ -122,7 +96,7 @@ public class HospedajeService {
         }
 
         for (ParticipantsEntity p : paraAsignar) {
-            validarCriteriosDinamicos(p, habitacion);
+            validarElegibilidadHabitacion(p, habitacion);
             p.setHabitacion(habitacion);
             p.setEstadoHospedaje(EstadoHospedajeEnum.ASIGNADO);
         }
@@ -152,10 +126,41 @@ public class HospedajeService {
         participante.setHabitacion(null);
         participante.setEstadoHospedaje(EstadoHospedajeEnum.PENDIENTE);
 
-        participantRepository.save(participante);
         recalcularEstadoGeneral(participante);
+        participantRepository.save(participante);
 
         log.info("Participante {} desasignado de su habitación.", participanteId);
+    }
+
+    private void validarElegibilidadHabitacion(ParticipantsEntity participante, HabitacionEntity habitacion) {
+        // Compatibilidad de género (MIXTO, MASCULINO, FEMENINO)
+        if (habitacion.getGenero() != null && !habitacion.getGenero().isBlank()
+                && !"MIXTO".equalsIgnoreCase(habitacion.getGenero())) {
+            String generoPart = participante.getGenero();
+            if (generoPart == null || !habitacion.getGenero().equalsIgnoreCase(generoPart.trim())) {
+                throw new UnprocessableEntityException(
+                        "El género del participante (" + (generoPart != null ? generoPart : "no definido")
+                                + ") no es compatible con el de la habitación (" + habitacion.getGenero() + ").");
+            }
+        }
+
+        // Rango de edad (edad mínima y máxima)
+        if (participante.getFechaNacimiento() != null) {
+            int edad = Period.between(participante.getFechaNacimiento(), LocalDate.now()).getYears();
+            if (habitacion.getEdadMinima() != null && edad < habitacion.getEdadMinima()) {
+                throw new UnprocessableEntityException("El participante tiene " + edad
+                        + " años, menor a la edad mínima permitida (" + habitacion.getEdadMinima()
+                        + " años) para la habitación " + habitacion.getNumero() + ".");
+            }
+            if (habitacion.getEdadMaxima() != null && edad > habitacion.getEdadMaxima()) {
+                throw new UnprocessableEntityException("El participante tiene " + edad
+                        + " años, mayor a la edad máxima permitida (" + habitacion.getEdadMaxima()
+                        + " años) para la habitación " + habitacion.getNumero() + ".");
+            }
+        }
+
+        // Criterios dinámicos
+        validarCriteriosDinamicos(participante, habitacion);
     }
 
     private void validarCriteriosDinamicos(ParticipantsEntity p, HabitacionEntity h) {

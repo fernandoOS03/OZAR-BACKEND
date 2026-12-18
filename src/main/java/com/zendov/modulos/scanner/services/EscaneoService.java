@@ -2,14 +2,18 @@ package com.zendov.modulos.scanner.services;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
-import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantRunner;
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.SecurityHelper;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.scanner.dtos.RegistrarEscaneoRequestDTO;
@@ -29,26 +33,57 @@ public class EscaneoService {
     private final ParticipantRepository participantRepository;
     private final StaffRepository staffRepository;
     private final TenantRunner tenantRunner;
+    private final SecurityHelper securityHelper;
+
+    @Autowired
+    public EscaneoService(BeneficioRepository beneficioRepository,
+            EscaneoRepository escaneoRepository,
+            ParticipantRepository participantRepository,
+            StaffRepository staffRepository,
+            TenantRunner tenantRunner,
+            SecurityHelper securityHelper) {
+        this.beneficioRepository = beneficioRepository;
+        this.escaneoRepository = escaneoRepository;
+        this.participantRepository = participantRepository;
+        this.staffRepository = staffRepository;
+        this.tenantRunner = tenantRunner;
+        this.securityHelper = securityHelper;
+    }
 
     public EscaneoService(BeneficioRepository beneficioRepository,
             EscaneoRepository escaneoRepository,
             ParticipantRepository participantRepository,
             StaffRepository staffRepository,
             TenantRunner tenantRunner) {
-        this.beneficioRepository = beneficioRepository;
-        this.escaneoRepository = escaneoRepository;
-        this.participantRepository = participantRepository;
-        this.staffRepository = staffRepository;
-        this.tenantRunner = tenantRunner;
+        this(beneficioRepository, escaneoRepository, participantRepository, staffRepository, tenantRunner, null);
     }
 
     @Transactional
-    public RegistrarEscaneoResponseDTO registrarEscaneo(RegistrarEscaneoRequestDTO request, String staffDocumento) {
-        StaffEntity staff = null;
-        if (staffDocumento != null && !staffDocumento.isBlank()) {
-            staff = staffRepository.findByDocumentoIdentidadAndActivo(staffDocumento).orElse(null);
-        }
+    public RegistrarEscaneoResponseDTO registrarEscaneo(RegistrarEscaneoRequestDTO request) {
+        StaffEntity staff = resolverStaffAutenticado();
         return ejecutarRegistroEscaneo(request, staff);
+    }
+
+    @Transactional
+    public RegistrarEscaneoResponseDTO registrarEscaneo(RegistrarEscaneoRequestDTO request, UUID staffId) {
+        StaffEntity staff = staffId != null ? staffRepository.findById(staffId).orElse(null) : null;
+        return ejecutarRegistroEscaneo(request, staff);
+    }
+
+    private StaffEntity resolverStaffAutenticado() {
+        if (securityHelper == null) {
+            return null;
+        }
+        CustomUserDetails cud = null;
+        try {
+            cud = securityHelper.getCurrentUser();
+        } catch (AuthenticationCredentialsNotFoundException ignored) {
+            cud = securityHelper.getCurrentUserOrNull();
+        }
+        if (cud != null && cud.isStaff() && cud.getUserId() != null) {
+            return staffRepository.findById(cud.getUserId()).orElse(null);
+        }
+        return null;
     }
 
     private RegistrarEscaneoResponseDTO ejecutarRegistroEscaneo(RegistrarEscaneoRequestDTO request, StaffEntity staff) {
@@ -75,6 +110,9 @@ public class EscaneoService {
             throw new ResourceNotFoundException("Participante no encontrado con los criterios proporcionados");
         }
 
+        // Serializar escaneos concurrentes para el mismo (participante, beneficio) evitando violaciones de uq_escaneo_participante_beneficio
+        escaneoRepository.adquirirLockEscaneo(participante.getId() + ":" + beneficio.getId());
+
         Optional<EscaneoEntity> escaneoPrevio = escaneoRepository.findByParticipanteIdAndBeneficioId(
                 participante.getId(), beneficio.getId());
 
@@ -95,7 +133,7 @@ public class EscaneoService {
                     staffPrevNombre);
         }
 
-        EscaneoEntity nuevoEscaneo = new EscaneoEntity();
+        EscaneoEntity nuevoEscaneo = escaneoPrevio.orElseGet(EscaneoEntity::new);
         nuevoEscaneo.setParticipante(participante);
         nuevoEscaneo.setBeneficio(beneficio);
         nuevoEscaneo.setStaff(staff);

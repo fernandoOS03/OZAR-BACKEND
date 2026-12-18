@@ -1,0 +1,49 @@
+{
+  "billeteras": [
+    "Yape",
+    "Plin",
+    "Bim",
+    "Agora PAY",
+    "Tunki",
+    "Ligo",
+    "Prex",
+    "IzipayYa"
+  ],
+  "bancos": [
+    "BCP",
+    "BBVA",
+    "Interbank",
+    "Scotiabank",
+    "BanBif",
+    "Mibanco",
+    "Banco Pichincha",
+    "Banco Santander",
+    "Compartamos Banco",
+    "Banco GNB",
+    "Banco Falabella",
+    "Banco Ripley",
+    "Alfin Banco",
+    "Bancom",
+    "Citibank",
+    "Banco de Comercio",
+    "Banco de la Nación",
+    "Banco BCI",
+    "ICBC"
+  ],
+  "cajas": [
+    "Caja Arequipa",
+    "Caja Huancayo",
+    "Caja Cusco",
+    "Caja Piura",
+    "Caja Trujillo",
+    "Caja Ica",
+    "Caja Tacna",
+    "Caja Metropolitana de Lima",
+    "Caja Maynas",
+    "Caja Paita",
+    "Caja del Santa",
+    "Caja Los Andes",
+    "Caja Prymera",
+    "Caja Incasur"
+  ]
+}

@@ -1,100 +1,77 @@
-name: Build and Push Docker Image
+name: Build, Test and Push Docker Image
 
 on:
   push:
     branches:
       - main
+      - develop
   pull_request:
     branches:
       - main
       - develop
 
 jobs:
-  security-gates:
-    name: Security Gates
+  test:
+    name: Run Automated Tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
 
     steps:
       - name: Checkout del código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Bloquear archivos prohibidos trackeados
+      - name: Security Check (Anti-Malware / Supply-Chain)
         shell: bash
-        run: |
-          if git ls-files -z | tr '\0' '\n' | grep -Eq '(^|/)(\.vscode(/|$)|init$)'; then
-            echo "ERROR: Se detectaron archivos prohibidos trackeados (.vscode/ o init)."
-            git ls-files | grep -E '(^|/)(\.vscode(/|$)|init$)' || true
-            exit 1
-          fi
+        run: bash scripts/security-check.sh
 
-      - name: Bloquear configuración maliciosa de tareas automáticas
-        shell: bash
-        run: |
-          if git grep -n -I -E '"[r]unOn"[[:space:]]*:[[:space:]]*"[f]olderOpen"|"[a]llowAutomaticTasks"[[:space:]]*:[[:space:]]*true|[a]llowAutomaticTasks.*true'; then
-            echo "ERROR: Se detectó configuración maliciosa de tareas automáticas."
-            exit 1
-          fi
+      - name: Configurar Java 21 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
 
-      - name: Bloquear padding oculto en configuración y scripts
-        shell: bash
-        run: |
-          if git grep -n -I -P '[ \t]{80,}\S' -- '*.json' '*.yml' '*.yaml' '*.js' '*.mjs' '*.cjs' '*.ts' '*.sh' '*.bat' '*.cmd' '*.ps1' '*.properties' '*.ini' ':(glob)**/Dockerfile*' ':(glob)**/init' ':(glob)**/ini'; then
-            echo "ERROR: Se detectó padding oculto (>=80 espacios/tabs) seguido de código en config/scripts."
-            exit 1
-          fi
+      - name: Dar permisos de ejecución a Maven Wrapper
+        run: chmod +x ./mvnw
 
-      - name: Verificar protección de .vscode/ y *.env en .gitignore
-        shell: bash
-        run: |
-          if [ ! -f .gitignore ]; then
-            echo "ERROR: Falta .gitignore."
-            exit 1
-          fi
-          if ! tr -d '\r' < .gitignore | grep -qxF '.vscode/'; then
-            echo "ERROR: .gitignore debe contener '.vscode/'."
-            exit 1
-          fi
-          if ! tr -d '\r' < .gitignore | grep -qxF '*.env'; then
-            echo "ERROR: .gitignore debe contener '*.env'."
-            exit 1
-          fi
+      - name: Ejecutar pruebas unitarias y de integración (M-21)
+        run: ./mvnw -B -ntp test
 
   build-and-push:
     name: Build and Push Docker Image
-    needs: security-gates
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    env:
+      PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
 
     steps:
       - name: Checkout del código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Iniciar sesión en Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Compilar y subir imagen Docker
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
           push: true
+          # SHA siempre; `latest` solo en main (producción); `develop` solo en develop.
           tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/zendov-backend:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/zendov-backend:${{ github.sha }}
+            ${{ github.ref == 'refs/heads/main' && format('{0}/zendov-backend:latest', secrets.DOCKERHUB_USERNAME) || '' }}
+            ${{ github.ref == 'refs/heads/develop' && format('{0}/zendov-backend:develop', secrets.DOCKERHUB_USERNAME) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Notificar a Portainer (Webhook)
-        if: env.PORTAINER_WEBHOOK_URL != ''
-        env:
-          PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
+        if: github.ref == 'refs/heads/main' && env.PORTAINER_WEBHOOK_URL != ''
         run: |
           curl -X POST "$PORTAINER_WEBHOOK_URL"

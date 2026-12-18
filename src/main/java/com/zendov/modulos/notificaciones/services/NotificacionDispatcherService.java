@@ -10,12 +10,12 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.HtmlUtils;
 
 import com.zendov.core.multitenancy.TenantContext;
@@ -34,7 +34,6 @@ import com.zendov.modulos.notificaciones.services.canales.NotificacionCanalSende
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.shared.enums.CanalNotificacionEnum;
-import com.zendov.shared.enums.EstadoGeneralEnum;
 import com.zendov.shared.enums.ModuloEnum;
 import com.zendov.shared.enums.TipoDisparadorEnum;
 import com.zendov.shared.utils.LogMasker;
@@ -43,7 +42,6 @@ import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
-@Transactional
 public class NotificacionDispatcherService {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
@@ -101,6 +99,11 @@ public class NotificacionDispatcherService {
                 boletoService, logNotificacionRepository, senders, null, urlActualizacion, urlBoleto);
     }
 
+    /**
+     * M-03: Despacho individual desacoplado de transacciones de base de datos.
+     * La lectura de la entidad del participante se realiza en una transacción corta de tenant,
+     * liberando la conexión de BD antes de la generación de PDF y el envío HTTP externo a SES.
+     */
     public void despacharIndividual(UUID participanteId, UUID eventoId, TipoDisparadorEnum disparador) {
         if (participanteId == null || eventoId == null || disparador == null) {
             log.warn("[Notificaciones] Parámetros insuficientes: participanteId={}, eventoId={}, disparador={}",
@@ -114,24 +117,35 @@ public class NotificacionDispatcherService {
             return;
         }
 
-        if (tenantRunner != null && evento.getTenantId() != null
-                && !evento.getTenantId().equals(TenantContext.getCurrentTenant())) {
-            tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-                ParticipantsEntity participante = participantRepository.findById(participanteId).orElse(null);
-                if (participante == null) {
-                    log.warn("[Notificaciones] Participante {} no encontrado en tenant {}. Despacho cancelado.",
-                            participanteId, evento.getTenantId());
-                    return;
-                }
-                despacharIndividual(participante, evento, disparador);
+        String tenantId = evento.getTenantId();
+        ParticipantsEntity participante;
+        if (tenantRunner != null && tenantId != null && !tenantId.equals(TenantContext.getCurrentTenant())) {
+            final AtomicReference<ParticipantsEntity> partRef = new AtomicReference<>();
+            tenantRunner.runInTenantContext(tenantId, () -> {
+                partRef.set(participantRepository.findById(participanteId).orElse(null));
             });
+            participante = partRef.get();
         } else {
-            ParticipantsEntity participante = participantRepository.findById(participanteId).orElse(null);
-            if (participante == null) {
-                log.warn("[Notificaciones] Participante {} no encontrado. Despacho cancelado.", participanteId);
-                return;
-            }
+            participante = participantRepository.findById(participanteId).orElse(null);
+        }
+
+        if (participante == null) {
+            log.warn("[Notificaciones] Participante {} no encontrado. Despacho cancelado.", participanteId);
+            return;
+        }
+
+        String prevTenant = TenantContext.getCurrentTenant();
+        if (tenantId != null && !tenantId.isBlank()) {
+            TenantContext.setCurrentTenant(tenantId);
+        }
+        try {
             despacharIndividual(participante, evento, disparador);
+        } finally {
+            if (prevTenant != null) {
+                TenantContext.setCurrentTenant(prevTenant);
+            } else {
+                TenantContext.clear();
+            }
         }
     }
 
@@ -182,8 +196,8 @@ public class NotificacionDispatcherService {
         String cuerpoHtmlFinal = reemplazarPlaceholders(cuerpoBase, vars);
         String asuntoFinal = reemplazarPlaceholders(plantilla.getAsunto() != null ? plantilla.getAsunto() : "", vars);
 
-        boolean eventoBoletosActivo = (evento.isRequiereBoletos()
-                || moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS));
+        boolean eventoBoletosActivo = evento != null
+                && moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS);
 
         boolean disparadorBoleto = (disparador == TipoDisparadorEnum.CONFIRMACION_FINAL
                 || disparador == TipoDisparadorEnum.ENTREGA_BOLETO);
@@ -264,54 +278,6 @@ public class NotificacionDispatcherService {
         }
     }
 
-    public int despacharLote(UUID eventoId, TipoDisparadorEnum disparador, EstadoGeneralEnum filtroEstado) {
-        if (eventoId == null || disparador == null) {
-            log.warn("[Notificaciones] Parámetros insuficientes para despacharLote: eventoId={}, disparador={}",
-                    eventoId, disparador);
-            return 0;
-        }
-
-        EventoEntity evento = eventoRepository.findById(eventoId).orElse(null);
-        if (evento == null) {
-            log.warn("[Notificaciones] Evento {} no encontrado para despacho en lote.", eventoId);
-            return 0;
-        }
-
-        boolean notificacionesEnabled = moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.NOTIFICACIONES)
-                || moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.CORREOS);
-        if (!notificacionesEnabled) {
-            log.info("[Notificaciones] Módulo NOTIFICACIONES/CORREOS deshabilitado para evento {}. Despacho en lote omitido.",
-                    evento.getNombre());
-            return 0;
-        }
-
-        if (tenantRunner != null && evento.getTenantId() != null
-                && !evento.getTenantId().equals(TenantContext.getCurrentTenant())) {
-            return tenantRunner.runInTenantContext(evento.getTenantId(), () ->
-                    ejecutarDespachoLote(evento, disparador, filtroEstado));
-        } else {
-            return ejecutarDespachoLote(evento, disparador, filtroEstado);
-        }
-    }
-
-    private int ejecutarDespachoLote(EventoEntity evento, TipoDisparadorEnum disparador, EstadoGeneralEnum filtroEstado) {
-        List<ParticipantsEntity> participantes = (filtroEstado != null)
-                ? participantRepository.findByEstadoGeneral(filtroEstado)
-                : participantRepository.findAll();
-
-        int procesados = 0;
-        for (ParticipantsEntity participante : participantes) {
-            try {
-                despacharIndividual(participante, evento, disparador);
-                procesados++;
-            } catch (Exception e) {
-                log.error("[Notificaciones] Error en lote despachando a participante {}: {}",
-                        participante.getId(), e.getMessage(), e);
-            }
-        }
-        return procesados;
-    }
-
     public Map<String, String> construirVariables(ParticipantsEntity participante, EventoEntity evento) {
         Map<String, String> vars = new HashMap<>();
 
@@ -319,7 +285,7 @@ public class NotificacionDispatcherService {
         String nombres = escape(participante.getNombres());
         String apellidos = escape(participante.getApellidos());
         String nombreEvento = evento != null ? escape(evento.getNombre()) : "";
-        boolean requiereViajes = evento == null || evento.isRequiereViajes();
+        boolean requiereViajes = evento != null && moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES);
         String codigoViaje = requiereViajes ? escape(participante.getCodigoViaje()) : "";
         String estadoGeneral = participante.getEstadoGeneral() != null ? escape(participante.getEstadoGeneral().name()) : "";
 
@@ -360,7 +326,7 @@ public class NotificacionDispatcherService {
         vars.put("fecha_registro", escape(fechaReg));
 
         String boletoLink = "";
-        if (evento != null && (evento.isRequiereBoletos() || moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS))) {
+        if (evento != null && moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS)) {
             boletoLink = (urlBoleto != null && !urlBoleto.isBlank())
                     ? urlBoleto + "/" + participante.getId()
                     : "/api/v1/boletos/preview/" + participante.getId();

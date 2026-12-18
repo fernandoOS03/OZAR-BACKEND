@@ -8,9 +8,10 @@ import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.Objects;
 import java.util.UUID;
 
+import com.zendov.modulos.pagos.entities.CanalPagoEntity;
+import com.zendov.modulos.pagos.enums.EstadoTransaccionEnum;
 import com.zendov.modulos.pagos.enums.TipoTransaccionEnum;
 import com.zendov.shared.enums.MetodoPagoEnum;
 
@@ -52,6 +53,17 @@ public class TransaccionEntity {
     @Column(name = "notas", columnDefinition = "TEXT")
     private String notas;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "estado", length = 20, nullable = false)
+    private EstadoTransaccionEnum estado = EstadoTransaccionEnum.ACTIVA;
+
+    @Column(name = "registrado_por")
+    private UUID registradoPor;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "canal_pago_id", referencedColumnName = "id")
+    private CanalPagoEntity canalPago;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "cuenta_pago_id", referencedColumnName = "id", nullable = false)
     private AccountPayEntity accountPay;
@@ -63,6 +75,9 @@ public class TransaccionEntity {
         }
         if (this.tipo == null) {
             this.tipo = TipoTransaccionEnum.ABONO;
+        }
+        if (this.estado == null) {
+            this.estado = EstadoTransaccionEnum.ACTIVA;
         }
     }
 }

@@ -18,8 +18,11 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.zendov.modulos.eventos.enums.EstadoEvento;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 
-import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -42,18 +45,24 @@ public class EventoEntity {
     @Column(nullable = false, length = 100)
     private String nombre;
 
-    @Column(name = "fecha_inicio")
-    private LocalDate fechaInicio;
-
-    @Column(name = "fecha_fin")
-    private LocalDate fechaFin;
-
     @Column(name = "tenant_id", nullable = false, unique = true, length = 100)
     private String tenantId;
 
     @Column(name = "activo", nullable = false)
     @Builder.Default
     private boolean activo = true;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "estado_evento", nullable = false, length = 20)
+    @Builder.Default
+    private EstadoEvento estadoEvento = EstadoEvento.ACTIVO;
+
+    @Column(name = "finalizado_at")
+    private OffsetDateTime finalizadoAt;
+
+    public boolean isFinalizado() {
+        return EstadoEvento.FINALIZADO.equals(this.estadoEvento);
+    }
 
     @Column(name = "organizador_id")
     private UUID organizadorId;
@@ -79,13 +88,14 @@ public class EventoEntity {
         if (this.configuration == null) {
             this.configuration = EventConfiguration.builder()
                     .evento(this)
-                    .pagosActivo(true)
-                    .viajesActivo(true)
-                    .hotelesActivo(true)
-                    .gruposActivo(true)
-                    .fotochecksActivo(true)
-                    .boletosActivo(true)
-                    .notificacionesActivo(true)
+                    .pagosActivo(false)
+                    .viajesActivo(false)
+                    .hotelesActivo(false)
+                    .gruposActivo(false)
+                    .fotochecksActivo(false)
+                    .boletosActivo(false)
+                    .notificacionesActivo(false)
+                    .checkinActivo(false)
                     .build();
         }
         return this.configuration;
@@ -153,6 +163,14 @@ public class EventoEntity {
 
     public void setRequiereCorreos(boolean requiereCorreos) {
         setRequiereNotificaciones(requiereCorreos);
+    }
+
+    public boolean isRequiereCheckin() {
+        return getOrCreateConfiguration().isCheckinActivo();
+    }
+
+    public void setRequiereCheckin(boolean requiereCheckin) {
+        getOrCreateConfiguration().setCheckinActivo(requiereCheckin);
     }
 
     @Override

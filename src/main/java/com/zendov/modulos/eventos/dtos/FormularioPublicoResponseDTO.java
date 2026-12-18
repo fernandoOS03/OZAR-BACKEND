@@ -1,6 +1,5 @@
 package com.zendov.modulos.eventos.dtos;
 
-import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -27,8 +26,6 @@ import com.zendov.modulos.formularios.dtos.FormularioCampoResponseDTO;
  * @param config   Configuración visual. {@code null} si nunca se guardó.
  * @param bannerUrl URL de la imagen/banner del evento.
  * @param nombre   Nombre del evento.
- * @param fechaInicio Fecha de inicio del evento.
- * @param fechaFin Fecha de finalización del evento.
  */
 public record FormularioPublicoResponseDTO(
                 UUID eventoId,
@@ -37,14 +34,23 @@ public record FormularioPublicoResponseDTO(
                 JsonNode config,
                 String bannerUrl,
                 String nombre,
-                LocalDate fechaInicio,
-                LocalDate fechaFin) {
+                String estadoEvento) {
+
+        public FormularioPublicoResponseDTO(
+                        UUID eventoId,
+                        String slug,
+                        List<FormularioCampoResponseDTO> campos,
+                        JsonNode config,
+                        String bannerUrl,
+                        String nombre) {
+                this(eventoId, slug, campos, config, bannerUrl, nombre, "ACTIVO");
+        }
 
         public FormularioPublicoResponseDTO(
                         UUID eventoId,
                         String slug,
                         List<FormularioCampoResponseDTO> campos,
                         JsonNode config) {
-                this(eventoId, slug, campos, config, null, null, null, null);
+                this(eventoId, slug, campos, config, null, null, "ACTIVO");
         }
 }

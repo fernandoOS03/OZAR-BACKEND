@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -230,6 +229,7 @@ class NotificacionDispatcherServiceTest {
         evento.setRequiereBoletos(false);
         when(moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.NOTIFICACIONES)).thenReturn(true);
         when(moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.BOLETOS)).thenReturn(true);
+        when(moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.VIAJES)).thenReturn(true);
 
         PlantillaNotificacionEntity plantilla = PlantillaNotificacionEntity.builder()
                 .tipoDisparador(TipoDisparadorEnum.CONFIRMACION_FINAL)
@@ -297,9 +297,8 @@ class NotificacionDispatcherServiceTest {
     }
 
     @Test
-    @DisplayName("Despacho en lote: itera participantes y retorna cantidad procesada")
-    void despachoEnLoteRetornaCantidadProcesada() {
-        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
+    @DisplayName("Despacho individual a participantes envía correos correctamente")
+    void despachoIndividualParticipantes() {
         when(moduleCapabilityService.isModuleEnabledForEntity(evento, ModuloEnum.NOTIFICACIONES)).thenReturn(true);
 
         ParticipantsEntity p1 = new ParticipantsEntity();
@@ -310,9 +309,6 @@ class NotificacionDispatcherServiceTest {
         p2.setId(UUID.randomUUID());
         p2.setRespuestasDinamicas(Map.of("email", "p2@test.com", "nombres", "P2"));
 
-        when(participantRepository.findByEstadoGeneral(EstadoGeneralEnum.CONFIRMADO))
-                .thenReturn(List.of(p1, p2));
-
         PlantillaNotificacionEntity plantilla = PlantillaNotificacionEntity.builder()
                 .tipoDisparador(TipoDisparadorEnum.CONFIRMACION_FINAL)
                 .canalNotificacion(CanalNotificacionEnum.EMAIL)
@@ -322,11 +318,15 @@ class NotificacionDispatcherServiceTest {
                 .build();
         when(plantillaRepository.findByTipoDisparadorAndCanalNotificacion(TipoDisparadorEnum.CONFIRMACION_FINAL, CanalNotificacionEnum.EMAIL))
                 .thenReturn(Optional.of(plantilla));
+        when(logNotificacionRepository.existsByParticipanteIdAndTipoDisparadorAndCanalAndEstadoEnvio(any(), any(), any(), any()))
+                .thenReturn(false);
+        when(logNotificacionRepository.findByParticipanteIdAndTipoDisparadorAndCanal(any(), any(), any()))
+                .thenReturn(Optional.empty());
         when(logNotificacionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        int procesados = dispatcherService.despacharLote(eventoId, TipoDisparadorEnum.CONFIRMACION_FINAL, EstadoGeneralEnum.CONFIRMADO);
+        dispatcherService.despacharIndividual(p1, evento, TipoDisparadorEnum.CONFIRMACION_FINAL);
+        dispatcherService.despacharIndividual(p2, evento, TipoDisparadorEnum.CONFIRMACION_FINAL);
 
-        assertEquals(2, procesados);
         verify(emailSender, org.mockito.Mockito.times(2)).enviar(any());
     }
 }

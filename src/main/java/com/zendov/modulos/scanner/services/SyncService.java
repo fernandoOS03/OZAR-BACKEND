@@ -1,9 +1,14 @@
 package com.zendov.modulos.scanner.services;
 
+import com.zendov.core.exceptions.EventFinishedException;
+import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantRunner;
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.SecurityHelper;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
+import com.zendov.modulos.eventos.utils.FormConfigFechaHelper;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
 import com.zendov.modulos.scanner.dtos.*;
@@ -14,6 +19,8 @@ import com.zendov.modulos.scanner.repositories.BeneficioRepository;
 import com.zendov.modulos.scanner.repositories.EscaneoRepository;
 import com.zendov.modulos.scanner.repositories.StaffRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,20 +39,24 @@ public class SyncService {
     private final StaffRepository staffRepository;
     private final EventoRepository eventoRepository;
     private final TenantRunner tenantRunner;
+    private final SecurityHelper securityHelper;
 
+    @Autowired
     public SyncService(
             BeneficioRepository beneficioRepository,
             EscaneoRepository escaneoRepository,
             ParticipantRepository participantRepository,
             StaffRepository staffRepository,
             EventoRepository eventoRepository,
-            TenantRunner tenantRunner) {
-        this.beneficioRepository = beneficioRepository;
-        this.escaneoRepository = escaneoRepository;
-        this.participantRepository = participantRepository;
-        this.staffRepository = staffRepository;
-        this.eventoRepository = eventoRepository;
-        this.tenantRunner = tenantRunner;
+            TenantRunner tenantRunner,
+            SecurityHelper securityHelper) {
+        this.beneficioRepository = Objects.requireNonNull(beneficioRepository, "beneficioRepository no puede ser null");
+        this.escaneoRepository = Objects.requireNonNull(escaneoRepository, "escaneoRepository no puede ser null");
+        this.participantRepository = Objects.requireNonNull(participantRepository, "participantRepository no puede ser null");
+        this.staffRepository = Objects.requireNonNull(staffRepository, "staffRepository no puede ser null");
+        this.eventoRepository = Objects.requireNonNull(eventoRepository, "eventoRepository no puede ser null");
+        this.tenantRunner = Objects.requireNonNull(tenantRunner, "tenantRunner no puede ser null");
+        this.securityHelper = Objects.requireNonNull(securityHelper, "securityHelper no puede ser null");
     }
 
     /**
@@ -54,17 +65,39 @@ public class SyncService {
      * (menor timestamp gana). Realiza prefetch en lote y persistencia con saveAll().
      */
     @Transactional
-    public SyncUploadResponseDTO procesarLoteEscaneos(SyncUploadRequestDTO request, String staffDocumento) {
+    public SyncUploadResponseDTO procesarLoteEscaneos(SyncUploadRequestDTO request) {
         if (request == null || request.escaneos() == null || request.escaneos().isEmpty()) {
             return new SyncUploadResponseDTO(0, 0, Collections.emptyList());
         }
 
-        StaffEntity staff = null;
-        if (staffDocumento != null && !staffDocumento.isBlank()) {
-            staff = staffRepository.findByDocumentoIdentidadAndActivo(staffDocumento).orElse(null);
+        StaffEntity staff = resolverStaffAutenticado();
+        return ejecutarProcesamientoLote(request, staff);
+    }
+
+    @Transactional
+    public SyncUploadResponseDTO procesarLoteEscaneos(SyncUploadRequestDTO request, UUID staffId) {
+        if (request == null || request.escaneos() == null || request.escaneos().isEmpty()) {
+            return new SyncUploadResponseDTO(0, 0, Collections.emptyList());
         }
 
+        StaffEntity staff = staffId != null ? staffRepository.findById(staffId).orElse(null) : null;
         return ejecutarProcesamientoLote(request, staff);
+    }
+
+    private StaffEntity resolverStaffAutenticado() {
+        if (securityHelper == null) {
+            return null;
+        }
+        CustomUserDetails cud = null;
+        try {
+            cud = securityHelper.getCurrentUser();
+        } catch (AuthenticationCredentialsNotFoundException ignored) {
+            cud = securityHelper.getCurrentUserOrNull();
+        }
+        if (cud != null && cud.isStaff() && cud.getUserId() != null) {
+            return staffRepository.findById(cud.getUserId()).orElse(null);
+        }
+        return null;
     }
 
     private SyncUploadResponseDTO ejecutarProcesamientoLote(SyncUploadRequestDTO request, StaffEntity staff) {
@@ -83,12 +116,8 @@ public class SyncService {
         if (!beneficioIds.isEmpty()) {
             List<BeneficioEntity> listaBeneficios = beneficioRepository.findAllById(beneficioIds);
             for (BeneficioEntity b : listaBeneficios) {
-                beneficiosMap.put(b.getId(), b);
-            }
-            // Fallback para mocks que solo stubbean findById
-            for (UUID bId : beneficioIds) {
-                if (!beneficiosMap.containsKey(bId)) {
-                    beneficioRepository.findById(bId).ifPresent(b -> beneficiosMap.put(b.getId(), b));
+                if (Boolean.TRUE.equals(b.getEstado())) {
+                    beneficiosMap.put(b.getId(), b);
                 }
             }
         }
@@ -126,15 +155,6 @@ public class SyncService {
                 participantesPorId.put(p.getId(), p);
                 registrarEnMapas(p, participantesPorDni, participantesPorCodigo);
             }
-            // Fallback para mocks
-            for (UUID pid : partUuids) {
-                if (!participantesPorId.containsKey(pid)) {
-                    participantRepository.findById(pid).ifPresent(p -> {
-                        participantesPorId.put(p.getId(), p);
-                        registrarEnMapas(p, participantesPorDni, participantesPorCodigo);
-                    });
-                }
-            }
         }
         if (!partDnis.isEmpty()) {
             List<ParticipantsEntity> porDni = participantRepository.findByNroDocumentoIn(partDnis);
@@ -157,9 +177,11 @@ public class SyncService {
         if (currentTenant != null && !currentTenant.isBlank()
                 && !TenantContext.DEFAULT_TENANT.equalsIgnoreCase(currentTenant)) {
             EventoEntity evento = eventoRepository.findByTenantId(currentTenant).orElse(null);
-            if (evento != null && evento.getFechaInicio() != null) {
-                minAllowedMs = evento.getFechaInicio().minusDays(7)
-                        .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            if (evento != null) {
+                minAllowedMs = FormConfigFechaHelper.extraerFechaInicio(evento.getFormConfig())
+                        .map(fechaInicio -> fechaInicio.minusDays(7)
+                                .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                        .orElse(null);
             }
         }
 
@@ -168,7 +190,23 @@ public class SyncService {
         Map<String, EscaneoEntity> escaneosExistentesMap = new HashMap<>();
 
         if (!resolvedPartIds.isEmpty()) {
-            List<EscaneoEntity> escaneos = escaneoRepository.findByParticipanteIdIn(resolvedPartIds);
+            // Adquirir locks en orden determinista en una sola llamada SQL para evitar deadlocks y roundtrips N+1
+            List<String> clavesLock = request.escaneos().stream()
+                    .filter(item -> item.beneficioId() != null)
+                    .map(item -> {
+                        ParticipantsEntity p = resolverParticipanteEnMemoria(
+                                item, participantesPorId, participantesPorDni, participantesPorCodigo);
+                        return p != null ? p.getId() + ":" + item.beneficioId() : null;
+                    })
+                    .filter(java.util.Objects::nonNull)
+                    .distinct()
+                    .sorted()
+                    .toList();
+            if (!clavesLock.isEmpty()) {
+                escaneoRepository.adquirirLocksEscaneo(String.join(",", clavesLock));
+            }
+
+            List<EscaneoEntity> escaneos = escaneoRepository.findAllByParticipanteIdIn(resolvedPartIds);
             for (EscaneoEntity e : escaneos) {
                 if (e.getParticipante() != null && e.getBeneficio() != null) {
                     escaneosExistentesMap.put(e.getParticipante().getId() + "_" + e.getBeneficio().getId(), e);
@@ -186,7 +224,10 @@ public class SyncService {
                     rechazados++;
                     resultados.add(new EscaneoSyncResultadoDTO(
                             item.idParticipante(),
+                            null,
                             false,
+                            EscaneoSyncEstado.RECHAZADO,
+                            null,
                             null,
                             "El ID del beneficio es obligatorio"));
                     continue;
@@ -197,7 +238,10 @@ public class SyncService {
                     rechazados++;
                     resultados.add(new EscaneoSyncResultadoDTO(
                             item.idParticipante(),
+                            item.beneficioId(),
                             false,
+                            EscaneoSyncEstado.RECHAZADO,
+                            null,
                             null,
                             "No se encontro un beneficio valido para asociar al escaneo"));
                     continue;
@@ -208,7 +252,10 @@ public class SyncService {
                     rechazados++;
                     resultados.add(new EscaneoSyncResultadoDTO(
                             item.idParticipante(),
+                            item.beneficioId(),
                             false,
+                            EscaneoSyncEstado.RECHAZADO,
+                            null,
                             null,
                             "Participante no encontrado en el padron del evento"));
                     continue;
@@ -228,27 +275,63 @@ public class SyncService {
 
                 if (escaneoPrevio != null && Boolean.TRUE.equals(escaneoPrevio.getEstado())) {
                     long prevTimestampMs = escaneoPrevio.getFechaEscaneo().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+                    String staffOriginalNombre = escaneoPrevio.getStaff() != null
+                            ? escaneoPrevio.getStaff().getNombreCompleto()
+                            : null;
+                    boolean mismoStaff = staff != null
+                            && escaneoPrevio.getStaff() != null
+                            && Objects.equals(staff.getId(), escaneoPrevio.getStaff().getId());
+
                     if (itemTimestampMs < prevTimestampMs) {
                         escaneoPrevio.setFechaEscaneo(fechaItem);
+                        escaneoPrevio.setUpdatedAt(LocalDateTime.now());
                         if (escaneoPrevio.getStaff() == null && staff != null) {
                             escaneoPrevio.setStaff(staff);
+                        }
+                        if (escaneoPrevio.getDeviceId() == null) {
+                            escaneoPrevio.setDeviceId(item.deviceId() != null ? item.deviceId() : request.deviceId());
                         }
                         escaneosAGuardar.add(escaneoPrevio);
                         confirmados++;
                         resultados.add(new EscaneoSyncResultadoDTO(
                                 item.idParticipante(),
+                                item.beneficioId(),
                                 true,
+                                EscaneoSyncEstado.CONFIRMADO,
                                 itemTimestampMs,
+                                escaneoPrevio.getStaff() != null ? escaneoPrevio.getStaff().getNombreCompleto() : null,
                                 "Resolucion de conflicto: Escaneo anterior confirmado con timestamp mas antiguo"));
+                    } else if (itemTimestampMs == prevTimestampMs && (mismoStaff || escaneoPrevio.getStaff() == null)) {
+                        confirmados++;
+                        resultados.add(new EscaneoSyncResultadoDTO(
+                                item.idParticipante(),
+                                item.beneficioId(),
+                                true,
+                                EscaneoSyncEstado.CONFIRMADO,
+                                prevTimestampMs,
+                                staffOriginalNombre,
+                                "Escaneo ya confirmado previamente (idempotente)"));
                     } else {
                         rechazados++;
                         resultados.add(new EscaneoSyncResultadoDTO(
                                 item.idParticipante(),
+                                item.beneficioId(),
                                 false,
+                                EscaneoSyncEstado.YA_ENTREGADO,
                                 prevTimestampMs,
+                                staffOriginalNombre,
                                 "Conflicto rechazado: El beneficio ya fue escaneado previamente a las "
                                         + escaneoPrevio.getFechaEscaneo()));
                     }
+                } else if (escaneoPrevio != null) {
+                    escaneoPrevio.setStaff(staff);
+                    escaneoPrevio.setFechaEscaneo(fechaItem);
+                    escaneoPrevio.setEstado(true);
+                    escaneoPrevio.setDeviceId(item.deviceId() != null ? item.deviceId() : request.deviceId());
+                    escaneoPrevio.setUpdatedAt(LocalDateTime.now());
+                    escaneosAGuardar.add(escaneoPrevio);
+                    confirmados++;
+                    resultados.add(new EscaneoSyncResultadoDTO(item.idParticipante(), item.beneficioId(), true, EscaneoSyncEstado.CONFIRMADO, itemTimestampMs, staff != null ? staff.getNombreCompleto() : null, "Escaneo sincronizado exitosamente"));
                 } else {
                     EscaneoEntity nuevo = new EscaneoEntity();
                     nuevo.setParticipante(participante);
@@ -256,25 +339,34 @@ public class SyncService {
                     nuevo.setStaff(staff);
                     nuevo.setFechaEscaneo(fechaItem);
                     nuevo.setEstado(true);
+                    nuevo.setDeviceId(item.deviceId() != null ? item.deviceId() : request.deviceId());
+                    nuevo.setUpdatedAt(LocalDateTime.now());
 
                     escaneosAGuardar.add(nuevo);
                     escaneosExistentesMap.put(key, nuevo);
                     confirmados++;
                     resultados.add(new EscaneoSyncResultadoDTO(
-                            item.idParticipante(),
-                            true,
-                            itemTimestampMs,
-                            "Escaneo sincronizado exitosamente"));
+                                item.idParticipante(),
+                                item.beneficioId(),
+                                true,
+                                EscaneoSyncEstado.CONFIRMADO,
+                                itemTimestampMs,
+                                staff != null ? staff.getNombreCompleto() : null,
+                                "Escaneo sincronizado exitosamente"));
                 }
             } catch (Exception e) {
-                log.error("Error al procesar escaneo de sincronizacion para participante {}: {}", item.idParticipante(),
-                        e.getMessage());
+                String ref = java.util.UUID.randomUUID().toString().substring(0, 8);
+                log.error("[ref={}] Error al procesar escaneo de sincronizacion para participante {}", ref,
+                        item.idParticipante(), e);
                 rechazados++;
                 resultados.add(new EscaneoSyncResultadoDTO(
                         item.idParticipante(),
+                        item.beneficioId(),
                         false,
+                        EscaneoSyncEstado.RECHAZADO,
                         null,
-                        "Error interno al procesar escaneo: " + e.getMessage()));
+                        null,
+                        "Error interno al procesar escaneo (ref " + ref + ")"));
             }
         }
 
@@ -325,41 +417,152 @@ public class SyncService {
         return p;
     }
 
+    private static final int DEFAULT_DOWNLOAD_PAGE_SIZE = 500;
+    private static final int MAX_DOWNLOAD_PAGE_SIZE = 1000;
+    private static final long DELTA_OVERLAP_MS = 30_000L;
+
     /**
-     * Descarga el estado de acreditación consolidado del servidor para un evento.
+     * Descarga el estado de acreditación consolidado del servidor para un evento (completo).
      */
     public SyncDownloadResponseDTO descargarEstadoConsolidado(UUID eventoId) {
+        return descargarEstadoConsolidado(eventoId, null, null, null);
+    }
+
+    /**
+     * Descarga el estado consolidado o incremental (delta) paginado del servidor para un evento.
+     * Incluye el estado de cada beneficio por participante en bloque (sin N+1) y los beneficios activos.
+     * El cursor [timestampServidor] se captura al inicio de la consulta y el filtro delta aplica
+     * un margen de solapamiento de 30 s para evitar perder transacciones concurrentes.
+     */
+    public SyncDownloadResponseDTO descargarEstadoConsolidado(
+            UUID eventoId,
+            Long sinceMs,
+            Integer page,
+            Integer size) {
         EventoEntity evento = eventoRepository.findById(eventoId)
-                .orElseThrow(() -> new IllegalArgumentException("Evento no encontrado con ID: " + eventoId));
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
+        if (evento.isFinalizado() && securityHelper != null) {
+            CustomUserDetails cud = securityHelper.getCurrentUserOrNull();
+            if (cud != null && cud.isStaff()) {
+                throw new EventFinishedException("El evento ya ha finalizado. Tus credenciales han sido deshabilitadas.");
+            }
+        }
+
+        long serverStartMs = System.currentTimeMillis();
+        boolean isDelta = sinceMs != null && sinceMs > 0L;
+        int effectivePage = page != null && page >= 0 ? page : 0;
+        int effectiveSize = size != null && size > 0
+                ? Math.min(size, MAX_DOWNLOAD_PAGE_SIZE)
+                : DEFAULT_DOWNLOAD_PAGE_SIZE;
+        int offset = effectivePage * effectiveSize;
+        int limitPlusOne = effectiveSize + 1;
 
         return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
-            List<SyncParticipanteProjection> filas = escaneoRepository.findSyncParticipantes();
+            List<SyncParticipanteProjection> filasRaw;
+            if (isDelta) {
+                long adjustedSinceMs = Math.max(0L, sinceMs - DELTA_OVERLAP_MS);
+                LocalDateTime sinceDateTime = LocalDateTime.ofInstant(
+                        Instant.ofEpochMilli(adjustedSinceMs), ZoneId.systemDefault());
+                filasRaw = escaneoRepository.findSyncParticipantesDeltaPaginado(sinceDateTime, limitPlusOne, offset);
+            } else {
+                filasRaw = escaneoRepository.findSyncParticipantesPaginado(limitPlusOne, offset);
+            }
+
+            boolean hasMore = filasRaw.size() > effectiveSize;
+            List<SyncParticipanteProjection> filas = hasMore
+                    ? filasRaw.subList(0, effectiveSize)
+                    : filasRaw;
+
+            List<BeneficioEntity> beneficiosActivos = effectivePage == 0
+                    ? beneficioRepository.findAllByOrderByOrdenAsc()
+                    : Collections.emptyList();
+
+            List<BeneficioResponseDTO> beneficiosDto = beneficiosActivos.stream()
+                    .map(b -> new BeneficioResponseDTO(
+                            b.getId(),
+                            b.getNombre(),
+                            b.getOrden(),
+                            b.getEstado(),
+                            evento.getId(),
+                            evento.getNombre()))
+                    .toList();
+
+            List<UUID> participanteIds = filas.stream()
+                    .map(SyncParticipanteProjection::getParticipanteId)
+                    .filter(Objects::nonNull)
+                    .toList();
+
+            Map<UUID, List<EscaneoEntity>> escaneosPorParticipante = new HashMap<>();
+            if (!participanteIds.isEmpty()) {
+                List<EscaneoEntity> escaneos = escaneoRepository.findAllByParticipanteIdIn(participanteIds);
+                for (EscaneoEntity e : escaneos) {
+                    UUID pid = e.getParticipanteId();
+                    if (pid != null) {
+                        escaneosPorParticipante.computeIfAbsent(pid, k -> new ArrayList<>()).add(e);
+                    }
+                }
+            }
+
             List<ParticipanteSyncDTO> dtos = new ArrayList<>(filas.size());
             int totalEscaneados = 0;
 
             for (SyncParticipanteProjection fila : filas) {
-                boolean entregado = (fila.getEscaneoId() != null);
-                if (entregado) {
-                    totalEscaneados++;
+                boolean eliminado = Boolean.TRUE.equals(fila.getEliminado());
+                List<EscaneoEntity> escaneosPart = escaneosPorParticipante.getOrDefault(
+                        fila.getParticipanteId(), Collections.emptyList());
+
+                List<BeneficioEstadoSyncDTO> beneficiosEstado = new ArrayList<>(escaneosPart.size());
+                Long maxTs = null;
+                boolean tieneEntregado = false;
+
+                for (EscaneoEntity e : escaneosPart) {
+                    if (e.getBeneficio() == null) continue;
+                    boolean entregado = Boolean.TRUE.equals(e.getEstado());
+                    Long tsEsc = e.getFechaEscaneo() != null
+                            ? e.getFechaEscaneo().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                            : null;
+                    if (entregado) {
+                        tieneEntregado = true;
+                        if (tsEsc != null && (maxTs == null || tsEsc > maxTs)) {
+                            maxTs = tsEsc;
+                        }
+                    }
+                    beneficiosEstado.add(new BeneficioEstadoSyncDTO(
+                            e.getBeneficio().getId(),
+                            e.getBeneficio().getNombre(),
+                            e.getBeneficio().getOrden(),
+                            entregado,
+                            tsEsc,
+                            e.getStaff() != null ? e.getStaff().getId().toString() : null,
+                            e.getStaff() != null ? e.getStaff().getNombreCompleto() : null,
+                            e.getDeviceId()));
                 }
 
-                Long ts = fila.getFechaEscaneo() != null
-                        ? fila.getFechaEscaneo().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                        : null;
+                if (tieneEntregado && !eliminado) {
+                    totalEscaneados++;
+                }
 
                 dtos.add(new ParticipanteSyncDTO(
                         fila.getParticipanteId().toString(),
                         fila.getNombreCompleto() != null ? fila.getNombreCompleto() : "",
-                        entregado,
-                        ts,
+                        tieneEntregado,
+                        maxTs,
                         fila.getDocumento(),
-                        fila.getCorreo()));
+                        fila.getCorreo(),
+                        beneficiosEstado,
+                        eliminado));
             }
 
             return new SyncDownloadResponseDTO(
                     dtos,
                     totalEscaneados,
-                    System.currentTimeMillis());
+                    serverStartMs,
+                    evento.getId(),
+                    beneficiosDto,
+                    isDelta,
+                    effectivePage,
+                    effectiveSize,
+                    hasMore);
         });
     }
 }

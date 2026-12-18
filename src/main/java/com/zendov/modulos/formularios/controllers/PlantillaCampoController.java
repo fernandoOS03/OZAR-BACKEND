@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.zendov.core.config.ApiRoutes;
 import com.zendov.modulos.formularios.dtos.PlantillaCampoDTO;
+import com.zendov.modulos.formularios.enums.PlantillaModuloEnum;
 import com.zendov.modulos.formularios.services.PlantillaCampoService;
 
 import lombok.RequiredArgsConstructor;
@@ -27,7 +28,7 @@ public class PlantillaCampoController {
     // ==========================================================
     @GetMapping
     public ResponseEntity<List<PlantillaCampoDTO>> obtenerTodas(
-            @RequestParam(required = false) String modulo) {
+            @RequestParam(required = false) PlantillaModuloEnum modulo) {
         return ResponseEntity.ok(plantillaCampoService.obtenerPorModulo(modulo));
     }
 }

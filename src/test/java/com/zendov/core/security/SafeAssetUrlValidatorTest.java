@@ -79,4 +79,18 @@ class SafeAssetUrlValidatorTest {
         assertFalse(validator.isValid("https://cdn.zendovevents.com/image.png\" onload=\"alert(1)"));
         assertFalse(validator.isValid("https://cdn.zendovevents.com/image.png\n"));
     }
+
+    @Test
+    @DisplayName("Constructor debe lanzar IllegalStateException si cloudflare.r2.public-url es nulo o vacio")
+    void testConstructorFallaSiPublicUrlVacioONulo() {
+        assertThrows(IllegalStateException.class, () -> new SafeAssetUrlValidator(null));
+        assertThrows(IllegalStateException.class, () -> new SafeAssetUrlValidator(""));
+        assertThrows(IllegalStateException.class, () -> new SafeAssetUrlValidator("   "));
+    }
+
+    @Test
+    @DisplayName("Constructor debe lanzar IllegalStateException si la URL no contiene host")
+    void testConstructorFallaSiNoContieneHost() {
+        assertThrows(IllegalStateException.class, () -> new SafeAssetUrlValidator("no-host-url"));
+    }
 }

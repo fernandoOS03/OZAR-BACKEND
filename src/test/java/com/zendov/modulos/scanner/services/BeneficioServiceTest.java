@@ -3,13 +3,11 @@ package com.zendov.modulos.scanner.services;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -22,7 +20,6 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantRunner;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
@@ -94,27 +91,15 @@ class BeneficioServiceTest {
     }
 
     @Test
-    @DisplayName("Debe listar únicamente beneficios activos del evento")
-    void listarActivosPorEvento_exitoso() {
-        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
-        when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(List.of(beneficio));
-
-        List<BeneficioResponseDTO> activos = beneficioService.listarActivosPorEvento(eventoId);
-
-        assertNotNull(activos);
-        assertEquals(1, activos.size());
-        assertEquals("Almuerzo", activos.get(0).nombre());
-    }
-
-    @Test
     @DisplayName("Debe actualizar un beneficio existente")
     void actualizarBeneficio_exitoso() {
         ActualizarBeneficioRequestDTO request = new ActualizarBeneficioRequestDTO("Almuerzo Ejecutivo", 3, true);
 
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
         when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
         when(beneficioRepository.save(any(BeneficioEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        BeneficioResponseDTO response = beneficioService.actualizarBeneficio(beneficio.getId(), request);
+        BeneficioResponseDTO response = beneficioService.actualizarBeneficio(eventoId, beneficio.getId(), request);
 
         assertNotNull(response);
         assertEquals("Almuerzo Ejecutivo", response.nombre());
@@ -124,9 +109,10 @@ class BeneficioServiceTest {
     @Test
     @DisplayName("Debe desactivar (soft delete) un beneficio")
     void desactivarBeneficio_exitoso() {
+        when(eventoRepository.findById(eventoId)).thenReturn(Optional.of(evento));
         when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
 
-        beneficioService.desactivarBeneficio(beneficio.getId());
+        beneficioService.desactivarBeneficio(eventoId, beneficio.getId());
 
         assertFalse(beneficio.getEstado());
         verify(beneficioRepository).save(beneficio);

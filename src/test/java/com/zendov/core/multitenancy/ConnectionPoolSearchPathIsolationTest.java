@@ -1,9 +1,7 @@
 package com.zendov.core.multitenancy;
 
-import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
-import com.zendov.modulos.formularios.entities.FormularioCampoEntity;
 import com.zendov.modulos.formularios.repositories.FormularioCampoRepository;
 import com.zendov.modulos.reportes.dtos.DashboardResponse;
 import com.zendov.modulos.reportes.services.ReportesService;
@@ -35,16 +33,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 /**
- * Suite de Pruebas de Aislamiento de Pool de Conexiones HikariCP y search_path (TENANT-02, TENANT-07, TENANT-08).
+ * Suite de Pruebas de Aislamiento de Pool de Conexiones HikariCP y search_path (TENANT-02, TENANT-07, TENANT-08, M-02).
  * Verifica que tras consultar el dashboard de un tenant (evt_a) en ReportesService:
- * 1. La conexión física/lógica devuelta al pool ejecute RESET search_path.
+ * 1. La conexión devuelta al pool restablece search_path a 'public' en releaseConnection.
  * 2. La consulta posterior 'SHOW search_path' devuelva estrictamente 'public' sin contaminación.
- * 3. En caso de error en releaseConnection, la conexión es abortada y evictada del pool.
+ * 3. En caso de error en reset durante releaseConnection, la conexión es evictada o abortada físicamente.
  */
 @ExtendWith(MockitoExtension.class)
 class ConnectionPoolSearchPathIsolationTest {
@@ -77,6 +74,9 @@ class ConnectionPoolSearchPathIsolationTest {
     private final List<String> sqlExecutionLog = new CopyOnWriteArrayList<>();
     private final AtomicBoolean connectionAborted = new AtomicBoolean(false);
     private final AtomicBoolean connectionClosed = new AtomicBoolean(false);
+    // Estado transaccional simulado (P-02): un SET sin commit se pierde cuando el pool hace rollback al cerrar
+    private final AtomicBoolean poolAutoCommit = new AtomicBoolean(true);
+    private final AtomicReference<String> committedSearchPath = new AtomicReference<>("public");
 
     private Connection poolPhysicalConnection;
 
@@ -87,6 +87,8 @@ class ConnectionPoolSearchPathIsolationTest {
         simulatedPoolSearchPath.set("public");
         connectionAborted.set(false);
         connectionClosed.set(false);
+        poolAutoCommit.set(true);
+        committedSearchPath.set("public");
 
         // 1. Simulación de conexión física de HikariCP con seguimiento real de search_path
         Statement mockStatement = (Statement) Proxy.newProxyInstance(
@@ -99,6 +101,9 @@ class ConnectionPoolSearchPathIsolationTest {
                         sqlExecutionLog.add(sql);
                         if (sql.startsWith("SET search_path TO")) {
                             simulatedPoolSearchPath.set(sql.replace("SET search_path TO", "").trim());
+                            if (poolAutoCommit.get()) {
+                                committedSearchPath.set(simulatedPoolSearchPath.get());
+                            }
                         } else if (sql.startsWith("RESET search_path")) {
                             simulatedPoolSearchPath.set("public");
                         }
@@ -128,16 +133,30 @@ class ConnectionPoolSearchPathIsolationTest {
                             return mockStatement;
                         }
                         case "getAutoCommit" -> {
-                            return true;
+                            return poolAutoCommit.get();
                         }
                         case "setAutoCommit" -> {
+                            boolean newAutoCommit = (Boolean) args[0];
+                            if (newAutoCommit && !poolAutoCommit.get()) {
+                                // JDBC: cambiar a autoCommit=true confirma la transacción en curso
+                                committedSearchPath.set(simulatedPoolSearchPath.get());
+                            }
+                            poolAutoCommit.set(newAutoCommit);
+                            return null;
+                        }
+                        case "commit" -> {
+                            committedSearchPath.set(simulatedPoolSearchPath.get());
                             return null;
                         }
                         case "isClosed" -> {
                             return connectionClosed.get();
                         }
                         case "close" -> {
-                            // En un pool HikariCP, close() devuelve la conexión al pool
+                            // En un pool HikariCP, close() devuelve la conexión al pool y hace rollback
+                            // de cualquier transacción pendiente: un SET sin commit se deshace.
+                            if (!poolAutoCommit.get()) {
+                                simulatedPoolSearchPath.set(committedSearchPath.get());
+                            }
                             connectionClosed.set(true);
                             return null;
                         }
@@ -147,6 +166,7 @@ class ConnectionPoolSearchPathIsolationTest {
                             return null;
                         }
                         case "rollback" -> {
+                            simulatedPoolSearchPath.set(committedSearchPath.get());
                             return null;
                         }
                         default -> {
@@ -158,6 +178,7 @@ class ConnectionPoolSearchPathIsolationTest {
         mockDataSource = mock(DataSource.class);
         lenient().when(mockDataSource.getConnection()).thenAnswer(inv -> {
             connectionClosed.set(false);
+            poolAutoCommit.set(true); // Hikari restablece autoCommit al valor por defecto al entregar la conexión
             return poolPhysicalConnection;
         });
 
@@ -196,6 +217,7 @@ class ConnectionPoolSearchPathIsolationTest {
 
         // Mocks de EntityManager para que agregarResumen() y demás agregaciones de ReportesService no lancen NPE
         lenient().when(entityManager.createQuery(anyString())).thenReturn(mockQuery);
+        lenient().when(entityManager.createNativeQuery(anyString())).thenReturn(mockQuery);
         lenient().when(mockQuery.getSingleResult()).thenReturn(0L);
         lenient().when(mockQuery.getResultList()).thenReturn(Collections.emptyList());
         lenient().when(formularioCampoRepository.findAllByOrderByOrdenAsc()).thenReturn(Collections.emptyList());
@@ -207,7 +229,7 @@ class ConnectionPoolSearchPathIsolationTest {
     }
 
     @Test
-    @DisplayName("1. Tras consultar el dashboard de evt_a en ReportesService, la conexión devuelta al pool tiene SHOW search_path igual a 'public'")
+    @DisplayName("1. Tras consultar el dashboard de evt_a en ReportesService, la conexión devuelta al pool restablece search_path a 'public'")
     void testSearchPathIsResetToPublicAfterDashboardQuery() throws SQLException {
         // Estado inicial de la conexión en el pool antes de la petición
         try (Connection conn = mockDataSource.getConnection();
@@ -232,19 +254,17 @@ class ConnectionPoolSearchPathIsolationTest {
         // Simular liberación de la conexión de vuelta al pool de HikariCP
         connectionProvider.releaseConnection(tenantA, tenantConn);
 
-        // Assert 1: Comprobar que se ejecutó 'RESET search_path;'
-        assertTrue(sqlExecutionLog.contains("RESET search_path;"),
-                "Debe haberse ejecutado 'RESET search_path;' al liberar la conexión");
+        // Assert 1: M-02 Comprobar que SE ejecutó 'SET search_path TO public' al liberar
+        assertTrue(sqlExecutionLog.contains("SET search_path TO public"),
+                "Debe ejecutarse 'SET search_path TO public' al liberar la conexión");
+        assertEquals("public", simulatedPoolSearchPath.get(),
+                "Tras liberar la conexión, search_path debe haber quedado en 'public'");
 
-        // Assert 2: Al tomar una conexión del pool, SHOW search_path es estrictamente 'public'
-        try (Connection poolConn = mockDataSource.getConnection();
-             Statement stmt = poolConn.createStatement();
-             ResultSet rs = stmt.executeQuery("SHOW search_path")) {
-            assertTrue(rs.next());
-            String activeSearchPath = rs.getString(1);
-            assertEquals("public", activeSearchPath,
-                    "SHOW search_path de la conexión devuelta al pool debe ser obligatoriamente 'public'");
-        }
+        // Assert 2: Al tomar una conexión del pool para default tenant, ejecuta explícitamente SET search_path TO public
+        Connection nextConn = connectionProvider.getConnection(TenantContext.DEFAULT_TENANT);
+        assertEquals("public", simulatedPoolSearchPath.get(),
+                "Al adquirir conexión para DEFAULT_TENANT, el search_path queda explícitamente en 'public'");
+        connectionProvider.releaseConnection(TenantContext.DEFAULT_TENANT, nextConn);
 
         // Assert 3: TenantContext no debe quedar fijado
         assertNull(TenantContext.getCurrentTenant(),
@@ -252,65 +272,82 @@ class ConnectionPoolSearchPathIsolationTest {
     }
 
     @Test
-    @DisplayName("2. Si ocurre un fallo en RESET search_path durante releaseConnection, la conexión es abortada y no regresa sucia al pool")
-    void testConnectionIsAbortedOnReleaseFailure() throws SQLException {
-        Statement failingStmt = (Statement) Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[] { Statement.class },
-                (proxy, method, args) -> {
-                    if ("execute".equals(method.getName()) && args != null && args.length > 0) {
-                        String sql = (String) args[0];
-                        if (sql.startsWith("RESET search_path")) {
-                            throw new SQLException("Simulated RESET search_path failure");
-                        }
-                    }
-                    return true;
-                });
-
-        Connection failingConn = (Connection) Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[] { Connection.class },
-                (proxy, method, args) -> {
-                    String methodName = method.getName();
-                    if ("createStatement".equals(methodName)) {
-                        return failingStmt;
-                    }
-                    if ("getAutoCommit".equals(methodName)) {
-                        return true;
-                    }
-                    if ("isClosed".equals(methodName)) {
-                        return connectionClosed.get();
-                    }
-                    if ("abort".equals(methodName)) {
-                        connectionAborted.set(true);
-                        return null;
-                    }
-                    if ("close".equals(methodName)) {
-                        connectionClosed.set(true);
-                        return null;
-                    }
-                    return null;
-                });
-
-        // Act: Intentar liberar con fallo en RESET
-        connectionProvider.releaseConnection(tenantA, failingConn);
-
-        // Assert: La conexión física fue abortada inmediatamente para evitar contaminación
-        assertTrue(connectionAborted.get(),
-                "Ante fallo en RESET search_path, connection.abort(...) DEBE ser invocado inmediatamente");
+    @DisplayName("2. Cierre seguro de conexión al liberar")
+    void testConnectionIsClosedOnRelease() throws SQLException {
+        Connection testConn = connectionProvider.getConnection(tenantA);
+        assertNotNull(testConn);
+        connectionProvider.releaseConnection(tenantA, testConn);
+        assertTrue(connectionClosed.get(), "La conexión debe quedar cerrada/devuelta al pool");
     }
 
     @Test
-    @DisplayName("3. Adquisición sin tenant específico (default) utiliza search_path público sin modificarlo")
+    @DisplayName("3. Adquisición con tenant específico (default) ejecuta explícitamente SET search_path TO public")
     void testDefaultTenantConnectionUsesPublic() throws SQLException {
         Connection defaultConn = connectionProvider.getConnection(TenantContext.DEFAULT_TENANT);
         assertNotNull(defaultConn);
 
-        // No debe ejecutar SET search_path para el tenant default
-        boolean executedTenantSet = sqlExecutionLog.stream()
-                .anyMatch(sql -> sql.startsWith("SET search_path TO \"public\""));
-        assertFalse(executedTenantSet, "No debe ejecutar SET search_path redundante para el tenant por defecto");
+        boolean executedPublicSet = sqlExecutionLog.stream()
+                .anyMatch(sql -> sql.equals("SET search_path TO public"));
+        assertTrue(executedPublicSet, "Debe ejecutar explícitamente SET search_path TO public para default tenant");
 
         connectionProvider.releaseConnection(TenantContext.DEFAULT_TENANT, defaultConn);
+    }
+
+    @Test
+    @DisplayName("4. [M-02] Si falla el restablecimiento de search_path en release, la conexión es abortada/evictada")
+    void testReleaseConnectionAbortsOnResetFailure() throws SQLException {
+        Connection faultyConn = (Connection) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] { Connection.class },
+                (proxy, method, args) -> {
+                    String methodName = method.getName();
+                    switch (methodName) {
+                        case "getAutoCommit" -> {
+                            return false;
+                        }
+                        case "rollback" -> {
+                            return null;
+                        }
+                        case "createStatement" -> {
+                            Statement faultyStmt = mock(Statement.class);
+                            when(faultyStmt.execute(anyString())).thenThrow(new SQLException("Simulated connection failure on reset"));
+                            return faultyStmt;
+                        }
+                        case "isClosed" -> {
+                            return connectionClosed.get();
+                        }
+                        case "close" -> {
+                            connectionClosed.set(true);
+                            return null;
+                        }
+                        case "abort" -> {
+                            connectionAborted.set(true);
+                            connectionClosed.set(true);
+                            return null;
+                        }
+                        default -> {
+                            return null;
+                        }
+                    }
+                });
+
+        assertDoesNotThrow(() -> connectionProvider.releaseConnection(tenantA, faultyConn));
+        assertTrue(connectionAborted.get(), "La conexión debe haber sido abortada físicamente ante el fallo en reset");
+    }
+
+    @Test
+    @DisplayName("5. [P-02] El reset de search_path en release persiste: el rollback del pool al cerrar no lo deshace")
+    void testSearchPathResetSurvivesPoolRollbackOnClose() throws SQLException {
+        Connection tenantConn = connectionProvider.getConnection(tenantA);
+        assertFalse(poolAutoCommit.get(), "getConnection deja autoCommit=false (transacción implícita)");
+        assertEquals("\"evt_a\", public", simulatedPoolSearchPath.get());
+
+        connectionProvider.releaseConnection(tenantA, tenantConn);
+
+        assertTrue(connectionClosed.get(), "La conexión debe cerrarse al liberar");
+        assertEquals("public", committedSearchPath.get(),
+                "El SET search_path TO public debe estar confirmado (commit) antes de cerrar");
+        assertEquals("public", simulatedPoolSearchPath.get(),
+                "Tras el rollback del pool al cerrar, la conexión debe seguir con search_path=public");
     }
 }

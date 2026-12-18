@@ -9,10 +9,17 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.zendov.core.config.CacheConfig;
 import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantContext;
@@ -27,19 +34,35 @@ import com.zendov.modulos.formularios.enums.TipoCampoEnum;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 @Transactional
 public class FormularioCampoService {
 
     private static final Pattern LLAVE_PATTERN = Pattern.compile("^[a-zA-Z0-9_]{1,50}$");
+    private static final Pattern VALID_TENANT_ID = Pattern.compile("^evt_[a-z0-9_]{1,59}$");
 
     private final FormularioCampoRepository repository;
     private final PlantillaCampoRepository plantillaRepository;
+    private final JdbcTemplate jdbcTemplate;
+
+    public FormularioCampoService(
+            FormularioCampoRepository repository,
+            PlantillaCampoRepository plantillaRepository) {
+        this(repository, plantillaRepository, null);
+    }
+
+    @Autowired
+    public FormularioCampoService(
+            FormularioCampoRepository repository,
+            PlantillaCampoRepository plantillaRepository,
+            JdbcTemplate jdbcTemplate) {
+        this.repository = repository;
+        this.plantillaRepository = plantillaRepository;
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     private void requireTenantContext() {
         String tenant = TenantContext.getCurrentTenant();
@@ -56,9 +79,15 @@ public class FormularioCampoService {
         }
     }
 
-    public List<FormularioCampoResponseDTO> listarCampos() {
+    @Cacheable(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
+    public List<FormularioCampoEntity> listarCamposEntidad() {
         requireTenantContext();
-        return repository.findAllByOrderByOrdenAsc().stream()
+        return repository.findAllByOrderByOrdenAsc();
+    }
+
+    @Cacheable(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()")
+    public List<FormularioCampoResponseDTO> listarCampos() {
+        return listarCamposEntidad().stream()
                 .map(FormularioCampoResponseDTO::new)
                 .toList();
     }
@@ -78,6 +107,11 @@ public class FormularioCampoService {
         return new FormularioCampoResponseDTO(entity);
     }
 
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public List<FormularioCampoResponseDTO> crearDesdePlantilla(String modulo) {
         requireTenantContext();
         String moduloNormalizado = (modulo == null ? "" : modulo).trim().toUpperCase();
@@ -120,6 +154,11 @@ public class FormularioCampoService {
         return creados;
     }
 
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public FormularioCampoResponseDTO crearCampo(FormularioCampoRequestDTO dto) {
         requireTenantContext();
         validarLlave(dto.llave());
@@ -144,6 +183,11 @@ public class FormularioCampoService {
         return new FormularioCampoResponseDTO(guardado);
     }
 
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public List<FormularioCampoResponseDTO> crearCamposEnLote(List<FormularioCampoRequestDTO> dtos) {
         requireTenantContext();
         if (dtos == null || dtos.isEmpty()) {
@@ -180,7 +224,7 @@ public class FormularioCampoService {
                     dto.reglasValidacion(), contexto);
         }
 
-        List<FormularioCampoEntity> entitiesParaGuardar = new ArrayList<>();
+        List<FormularioCampoEntity> paraGuardar = new ArrayList<>();
         for (FormularioCampoRequestDTO dto : dtos) {
             FormularioCampoEntity entity = new FormularioCampoEntity();
             entity.setLlave(dto.llave());
@@ -191,23 +235,27 @@ public class FormularioCampoService {
             entity.setOrden(siguienteOrden++);
             entity.setReglasValidacion(dto.reglasValidacion());
             entity.setEsEsencial(Boolean.TRUE.equals(dto.esEsencial()));
-
-            entitiesParaGuardar.add(entity);
+            paraGuardar.add(entity);
         }
 
-        List<FormularioCampoEntity> guardados = repository.saveAll(entitiesParaGuardar);
-        List<FormularioCampoResponseDTO> creados = guardados.stream()
+        List<FormularioCampoEntity> guardados = repository.saveAll(paraGuardar);
+        List<FormularioCampoResponseDTO> resultado = guardados.stream()
                 .map(FormularioCampoResponseDTO::new)
                 .toList();
 
-        log.info("Se crearon {} campos en lote para el evento.", creados.size());
-        return creados;
+        log.info("Se crearon {} campos en lote para el evento.", resultado.size());
+        return resultado;
     }
 
     public FormularioCampoResponseDTO actualizarCampo(UUID id, FormularioCampoRequestDTO dto) {
         return actualizarCampo(id != null ? id.toString() : null, dto);
     }
 
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public FormularioCampoResponseDTO actualizarCampo(String idStr, FormularioCampoRequestDTO dto) {
         requireTenantContext();
         validarLlave(dto.llave());
@@ -230,7 +278,6 @@ public class FormularioCampoService {
                 throw new BadRequestException("Ya existe un campo con la llave: " + dto.llave() + " en este evento.");
             }
         } else {
-            // Si el campo aún no existe en DB (ej: campo nuevo creado con id temporal en frontend), lo creamos (upsert)
             if (repository.existsByLlave(dto.llave())) {
                 throw new BadRequestException("Ya existe un campo con la llave: " + dto.llave() + " en este evento.");
             }
@@ -258,6 +305,85 @@ public class FormularioCampoService {
         return new FormularioCampoResponseDTO(actualizado);
     }
 
+    /**
+     * Valida en memoria un lote de campos iniciales sin consultar ni modificar la base de datos.
+     */
+    public void validarLoteInicialEnMemoria(List<FormularioCampoBulkItemDTO> dtos) {
+        if (dtos == null || dtos.isEmpty()) {
+            return;
+        }
+
+        Set<String> llavesDelLote = new HashSet<>();
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            validarLlave(dto.llave());
+            if (!llavesDelLote.add(dto.llave())) {
+                throw new BadRequestException("Llave duplicada dentro del lote: " + dto.llave());
+            }
+            validarOpcionesSegunTipo(dto.tipo(), dto.opciones(), dto.reglasValidacion());
+        }
+
+        Map<String, CampoInfo> contexto = new HashMap<>();
+        int tempOrden = 1;
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            Integer ord = dto.orden() != null ? dto.orden() : tempOrden++;
+            contexto.put(dto.llave(),
+                    new CampoInfo(dto.llave(), dto.etiqueta(), ord, extraerGrupo(dto.reglasValidacion())));
+        }
+        for (FormularioCampoBulkItemDTO dto : dtos) {
+            validarReglasCondicionales(dto.llave(), dto.etiqueta(), contexto.get(dto.llave()).orden(),
+                    dto.reglasValidacion(), contexto, false);
+        }
+    }
+
+    /**
+     * Inserta en lote (1 round-trip JDBC) los campos iniciales de un evento recién provisionado,
+     * evitando consultas N+1 sobre una tabla recién creada.
+     */
+    public void insertarCamposInicialesEnEsquema(String tenantId, List<FormularioCampoBulkItemDTO> dtos) {
+        if (dtos == null || dtos.isEmpty()) {
+            return;
+        }
+        if (tenantId == null || !VALID_TENANT_ID.matcher(tenantId).matches()) {
+            throw new IllegalArgumentException("Identificador de tenant inválido: " + tenantId);
+        }
+        if (jdbcTemplate == null) {
+            throw new IllegalStateException("JdbcTemplate no disponible para inserción batch de campos iniciales");
+        }
+
+        String sql = String.format("""
+                INSERT INTO "%s".campos_formulario
+                    (id, llave, etiqueta, tipo, requerido, opciones, orden, es_esencial, reglas_validacion)
+                VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb)
+                """, tenantId);
+
+        int[] ordenHolder = { 1 };
+        jdbcTemplate.batchUpdate(sql, dtos, dtos.size(), (ps, dto) -> {
+            int orden = dto.orden() != null ? dto.orden() : ordenHolder[0]++;
+            if (dto.orden() != null && dto.orden() >= ordenHolder[0]) {
+                ordenHolder[0] = dto.orden() + 1;
+            }
+            ps.setObject(1, UUID.randomUUID());
+            ps.setString(2, dto.llave());
+            ps.setString(3, dto.etiqueta());
+            ps.setString(4, dto.tipo().name());
+            ps.setBoolean(5, Boolean.TRUE.equals(dto.requerido()));
+            ps.setString(6, toJsonStringOrNull(dto.opciones()));
+            ps.setInt(7, orden);
+            ps.setBoolean(8, Boolean.TRUE.equals(dto.esEsencial()));
+            ps.setString(9, toJsonStringOrNull(dto.reglasValidacion()));
+        });
+        log.info("{} campos iniciales insertados en lote para el esquema '{}'", dtos.size(), tenantId);
+    }
+
+    private String toJsonStringOrNull(JsonNode node) {
+        return node != null && !node.isNull() ? node.toString() : null;
+    }
+
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public List<FormularioCampoResponseDTO> actualizarCamposEnLote(List<FormularioCampoBulkItemDTO> dtos) {
         requireTenantContext();
         if (dtos == null || dtos.isEmpty()) {
@@ -308,17 +434,13 @@ public class FormularioCampoService {
                 entity = optEntity.get();
             } else {
                 entity = new FormularioCampoEntity();
-                entity.setEsEsencial(Boolean.TRUE.equals(dto.esEsencial()));
-            }
-
-            if (dto.esEsencial() != null) {
-                entity.setEsEsencial(dto.esEsencial());
+                entity.setEsEsencial(false);
             }
 
             entity.setLlave(dto.llave());
-            entity.setEtiqueta(dto.etiqueta());
             entity.setTipo(dto.tipo());
-            entity.setRequerido(dto.requerido());
+            entity.setEtiqueta(dto.etiqueta());
+            entity.setRequerido(Boolean.TRUE.equals(dto.requerido()));
             entity.setOpciones(dto.opciones());
             entity.setOrden(dto.orden() != null ? dto.orden() : siguienteOrden++);
             entity.setReglasValidacion(dto.reglasValidacion());
@@ -327,9 +449,6 @@ public class FormularioCampoService {
         }
 
         List<FormularioCampoEntity> guardados = repository.saveAll(paraGuardar);
-        if (guardados == null || (guardados.isEmpty() && !paraGuardar.isEmpty())) {
-            guardados = paraGuardar;
-        }
         List<FormularioCampoResponseDTO> resultado = guardados.stream()
                 .map(FormularioCampoResponseDTO::new)
                 .toList();
@@ -344,6 +463,11 @@ public class FormularioCampoService {
         reordenarCamposPorString(ids.stream().map(UUID::toString).toList());
     }
 
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public void reordenarCamposPorString(List<String> ids) {
         if (ids == null || ids.isEmpty()) {
             return;
@@ -376,6 +500,11 @@ public class FormularioCampoService {
         eliminarCampo(id != null ? id.toString() : null);
     }
 
+    @Caching(evict = {
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_CAMPOS_CACHE, key = "'dto:' + T(com.zendov.core.multitenancy.TenantContext).getCurrentTenant()"),
+            @CacheEvict(value = CacheConfig.FORMULARIO_PUBLICO_CACHE, allEntries = true)
+    })
     public void eliminarCampo(String idStr) {
         requireTenantContext();
         if (idStr == null || idStr.isBlank()) {
@@ -418,6 +547,12 @@ public class FormularioCampoService {
 
     private void validarOpcionesSegunTipo(TipoCampoEnum tipo, JsonNode opciones,
             JsonNode reglasValidacion) {
+        if (tipo == TipoCampoEnum.FILE || tipo == TipoCampoEnum.SCALE) {
+            throw new BadRequestException("El tipo de campo '" + tipo + "' no está disponible actualmente.");
+        }
+
+        validarPatronRegex(reglasValidacion);
+
         if (reglasValidacion != null && reglasValidacion.has("dataSource")) {
             String dataSource = reglasValidacion.get("dataSource").asText();
             String dsNormalizado = dataSource == null ? "" : dataSource.trim().toUpperCase();
@@ -433,6 +568,28 @@ public class FormularioCampoService {
             }
             if (opciones.isArray() && opciones.isEmpty()) {
                 throw new BadRequestException("Los campos de tipo SELECT o RADIO deben tener al menos una opción.");
+            }
+        }
+    }
+
+    private void validarPatronRegex(JsonNode reglasValidacion) {
+        if (reglasValidacion == null || reglasValidacion.isNull()) {
+            return;
+        }
+        String patternStr = null;
+        if (reglasValidacion.hasNonNull("pattern")) {
+            patternStr = reglasValidacion.get("pattern").asText();
+        } else if (reglasValidacion.hasNonNull("regex")) {
+            patternStr = reglasValidacion.get("regex").asText();
+        }
+        if (patternStr != null && !patternStr.isBlank()) {
+            if (patternStr.length() > 500) {
+                throw new BadRequestException("El patrón regex configurado excede el límite permitido de 500 caracteres.");
+            }
+            try {
+                Pattern.compile(patternStr);
+            } catch (PatternSyntaxException e) {
+                throw new BadRequestException("El patrón regex configurado es inválido: " + e.getMessage());
             }
         }
     }
@@ -460,6 +617,11 @@ public class FormularioCampoService {
 
     private void validarReglasCondicionales(String llaveActual, String etiquetaActual, Integer ordenActual,
             JsonNode reglasValidacion, Map<String, CampoInfo> contextoCampos) {
+        validarReglasCondicionales(llaveActual, etiquetaActual, ordenActual, reglasValidacion, contextoCampos, true);
+    }
+
+    private void validarReglasCondicionales(String llaveActual, String etiquetaActual, Integer ordenActual,
+            JsonNode reglasValidacion, Map<String, CampoInfo> contextoCampos, boolean buscarPadreEnBd) {
         if (reglasValidacion == null || reglasValidacion.isNull()) {
             return;
         }
@@ -485,16 +647,14 @@ public class FormularioCampoService {
 
         String campoPadreTrim = campoPadre.trim();
 
-        // 1. Evitar autoreferencia
         if (campoPadreTrim.equalsIgnoreCase(llaveActual != null ? llaveActual.trim() : "")) {
             throw new BadRequestException("El campo '" + etiquetaActual + "' no puede depender de sí mismo.");
         }
 
-        // 2. Buscar campo padre (en el contexto del lote o en BD)
         CampoInfo padreInfo = null;
         if (contextoCampos != null && contextoCampos.containsKey(campoPadreTrim)) {
             padreInfo = contextoCampos.get(campoPadreTrim);
-        } else {
+        } else if (buscarPadreEnBd) {
             Optional<FormularioCampoEntity> opt = repository.findByLlave(campoPadreTrim);
             if (opt.isPresent()) {
                 FormularioCampoEntity p = opt.get();
@@ -508,13 +668,11 @@ public class FormularioCampoService {
                     "La pregunta padre '" + campoPadreTrim + "' referenciada por '" + etiquetaActual + "' no existe.");
         }
 
-        // 3. Precedencia de orden
         if (padreInfo.orden() != null && ordenActual != null && padreInfo.orden() >= ordenActual) {
             throw new BadRequestException("La pregunta padre '" + padreInfo.etiqueta()
                     + "' debe tener un orden menor que la pregunta dependiente '" + etiquetaActual + "'.");
         }
 
-        // 4. Mismo grupo de preguntas (si ambos tienen grupo definido)
         String grupoHijo = extraerGrupo(reglasValidacion);
         String grupoPadre = padreInfo.grupo();
         if (grupoHijo != null && !grupoHijo.isBlank() && grupoPadre != null && !grupoPadre.isBlank()) {

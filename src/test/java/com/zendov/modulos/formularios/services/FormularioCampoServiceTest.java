@@ -8,7 +8,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.lenient;
 
 import java.util.List;
 import java.util.ArrayList;
@@ -126,13 +125,25 @@ class FormularioCampoServiceTest {
         }
 
         @Test
-        void documentoYFileNoExigenOpciones() {
+        void documentoNoExigeOpciones() {
                 when(repository.existsByLlave(any())).thenReturn(false);
                 when(repository.save(any(FormularioCampoEntity.class)))
                                 .thenAnswer(inv -> inv.getArgument(0));
 
                 assertTrue(service.crearCampo(dto(TipoCampoEnum.DOCUMENTO, null, null)) != null);
-                assertTrue(service.crearCampo(dto(TipoCampoEnum.FILE, null, null)) != null);
+        }
+
+        @Test
+        void fileYScaleEstanInhabilitados() {
+                when(repository.existsByLlave(any())).thenReturn(false);
+
+                BadRequestException exFile = assertThrows(BadRequestException.class,
+                                () -> service.crearCampo(dto(TipoCampoEnum.FILE, null, null)));
+                assertTrue(exFile.getMessage().contains("no está disponible actualmente"));
+
+                BadRequestException exScale = assertThrows(BadRequestException.class,
+                                () -> service.crearCampo(dto(TipoCampoEnum.SCALE, null, null)));
+                assertTrue(exScale.getMessage().contains("no está disponible actualmente"));
         }
 
         @Test
@@ -430,5 +441,26 @@ class FormularioCampoServiceTest {
                 stubSaveAll();
 
                 assertDoesNotThrow(() -> service.actualizarCamposEnLote(List.of(padre, hijo)));
+        }
+
+        @Test
+        void patronRegexExcede500CaracteresLanzaBadRequestException() {
+                when(repository.existsByLlave(any())).thenReturn(false);
+                String longPattern = "a".repeat(501);
+                String reglaJson = "{\"pattern\": \"" + longPattern + "\"}";
+
+                BadRequestException ex = assertThrows(BadRequestException.class,
+                                () -> service.crearCampo(dto("campo_regex_largo", TipoCampoEnum.TEXT, null, reglaJson)));
+                assertTrue(ex.getMessage().contains("500 caracteres"));
+        }
+
+        @Test
+        void patronRegexInvalidoLanzaBadRequestException() {
+                when(repository.existsByLlave(any())).thenReturn(false);
+                String reglaJson = "{\"pattern\": \"[a-z\"}";
+
+                BadRequestException ex = assertThrows(BadRequestException.class,
+                                () -> service.crearCampo(dto("campo_regex_invalido", TipoCampoEnum.TEXT, null, reglaJson)));
+                assertTrue(ex.getMessage().contains("inválido"));
         }
 }

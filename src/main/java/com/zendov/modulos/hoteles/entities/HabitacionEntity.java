@@ -50,9 +50,6 @@ public class HabitacionEntity {
     @Column(length = 50, nullable = false)
     private String numero;
 
-    @Column(length = 50)
-    private String tipo;
-
     @NotNull
     @Column(name = "capacidad_max", nullable = false)
     @Builder.Default
@@ -86,14 +83,6 @@ public class HabitacionEntity {
     @PrePersist
     public void onCreate() {
         this.createdAt = LocalDateTime.now();
-    }
-
-    public int getOcupacionActual() {
-        return participantes != null ? participantes.size() : 0;
-    }
-
-    public boolean tieneCapacidad() {
-        return getOcupacionActual() < capacidadMax;
     }
 
     @Override

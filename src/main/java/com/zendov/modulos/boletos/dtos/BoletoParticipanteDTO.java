@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zendov.modulos.eventos.entities.EventoEntity;
+import com.zendov.modulos.eventos.utils.FormConfigFechaHelper;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 
 public record BoletoParticipanteDTO(
@@ -111,10 +112,7 @@ public record BoletoParticipanteDTO(
                 // Datos del evento dinámicos
                 evento != null && evento.getNombre() != null && !evento.getNombre().isBlank() ? evento.getNombre()
                         : "Evento",
-                evento != null && evento.getFechaInicio() != null && evento.getFechaFin() != null
-                        ? evento.getFechaInicio() + " - " + evento.getFechaFin()
-                        : (evento != null && evento.getFechaInicio() != null ? evento.getFechaInicio().toString()
-                                : "Por confirmar"),
+                evento != null ? FormConfigFechaHelper.extraerFechaTextoEvento(evento.getFormConfig()) : "",
                 "Por confirmar",
                 extraerLogoUrl(evento),
                 extraerFondoUrl(evento));

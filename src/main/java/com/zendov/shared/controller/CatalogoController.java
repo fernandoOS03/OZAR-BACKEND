@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.zendov.core.config.ApiRoutes;
 import com.zendov.shared.services.CatalogoService;
+import com.zendov.shared.services.CatalogoService.EntidadesFinancieras;
 import com.zendov.shared.services.CatalogoService.Pais;
 import com.zendov.shared.services.CatalogoService.TipoDocumento;
 
@@ -29,5 +30,10 @@ public class CatalogoController {
     @GetMapping("/tipos-documento")
     public ResponseEntity<List<TipoDocumento>> obtenerTiposDocumento() {
         return ResponseEntity.ok(catalogoService.obtenerTiposDocumento());
+    }
+
+    @GetMapping("/entidades-financieras")
+    public ResponseEntity<EntidadesFinancieras> obtenerEntidadesFinancieras() {
+        return ResponseEntity.ok(catalogoService.obtenerEntidadesFinancieras());
     }
 }

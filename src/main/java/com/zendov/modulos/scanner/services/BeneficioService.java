@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.zendov.core.exceptions.ResourceNotFoundException;
 import com.zendov.core.multitenancy.TenantRunner;
@@ -30,7 +29,6 @@ public class BeneficioService {
         this.tenantRunner = tenantRunner;
     }
 
-    @Transactional
     public BeneficioResponseDTO crearBeneficio(UUID eventoId, CrearBeneficioRequestDTO request) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
@@ -46,7 +44,6 @@ public class BeneficioService {
         });
     }
 
-    @Transactional(readOnly = true)
     public List<BeneficioResponseDTO> listarPorEvento(UUID eventoId) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
@@ -58,39 +55,34 @@ public class BeneficioService {
                         .toList());
     }
 
-    @Transactional(readOnly = true)
-    public List<BeneficioResponseDTO> listarActivosPorEvento(UUID eventoId) {
+    public BeneficioResponseDTO actualizarBeneficio(
+            UUID eventoId, UUID id, ActualizarBeneficioRequestDTO request) {
         EventoEntity evento = eventoRepository.findById(eventoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
-        return tenantRunner.runInTenantContext(evento.getTenantId(),
-                () -> beneficioRepository.findByEstadoTrueOrderByOrdenAsc()
-                        .stream()
-                        .map(b -> mapToDTO(b, evento))
-                        .toList());
+        return tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
+            BeneficioEntity beneficio = beneficioRepository.findById(id)
+                    .orElseThrow(() -> new ResourceNotFoundException("Beneficio no encontrado con ID: " + id));
+            beneficio.setNombre(request.nombre());
+            beneficio.setOrden(request.orden());
+            if (request.estado() != null) {
+                beneficio.setEstado(request.estado());
+            }
+            return mapToDTO(beneficioRepository.save(beneficio), evento);
+        });
     }
 
-    @Transactional
-    public BeneficioResponseDTO actualizarBeneficio(UUID id, ActualizarBeneficioRequestDTO request) {
-        BeneficioEntity beneficio = beneficioRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Beneficio no encontrado con ID: " + id));
+    public void desactivarBeneficio(UUID eventoId, UUID id) {
+        EventoEntity evento = eventoRepository.findById(eventoId)
+                .orElseThrow(() -> new ResourceNotFoundException("Evento no encontrado con ID: " + eventoId));
 
-        beneficio.setNombre(request.nombre());
-        beneficio.setOrden(request.orden());
-        if (request.estado() != null) {
-            beneficio.setEstado(request.estado());
-        }
-
-        BeneficioEntity actualizado = beneficioRepository.save(beneficio);
-        return mapToDTO(actualizado, null);
-    }
-
-    @Transactional
-    public void desactivarBeneficio(UUID id) {
-        BeneficioEntity beneficio = beneficioRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Beneficio no encontrado con ID: " + id));
-        beneficio.setEstado(false);
-        beneficioRepository.save(beneficio);
+        tenantRunner.runInTenantContext(evento.getTenantId(), () -> {
+            BeneficioEntity beneficio = beneficioRepository.findById(id)
+                    .orElseThrow(() -> new ResourceNotFoundException("Beneficio no encontrado con ID: " + id));
+            beneficio.setEstado(false);
+            beneficioRepository.save(beneficio);
+            return null;
+        });
     }
 
     private BeneficioResponseDTO mapToDTO(BeneficioEntity entidad, EventoEntity evento) {

@@ -35,7 +35,7 @@ import lombok.extern.slf4j.Slf4j;
  * <strong>Fuente única de verdad del QR</strong>: todo código QR del sistema
  * debe generarse exclusivamente a través de este servicio. Ni
  * {@code BoletoService}
- * ni {@code FotocheckService} pueden construir por su cuenta el contenido o la
+ * ni {@code BadgePdfRendererService} pueden construir por su cuenta el contenido o la
  * imagen del QR.
  * </p>
  *

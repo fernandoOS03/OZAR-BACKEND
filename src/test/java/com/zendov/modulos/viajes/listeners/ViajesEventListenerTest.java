@@ -94,7 +94,7 @@ class ViajesEventListenerTest {
         listener.onParticipanteRegistrado(event);
 
         assertNotNull(participante.getCodigoViaje());
-        assertEquals(5, participante.getCodigoViaje().length());
+        assertEquals(10, participante.getCodigoViaje().length());
         assertEquals(EstadoTransporteEnum.PENDIENTE, participante.getEstadoTransporte());
 
         verify(travelInformationRepository).save(any(TravelInformationEntity.class));

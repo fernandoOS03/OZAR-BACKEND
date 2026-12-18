@@ -1,9 +1,10 @@
 package com.zendov.modulos.eventos.controllers;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.zendov.core.config.ApiRoutes;
+import com.zendov.core.exceptions.BadRequestException;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.eventos.dtos.ActualizarBannerRequestDTO;
+import com.zendov.modulos.eventos.dtos.EventoFormConfigRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoRequestDTO;
 import com.zendov.modulos.eventos.dtos.EventoResponseDTO;
 import com.zendov.modulos.eventos.dtos.FormularioPublicoResponseDTO;
@@ -11,8 +12,10 @@ import com.zendov.modulos.eventos.services.EventoService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.UUID;
@@ -54,9 +57,17 @@ public class EventoController {
     // ==========================================================
     // 4. ENDPOINT : Crear nuevo evento y aprovisionar su esquema (Tenant)
     // ==========================================================
-    @PostMapping
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<EventoResponseDTO> crearEvento(@Valid @RequestBody EventoRequestDTO requestDTO) {
         EventoResponseDTO nuevoEvento = eventoService.crearEvento(requestDTO);
+        return new ResponseEntity<>(nuevoEvento, HttpStatus.CREATED);
+    }
+
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<EventoResponseDTO> crearEventoConBanner(
+            @Valid @RequestPart("evento") EventoRequestDTO requestDTO,
+            @RequestPart(value = "banner", required = false) MultipartFile banner) {
+        EventoResponseDTO nuevoEvento = eventoService.crearEvento(requestDTO, banner);
         return new ResponseEntity<>(nuevoEvento, HttpStatus.CREATED);
     }
 
@@ -82,6 +93,18 @@ public class EventoController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/{id}/finalizar")
+    public ResponseEntity<EventoResponseDTO> finalizarEvento(@PathVariable UUID id) {
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
+        return ResponseEntity.ok(eventoService.finalizarEvento(id));
+    }
+
+    @PostMapping("/{id}/reabrir")
+    public ResponseEntity<EventoResponseDTO> reabrirEvento(@PathVariable UUID id) {
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
+        return ResponseEntity.ok(eventoService.reabrirEvento(id));
+    }
+
     // ==========================================================
     // 7. ENDPOINT PÚBLICO : Obtener evento por su Slug amigable
     // ==========================================================
@@ -104,9 +127,12 @@ public class EventoController {
     @PutMapping("/{id}/form-config")
     public ResponseEntity<Void> actualizarFormConfig(
             @PathVariable UUID id,
-            @RequestBody JsonNode request) {
+            @Valid @RequestBody EventoFormConfigRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
-        eventoService.actualizarFormConfig(id, request);
+        if (request.isEmptyPayload()) {
+            throw new BadRequestException("La configuración visual no puede estar vacía");
+        }
+        eventoService.actualizarFormConfig(id, request.toJsonNode());
         return ResponseEntity.noContent().build();
     }
 
@@ -116,10 +142,10 @@ public class EventoController {
     @PostMapping({ "/{id}/publicar", "/{id}/publicar-cambios" })
     public ResponseEntity<Void> publicarCambiosPost(
             @PathVariable UUID id,
-            @RequestBody(required = false) JsonNode request) {
+            @Valid @RequestBody(required = false) EventoFormConfigRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
-        if (request != null && !request.isNull() && !request.isEmpty()) {
-            eventoService.actualizarFormConfig(id, request);
+        if (request != null && !request.isEmptyPayload()) {
+            eventoService.actualizarFormConfig(id, request.toJsonNode());
         }
         return ResponseEntity.ok().build();
     }
@@ -127,10 +153,10 @@ public class EventoController {
     @PutMapping({ "/{id}/publicar", "/{id}/publicar-cambios" })
     public ResponseEntity<Void> publicarCambiosPut(
             @PathVariable UUID id,
-            @RequestBody(required = false) JsonNode request) {
+            @Valid @RequestBody(required = false) EventoFormConfigRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(id);
-        if (request != null && !request.isNull() && !request.isEmpty()) {
-            eventoService.actualizarFormConfig(id, request);
+        if (request != null && !request.isEmptyPayload()) {
+            eventoService.actualizarFormConfig(id, request.toJsonNode());
         }
         return ResponseEntity.ok().build();
     }

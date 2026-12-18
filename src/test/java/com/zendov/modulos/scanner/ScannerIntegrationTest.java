@@ -16,9 +16,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +25,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -38,6 +37,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -45,12 +46,13 @@ import com.zendov.core.multitenancy.TenantContext;
 import com.zendov.core.multitenancy.TenantFilter;
 import com.zendov.core.multitenancy.TenantMigrationService;
 import com.zendov.core.multitenancy.TenantRunner;
+import com.zendov.core.security.CustomUserDetails;
+import com.zendov.core.security.SecurityHelper;
 import com.zendov.core.security.jwt.JwtUtil;
 import com.zendov.modulos.eventos.entities.EventoEntity;
 import com.zendov.modulos.eventos.repositories.EventoRepository;
 import com.zendov.modulos.participantes.entities.ParticipantsEntity;
 import com.zendov.modulos.participantes.repositories.ParticipantRepository;
-import com.zendov.modulos.scanner.dtos.HistorialEscaneoProjection;
 import com.zendov.modulos.scanner.dtos.ParticipanteHistorialDTO;
 import com.zendov.modulos.scanner.dtos.RegistrarEscaneoRequestDTO;
 import com.zendov.modulos.scanner.dtos.RegistrarEscaneoResponseDTO;
@@ -128,9 +130,15 @@ class ScannerIntegrationTest {
         ReflectionTestUtils.setField(jwtFilter, "jwtDenylistService", jwtDenylistService);
 
         // Inicializar servicios con componentes reales y mocks
-        staffService = new StaffService(staffRepository, eventoRepository, passwordEncoder, jwtUtil, tenantRunner);
+        staffService = new StaffService(
+                staffRepository,
+                eventoRepository,
+                passwordEncoder,
+                jwtUtil,
+                tenantRunner,
+                new com.zendov.core.security.RateLimitingService(jdbcTemplate));
         escaneoService = new EscaneoService(beneficioRepository, escaneoRepository, participantRepository,
-                staffRepository, tenantRunner);
+                staffRepository, tenantRunner, new SecurityHelper());
         historialEscaneoService = new HistorialEscaneoService(eventoRepository, escaneoRepository, tenantRunner,
                 participantRepository, beneficioRepository);
         TenantOwnershipGuard tenantOwnershipGuard = new TenantOwnershipGuard(jdbcTemplate);
@@ -181,13 +189,18 @@ class ScannerIntegrationTest {
                 });
     }
 
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
     @Test
     @DisplayName("1. Login de staff genera JWT con claim 'tenant_id' y TenantFilter enruta a evt_* sin header X-Tenant-ID")
     void testFlujoStaffLoginYEnrutamientoTenantFilter() throws Exception {
         // Arrange login
-        StaffLoginRequestDTO loginRequest = new StaffLoginRequestDTO("47891234", "123456");
+        StaffLoginRequestDTO loginRequest = new StaffLoginRequestDTO("47891234", "12345678");
         when(staffRepository.findActivosByDocumentoIdentidad("47891234")).thenReturn(List.of(staff));
-        when(passwordEncoder.matches("123456", staff.getPinAcceso())).thenReturn(true);
+        when(passwordEncoder.matches("12345678", staff.getPinAcceso())).thenReturn(true);
 
         // Act 1: Login de staff
         StaffLoginResponseDTO loginResponse = staffService.login(loginRequest);
@@ -218,9 +231,16 @@ class ScannerIntegrationTest {
             }
         };
 
-        when(jdbcTemplate.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(tenantId), any(),
-                any(), any()))
-                .thenReturn(List.of(tenantId));
+        when(jdbcTemplate.queryForObject(anyString(),
+                any(org.springframework.jdbc.core.RowMapper.class),
+                eq(tenantId)))
+                .thenReturn(new com.zendov.core.multitenancy.TenantMetadataCacheService.TenantMetadata(
+                        eventoId,
+                        tenantId,
+                        evento.getSlug(),
+                        null,
+                        true,
+                        java.util.Set.of()));
 
         jwtFilter.doFilter(request, response, (req, res) -> tenantFilter.doFilter(req, res, filterChain));
 
@@ -239,8 +259,17 @@ class ScannerIntegrationTest {
                 null,
                 null);
 
+        CustomUserDetails userDetails = new CustomUserDetails(
+                staff.getId(),
+                staff.getDocumentoIdentidad(),
+                CustomUserDetails.TOKEN_TYPE_STAFF,
+                eventoId,
+                tenantId);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities()));
+
         when(beneficioRepository.findById(beneficio.getId())).thenReturn(Optional.of(beneficio));
-        when(staffRepository.findByDocumentoIdentidadAndActivo("47891234")).thenReturn(Optional.of(staff));
+        when(staffRepository.findById(staff.getId())).thenReturn(Optional.of(staff));
         when(participantRepository.findByNroDocumento("47891234")).thenReturn(Optional.of(participante));
 
         // Paso A: Primer escaneo exitoso
@@ -254,13 +283,15 @@ class ScannerIntegrationTest {
             return e;
         });
 
-        RegistrarEscaneoResponseDTO primerEscaneo = escaneoService.registrarEscaneo(request, "47891234");
+        RegistrarEscaneoResponseDTO primerEscaneo = escaneoService.registrarEscaneo(request);
 
         assertNotNull(primerEscaneo);
         assertFalse(primerEscaneo.yaEntregadoPreviamente(),
                 "El primer escaneo no debe marcarse como entregado previamente");
         assertEquals("Maria Alvarez", primerEscaneo.participanteNombreCompleto());
         assertEquals("Almuerzo Buffet", primerEscaneo.beneficioNombre());
+        assertEquals("Operador Scanner", primerEscaneo.staffNombre(),
+                "El nombre del staff debe atribuirse correctamente desde CustomUserDetails/SecurityHelper");
         assertTrue(primerEscaneo.mensaje().contains("Beneficio entregado exitosamente"));
         verify(escaneoRepository, times(1)).save(any(EscaneoEntity.class));
 
@@ -276,7 +307,7 @@ class ScannerIntegrationTest {
         when(escaneoRepository.findByParticipanteIdAndBeneficioId(participante.getId(), beneficio.getId()))
                 .thenReturn(Optional.of(escaneoExistente));
 
-        RegistrarEscaneoResponseDTO segundoEscaneo = escaneoService.registrarEscaneo(request, "47891234");
+        RegistrarEscaneoResponseDTO segundoEscaneo = escaneoService.registrarEscaneo(request);
 
         assertNotNull(segundoEscaneo);
         assertTrue(segundoEscaneo.yaEntregadoPreviamente(),
@@ -296,74 +327,6 @@ class ScannerIntegrationTest {
         UUID participanteId = participante.getId();
         LocalDateTime fechaEscaneoEsperada = LocalDateTime.now().minusHours(2);
 
-        // Mock de proyección nativa devuelta por la única query SQL
-        HistorialEscaneoProjection mockProjection = new HistorialEscaneoProjection() {
-            @Override
-            public UUID getParticipanteId() {
-                return participanteId;
-            }
-
-            @Override
-            public String getNombres() {
-                return "Maria";
-            }
-
-            @Override
-            public String getApellidos() {
-                return "Alvarez";
-            }
-
-            @Override
-            public String getNroDocumento() {
-                return "47891234";
-            }
-
-            @Override
-            public String getEmail() {
-                return "maria.alvarez@example.com";
-            }
-
-            @Override
-            public String getCodigoViaje() {
-                return "VIAJE-777";
-            }
-
-            @Override
-            public String getEstadoGeneral() {
-                return "CONFIRMADO";
-            }
-
-            @Override
-            public UUID getBeneficioId() {
-                return beneficioId;
-            }
-
-            @Override
-            public String getBeneficioNombre() {
-                return "Almuerzo Buffet";
-            }
-
-            @Override
-            public Integer getBeneficioOrden() {
-                return 1;
-            }
-
-            @Override
-            public UUID getEscaneoId() {
-                return UUID.randomUUID();
-            }
-
-            @Override
-            public LocalDateTime getFechaEscaneo() {
-                return fechaEscaneoEsperada;
-            }
-
-            @Override
-            public String getStaffNombre() {
-                return "Operador Scanner";
-            }
-        };
-
         participante.setEstadoGeneral(com.zendov.shared.enums.EstadoGeneralEnum.CONFIRMADO);
         EscaneoEntity escaneo = new EscaneoEntity();
         escaneo.setId(UUID.randomUUID());
@@ -372,12 +335,18 @@ class ScannerIntegrationTest {
         escaneo.setStaff(staff);
         escaneo.setFechaEscaneo(fechaEscaneoEsperada);
 
-        when(participantRepository.findAllActiveOrderByCreatedAtAsc()).thenReturn(List.of(participante));
+        when(participantRepository.findConfirmadosParaScannerPaginado(
+                eq(null), any())).thenReturn(new org.springframework.data.domain.PageImpl<>(
+                        List.of(participante),
+                        org.springframework.data.domain.PageRequest.of(0, 100),
+                        1));
         when(beneficioRepository.findByEstadoTrueOrderByOrdenAsc()).thenReturn(List.of(beneficio));
         when(escaneoRepository.findByParticipanteIdIn(any())).thenReturn(List.of(escaneo));
 
         // Act: Obtener historial
-        List<ParticipanteHistorialDTO> historial = historialEscaneoService.obtenerHistorialEventos(eventoId);
+        List<ParticipanteHistorialDTO> historial = historialEscaneoService
+                .obtenerHistorialEventosPaginado(eventoId, null, org.springframework.data.domain.PageRequest.of(0, 100))
+                .getContent();
 
         // Assert: los datos se cargan en lote, sin consultas por participante.
         assertNotNull(historial);
@@ -398,10 +367,10 @@ class ScannerIntegrationTest {
         assertEquals(fechaEscaneoEsperada, estadoBeneficio.fechaEscaneo());
 
         // Verificaciones críticas de rendimiento y guardrails.
-        verify(participantRepository, times(1)).findAllActiveOrderByCreatedAtAsc();
+        verify(participantRepository, times(1))
+                .findConfirmadosParaScannerPaginado(eq(null), any());
         verify(beneficioRepository, times(1)).findByEstadoTrueOrderByOrdenAsc();
         verify(escaneoRepository, times(1)).findByParticipanteIdIn(any());
-        verify(escaneoRepository, never()).findHistorialCompleto();
 
         // PROHIBIDO llamadas a findAll() o joins manuales en memoria
         verify(escaneoRepository, never()).findAll();

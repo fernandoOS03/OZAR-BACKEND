@@ -18,14 +18,17 @@ import com.zendov.modulos.scanner.dtos.ActualizarBeneficioRequestDTO;
 import com.zendov.modulos.scanner.dtos.BeneficioResponseDTO;
 import com.zendov.modulos.scanner.dtos.CrearBeneficioRequestDTO;
 import com.zendov.core.config.ApiRoutes;
+import com.zendov.core.security.annotations.RequiresModule;
 import com.zendov.core.security.guards.TenantOwnershipGuard;
 import com.zendov.modulos.scanner.services.BeneficioService;
+import com.zendov.shared.enums.ModuloEnum;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping(ApiRoutes.API_V1 + "/scanner")
+@RequiresModule(ModuloEnum.CHECKIN)
 @RequiredArgsConstructor
 public class BeneficioController {
 
@@ -37,6 +40,7 @@ public class BeneficioController {
             @PathVariable UUID eventoId,
             @RequestBody @Valid CrearBeneficioRequestDTO request) {
         tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        tenantOwnershipGuard.assertEventoEditable(eventoId);
         BeneficioResponseDTO response = beneficioService.crearBeneficio(eventoId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
@@ -49,25 +53,24 @@ public class BeneficioController {
         return ResponseEntity.ok(response);
     }
 
-    @GetMapping("/eventos/{eventoId}/beneficios/activos")
-    public ResponseEntity<List<BeneficioResponseDTO>> listarActivosPorEvento(
-            @PathVariable UUID eventoId) {
-        tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
-        List<BeneficioResponseDTO> response = beneficioService.listarActivosPorEvento(eventoId);
-        return ResponseEntity.ok(response);
-    }
-
-    @PutMapping("/beneficios/{id}")
+    @PutMapping("/eventos/{eventoId}/beneficios/{id}")
     public ResponseEntity<BeneficioResponseDTO> actualizarBeneficio(
+            @PathVariable UUID eventoId,
             @PathVariable UUID id,
             @RequestBody @Valid ActualizarBeneficioRequestDTO request) {
-        BeneficioResponseDTO response = beneficioService.actualizarBeneficio(id, request);
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        tenantOwnershipGuard.assertEventoEditable(eventoId);
+        BeneficioResponseDTO response = beneficioService.actualizarBeneficio(eventoId, id, request);
         return ResponseEntity.ok(response);
     }
 
-    @DeleteMapping("/beneficios/{id}")
-    public ResponseEntity<Void> desactivarBeneficio(@PathVariable UUID id) {
-        beneficioService.desactivarBeneficio(id);
+    @DeleteMapping("/eventos/{eventoId}/beneficios/{id}")
+    public ResponseEntity<Void> desactivarBeneficio(
+            @PathVariable UUID eventoId,
+            @PathVariable UUID id) {
+        tenantOwnershipGuard.assertCurrentUserOwnsEvento(eventoId);
+        tenantOwnershipGuard.assertEventoEditable(eventoId);
+        beneficioService.desactivarBeneficio(eventoId, id);
         return ResponseEntity.noContent().build();
     }
 }

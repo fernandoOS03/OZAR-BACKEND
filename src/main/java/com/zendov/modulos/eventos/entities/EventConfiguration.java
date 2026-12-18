@@ -1,5 +1,6 @@
 package com.zendov.modulos.eventos.entities;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -16,6 +17,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -58,6 +61,13 @@ public class EventConfiguration {
     @Column(name = "notificaciones_activo", nullable = false)
     private boolean notificacionesActivo;
 
+    @Column(name = "checkin_activo", nullable = false)
+    private boolean checkinActivo;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "fotocheck_config", columnDefinition = "jsonb")
+    private JsonNode fotocheckConfig;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
 
@@ -83,13 +93,14 @@ public class EventConfiguration {
     public static EventConfiguration defaultForEvento(EventoEntity evento) {
         return EventConfiguration.builder()
                 .evento(evento)
-                .pagosActivo(evento != null ? evento.isRequierePagos() : true)
-                .viajesActivo(evento != null ? evento.isRequiereViajes() : true)
-                .hotelesActivo(evento != null ? evento.isRequiereHoteles() : true)
-                .gruposActivo(evento != null ? evento.isRequiereGrupos() : true)
-                .fotochecksActivo(evento != null ? evento.isRequiereFotochecks() : true)
-                .boletosActivo(evento != null ? evento.isRequiereBoletos() : true)
-                .notificacionesActivo(evento != null ? evento.isRequiereNotificaciones() : true)
+                .pagosActivo(evento != null && evento.isRequierePagos())
+                .viajesActivo(evento != null && evento.isRequiereViajes())
+                .hotelesActivo(evento != null && evento.isRequiereHoteles())
+                .gruposActivo(evento != null && evento.isRequiereGrupos())
+                .fotochecksActivo(evento != null && evento.isRequiereFotochecks())
+                .boletosActivo(evento != null && evento.isRequiereBoletos())
+                .notificacionesActivo(evento != null && evento.isRequiereNotificaciones())
+                .checkinActivo(evento != null && evento.isRequiereCheckin())
                 .build();
     }
 }

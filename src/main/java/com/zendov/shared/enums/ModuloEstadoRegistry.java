@@ -17,18 +17,20 @@ public class ModuloEstadoRegistry {
         MODULOS.put(ModuloEnum.CORREOS, List.of("ACTIVO"));
         MODULOS.put(ModuloEnum.NOTIFICACIONES, List.of("ACTIVO"));
         MODULOS.put(ModuloEnum.FOTOCHECKS, List.of("ACTIVO"));
+        MODULOS.put(ModuloEnum.CHECKIN, List.of("ACTIVO"));
     }
 
-    private static final Map<String, ModuloEnum> CLAVE_A_MODULO = Map.of(
-            "pagos", ModuloEnum.PAGOS,
-            "grupos", ModuloEnum.GRUPOS,
-            "hospedaje", ModuloEnum.HOSPEDAJE,
-            "viajes", ModuloEnum.VIAJES,
-            "boletos", ModuloEnum.BOLETOS,
-            "correos", ModuloEnum.CORREOS,
-            "notificaciones", ModuloEnum.NOTIFICACIONES,
-            "fotochecks", ModuloEnum.FOTOCHECKS,
-            "fotocheck", ModuloEnum.FOTOCHECKS);
+    private static final Map<String, ModuloEnum> CLAVE_A_MODULO = Map.ofEntries(
+            Map.entry("pagos", ModuloEnum.PAGOS),
+            Map.entry("grupos", ModuloEnum.GRUPOS),
+            Map.entry("hospedaje", ModuloEnum.HOSPEDAJE),
+            Map.entry("viajes", ModuloEnum.VIAJES),
+            Map.entry("boletos", ModuloEnum.BOLETOS),
+            Map.entry("correos", ModuloEnum.CORREOS),
+            Map.entry("notificaciones", ModuloEnum.NOTIFICACIONES),
+            Map.entry("fotochecks", ModuloEnum.FOTOCHECKS),
+            Map.entry("fotocheck", ModuloEnum.FOTOCHECKS),
+            Map.entry("checkin", ModuloEnum.CHECKIN));
 
     public static List<String> estadosDe(ModuloEnum modulo) {
         return MODULOS.getOrDefault(modulo, List.of());

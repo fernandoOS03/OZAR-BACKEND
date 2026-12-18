@@ -28,6 +28,8 @@ public class PaymentStateStrategy implements ParticipantStateStrategy {
 
     @Override
     public boolean isSatisfied(ParticipantsEntity participant) {
-        return participant.getEstadoPago() == EstadoPagoEnum.COMPLETADO;
+        return participant.getEstadoPago() == EstadoPagoEnum.COMPLETADO
+                || participant.getEstadoPago() == EstadoPagoEnum.EXONERADO
+                || participant.getEstadoPago() == EstadoPagoEnum.NO_APLICA;
     }
 }
